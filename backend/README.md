@@ -65,3 +65,8 @@ Run tests with `pytest` from `backend/`.
 ### Long-running provider jobs
 
 Worker cycles do not equal generation attempts. After submit, CineStage persists the provider job ID. Pending provider states and transient poll errors schedule a later poll via `next_poll_at`; they do not consume the generation retry budget. Workers resume the same remote job after a poll lease expires. Only terminal generation failures consume a generation attempt.
+
+
+### Worker leases and cancellation
+
+Workers may extend their lease with \`JobStore.heartbeat\`. Cancellation persists a request before calling the provider adapter, then records the local terminal state. A provider cancellation error is retained for inspection rather than silently discarded. Cancellation and worker completion are guarded by database transactions to prevent both from winning.
