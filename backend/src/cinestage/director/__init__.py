@@ -1,7 +1,7 @@
 """Director Core public API."""
 
 from .models import DirectorIntent
-from .revisions import RevisionRecord, RevisionStore
+from .revisions import RevisionChange, RevisionRecord, RevisionStore
 from .validation import ValidationFinding, validate_director_intent
 
 
@@ -17,6 +17,7 @@ def parse_director_intent(data: dict) -> DirectorIntent:
 
 __all__ = [
     "DirectorIntent",
+    "RevisionChange",
     "RevisionRecord",
     "RevisionStore",
     "ValidationFinding",
