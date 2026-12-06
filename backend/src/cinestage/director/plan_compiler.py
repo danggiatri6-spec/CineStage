@@ -6,9 +6,9 @@ from typing import Any, Iterable
 from pydantic import BaseModel
 from .compiler_models import AssetBinding, AssetReference, AssetSnapshot, CapabilityFinding, CompilationRequest, DirectorExecutionPlan, DirectorPlan, PromptPackage, ProviderCapabilities, RoutePlan
 
-COMPILER_VERSION = "0.1.0"
-PROMPT_TEMPLATE_VERSION = "1.0.0"
-PLAN_VERSION = "1.0"
+COMPILER_VERSION = "0.2.0"
+PROMPT_TEMPLATE_VERSION = "1.1.0"
+PLAN_VERSION = "1.1"
 
 class DirectorPlanCompilationError(ValueError):
     """Compilation cannot safely proceed without violating approved director intent."""
@@ -77,7 +77,7 @@ def _continuity(intent: dict[str, Any]) -> tuple[str, ...]:
             rules.append(f"Prop {item.get('prop_id')} transfers from {item.get('source', {}).get('entity_id')} to {item.get('target', {}).get('entity_id')} only at {item.get('transfer_complete_at')} seconds.")
     return tuple(rules)
 
-def _render(plan: DirectorPlan, snapshot: AssetSnapshot, route: str, notes: Iterable[str]):
+def _render(plan: DirectorPlan, snapshot: AssetSnapshot, route: str, positive_notes: Iterable[str], negative_notes: Iterable[str]):
     lines = [
         f"Create a cinematic {route} for scene {plan.scene_id or 'unspecified'}, shot {plan.shot_id or 'unspecified'}.",
         f"Duration {plan.duration_seconds:g}s, {plan.fps:g} fps, {plan.aspect_ratio}, {plan.resolution}.",
@@ -87,22 +87,21 @@ def _render(plan: DirectorPlan, snapshot: AssetSnapshot, route: str, notes: Iter
         asset = next((a for a in snapshot.assets if a.entity_id == ref.entity_id), None)
         if asset:
             lines.append(f"Asset {asset.name} [{asset.entity_id}, version {asset.version_id}]: {asset.description or asset.asset_type}.")
-    for item in plan.blocking:
-        lines.append("Blocking: " + json.dumps(item, ensure_ascii=False, sort_keys=True))
-    for item in plan.performances:
-        lines.append("Actor performance: " + json.dumps(item, ensure_ascii=False, sort_keys=True))
-    for item in plan.interactions:
-        lines.append("Interaction: " + json.dumps(item, ensure_ascii=False, sort_keys=True))
+    for label, values in (("Blocking", plan.blocking), ("Performance", plan.performances), ("Interaction", plan.interactions),
+                          ("Prop state", plan.prop_state_events), ("Scene anchor", plan.scene_anchors),
+                          ("Dramatic beat", plan.beats), ("Hard director constraint", plan.hard_constraints),
+                          ("Soft director guidance", plan.soft_constraints)):
+        for item in values:
+            lines.append(label + ": " + json.dumps(item, ensure_ascii=False, sort_keys=True))
     lines.append("Camera: " + json.dumps(plan.camera, ensure_ascii=False, sort_keys=True))
-    for item in plan.beats:
-        lines.append("Beat: " + json.dumps(item, ensure_ascii=False, sort_keys=True))
     lines.extend("Continuity: " + rule for rule in plan.continuity_requirements)
-    lines.extend(notes)
+    lines.extend("Director instruction: " + note for note in positive_notes)
     negative = [
         "No identity drift, face or wardrobe changes, extra/fused fingers, duplicated or disappearing props.",
         "No unintended body rotation, gaze drift, hand-target substitution, failed contact or premature ownership transfer.",
         "No unrequested cuts, camera-axis crossing, screen-direction reversal, background changes or extra characters.",
     ]
+    negative.extend(negative_notes)
     return "\n".join(lines), "\n".join(negative)
 
 def compile_director_plan(intent: Any, asset_snapshot: AssetSnapshot, capabilities: ProviderCapabilities, request: CompilationRequest) -> DirectorExecutionPlan:
@@ -112,9 +111,9 @@ def compile_director_plan(intent: Any, asset_snapshot: AssetSnapshot, capabiliti
         raise DirectorPlanCompilationError("DirectorIntent is empty")
     if raw.get("status") not in ("approved", "locked"):
         raise DirectorPlanCompilationError("Only approved or locked DirectorIntent revisions can be compiled for production")
-    duration = request.duration_seconds or raw.get("timebase", {}).get("duration")
-    fps = request.fps or raw.get("timebase", {}).get("fps")
-    if not duration or not fps:
+    duration = request.duration_seconds if request.duration_seconds is not None else raw.get("timebase", {}).get("duration")
+    fps = request.fps if request.fps is not None else raw.get("timebase", {}).get("fps")
+    if duration is None or fps is None:
         raise DirectorPlanCompilationError("duration and fps must be declared")
     if request.mode == "keyframe" and "keyframe" not in capabilities.supported_modes:
         raise DirectorPlanCompilationError("Provider does not support keyframe generation")
@@ -127,9 +126,20 @@ def compile_director_plan(intent: Any, asset_snapshot: AssetSnapshot, capabiliti
     asset_index = _asset_index(asset_snapshot)
     referenced = _referenced_ids(raw)
     participant_ids = {p.get("actor_id") for p in raw.get("participants", [])}
-    for entity_id in sorted(referenced - set(asset_index) - participant_ids):
+    # Every participant and every referenced prop/environment must resolve to an immutable asset version.
+    for entity_id in sorted((referenced | participant_ids) - set(asset_index)):
         findings.append(_finding("asset.missing_binding", "requires_director_review", f"assets.{entity_id}", f"No immutable asset binding for '{entity_id}'.", True))
-    refs = tuple(AssetReference(entity_id=a.entity_id, asset_id=a.asset_id, version_id=a.version_id, asset_type=a.asset_type, content_hash=a.content_hash, reference_images=a.reference_images) for a in asset_snapshot.assets if a.entity_id in referenced)
+    for participant in raw.get("participants", []):
+        binding = asset_index.get(participant.get("actor_id"))
+        expected = participant.get("character_version_id")
+        if binding and expected and binding.version_id != expected:
+            findings.append(_finding("asset.character_version_mismatch", "requires_director_review",
+                f"assets.{participant['actor_id']}.version_id",
+                f"DirectorIntent pins character version {expected}, but snapshot binds {binding.version_id}.", True))
+    refs = tuple(AssetReference(entity_id=a.entity_id, asset_id=a.asset_id, version_id=a.version_id, asset_type=a.asset_type, content_hash=a.content_hash, reference_images=a.reference_images) for a in asset_snapshot.assets if a.entity_id in referenced or a.entity_id in participant_ids)
+    if asset_snapshot.environment_asset_id and asset_snapshot.environment_asset_id not in referenced:
+        env = asset_index[asset_snapshot.environment_asset_id]
+        refs += (AssetReference(entity_id=env.entity_id, asset_id=env.asset_id, version_id=env.version_id, asset_type=env.asset_type, content_hash=env.content_hash, reference_images=env.reference_images),)
     if request.scene_id and raw.get("scene_id") and request.scene_id != raw["scene_id"]:
         findings.append(_finding("scope.scene_mismatch", "requires_director_review", "scene_id", "Request scene differs from approved intent.", True))
     if request.shot_id and raw.get("shot_id") and request.shot_id != raw["shot_id"]:
@@ -143,22 +153,23 @@ def compile_director_plan(intent: Any, asset_snapshot: AssetSnapshot, capabiliti
         scene_id=request.scene_id or raw.get("scene_id"), shot_id=request.shot_id or raw.get("shot_id"),
         scene_summary=_summary(raw, asset_index), participants=tuple(raw.get("participants", [])),
         blocking=tuple(raw.get("blocking", [])), performances=tuple(raw.get("performances", [])),
-        interactions=tuple(raw.get("interactions", [])), camera=raw.get("camera", {}),
+        interactions=tuple(raw.get("interactions", [])), prop_state_events=tuple(raw.get("prop_state_events", [])),
+        scene_anchors=tuple(raw.get("scene_anchors", [])), camera=raw.get("camera", {}),
         beats=tuple(raw.get("beats", [])), hard_constraints=tuple(c for c in raw.get("constraints", []) if c.get("priority") == "hard"),
         soft_constraints=tuple(c for c in raw.get("constraints", []) if c.get("priority") != "hard"),
         asset_references=refs, continuity_requirements=_continuity(raw))
 
-    for path in ("participants", "blocking", "performances", "interactions", "camera", "beats"):
+    for path in ("participants", "blocking", "performances", "interactions", "prop_state_events", "camera", "beats", "constraints"):
         if not _path_supported(path, capabilities):
-            severity = "requires_director_review" if path in ("blocking", "performances", "interactions") else "degraded"
+            severity = "requires_director_review" if path in ("blocking", "performances", "interactions", "prop_state_events") else "degraded"
             findings.append(_finding("provider.field_unsupported", severity, path, f"Provider does not support director field '{path}'.", severity == "requires_director_review"))
     if not capabilities.supports_multi_character and len(participant_ids) > 1:
         findings.append(_finding("provider.multi_character_unsupported", "requires_director_review", "participants", "Provider cannot preserve a multi-character shot.", True))
     if not capabilities.supports_camera_motion and raw.get("camera", {}).get("movement"):
         findings.append(_finding("provider.camera_motion_unsupported", "degraded", "camera.movement", "Camera motion cannot be applied; retained in neutral plan."))
-    if capabilities.max_duration_seconds and duration > capabilities.max_duration_seconds:
+    if capabilities.max_duration_seconds is not None and duration > capabilities.max_duration_seconds:
         findings.append(_finding("provider.duration_exceeded", "unsupported", "duration_seconds", f"{duration:g}s exceeds maximum {capabilities.max_duration_seconds:g}s.", True))
-    if capabilities.min_duration_seconds and duration < capabilities.min_duration_seconds:
+    if capabilities.min_duration_seconds is not None and duration < capabilities.min_duration_seconds:
         findings.append(_finding("provider.duration_below_minimum", "unsupported", "duration_seconds", f"{duration:g}s is below minimum {capabilities.min_duration_seconds:g}s.", True))
     if capabilities.supported_fps and fps not in capabilities.supported_fps:
         findings.append(_finding("provider.fps_unsupported", "degraded", "fps", f"{fps:g} fps is not declared supported."))
@@ -178,9 +189,11 @@ def compile_director_plan(intent: Any, asset_snapshot: AssetSnapshot, capabiliti
     plan = plan.model_copy(update={"findings": tuple(findings)})
     routes: list[RoutePlan] = []
     for route in (("keyframe", "video") if request.mode == "hybrid" else (request.mode,)):
-        positive, negative = _render(plan, asset_snapshot, route, request.positive_prompt_notes)
+        positive, negative = _render(plan, asset_snapshot, route, request.positive_prompt_notes, request.negative_prompt_notes)
         if not capabilities.supports_negative_prompt:
-            findings.append(_finding("provider.negative_prompt_unsupported", "degraded", "negative_prompt", "Provider has no separate negative prompt field; constraint text remains traceable."))
+            # Do not silently discard the director's negative constraints: fold them into the neutral positive prompt.
+            positive += "\nConstraints to avoid: " + negative
+            findings.append(_finding("provider.negative_prompt_folded", "degraded", "negative_prompt", "Provider has no negative-prompt field; avoidance constraints were folded into the positive prompt."))
         params = {
             "duration_seconds": duration if route == "video" else None,
             "fps": fps, "aspect_ratio": request.aspect_ratio, "resolution": request.resolution,
@@ -189,6 +202,7 @@ def compile_director_plan(intent: Any, asset_snapshot: AssetSnapshot, capabiliti
             "asset_bindings": [a.model_dump(mode="json") for a in refs],
             "intent_revision_id": raw["revision_id"], "intent_sha256": intent_hash,
             "asset_snapshot_id": asset_snapshot.snapshot_id, "asset_snapshot_sha256": snapshot_hash,
+            "negative_prompt_supported": capabilities.supports_negative_prompt,
         }
         package = PromptPackage(
             package_version="1.0", compiler_version=COMPILER_VERSION, prompt_template_version=PROMPT_TEMPLATE_VERSION,
@@ -198,7 +212,7 @@ def compile_director_plan(intent: Any, asset_snapshot: AssetSnapshot, capabiliti
             asset_snapshot_sha256=snapshot_hash, positive_prompt=positive,
             negative_prompt=negative if capabilities.supports_negative_prompt else "",
             task_parameters=params, asset_bindings=refs,
-            applied_director_fields=("participants", "blocking", "performances", "interactions", "camera", "beats"),
+            applied_director_fields=("participants", "blocking", "performances", "interactions", "prop_state_events", "camera", "beats", "constraints"),
             findings=tuple(findings))
         routes.append(RoutePlan(route=route, enabled=not blocking, reason="Compiled only; no generation job submitted." if not blocking else "Blocked by capability or asset findings.", prompt_package=package))
     if request.mode == "hybrid":
