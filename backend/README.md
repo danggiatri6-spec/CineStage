@@ -28,3 +28,26 @@ retained independently from provider-specific packages.
 
 Compilation is not authorization to generate. The generation/job layer must obtain
 explicit user authorization before submitting any paid model request.
+
+
+## HTTP API
+
+Install the backend and start the local API:
+
+```bash
+cd backend
+python -m pip install -e ".[dev]"
+cinestage-api
+```
+
+The development server binds to `127.0.0.1:8000`.
+
+- `GET /health`: process health.
+- `POST /api/v1/director/compile`: validate a DirectorIntent and compile a provider-neutral plan with route-specific PromptPackages.
+- `GET /docs`: interactive OpenAPI documentation.
+
+The compile endpoint is a planning/preview boundary only. It does not submit jobs,
+call image/video providers, spend credits, or treat a client-supplied status field
+as an authoritative approval record. A production job service must load the
+immutable revision from the trusted RevisionStore and verify its effective
+approval/lock metadata before accepting a PromptPackage for generation.
