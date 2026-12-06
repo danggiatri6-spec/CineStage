@@ -7,53 +7,39 @@ The Director Execution Engine converts a compiled route-specific PromptPackage i
 ## Safety and authorization boundary
 
 - Compilation and preview never imply permission to generate.
-- Job creation requires an explicit `user_authorized=True` signal from the trusted application layer.
-- The service rejects blocked plans, plans requiring director review, disabled routes, missing PromptPackages, unregistered providers and provider/model mismatches.
-- This boolean is an internal service boundary, not a production authentication mechanism. A future HTTP endpoint must obtain confirmation from authenticated server-side session state and bind it to the exact plan hash, route and displayed cost estimate.
-- Before production job creation, the application must load the immutable DirectorIntent revision from RevisionStore and verify effective approval/lock metadata. Do not trust status supplied in a request body.
-- No credentials, access tokens or provider secrets may be persisted in job snapshots.
+- Job creation requires explicit authorization from the trusted application layer.
+- Blocked plans, plans requiring director review, disabled routes, missing PromptPackages, unregistered providers and provider/model mismatches are rejected.
+- The boolean authorization argument is an internal boundary, not production authentication. A future HTTP endpoint must bind a server-side authorization receipt to the exact plan hash, route and displayed cost.
+- Production execution must resolve immutable DirectorIntent revisions from the trusted RevisionStore and verify effective approval/lock metadata.
+- Provider credentials must never enter job snapshots, logs or client-side code.
 
-## Job lifecycle
+## Scorpio AI provider reservation
 
-```text
-queued -> running -> succeeded
-                  -> queued (retryable failure)
-                  -> failed (attempts exhausted)
-queued -> cancelled
-needs_review -> cancelled
-```
+The provider ID `scorpio_ai` and adapter boundary are reserved in `execution/scorpio_ai.py`. Configuration is environment-driven and disabled by default:
 
-A worker claim is an atomic SQLite transaction. Each claim creates a numbered attempt and a lease. Expired running leases can be reclaimed after worker failure. Only the current lease owner can finish an attempt. Retries are delayed and bounded by `max_attempts`.
+- `CINESTAGE_SCORPIO_AI_ENABLED=false`
+- `SCORPIO_AI_API_BASE_URL`
+- `SCORPIO_AI_API_KEY`
+- `SCORPIO_AI_MODEL_ID`
+- `SCORPIO_AI_TIMEOUT_SECONDS=60`
 
-## Persistence
+No vendor endpoint or wire format is assumed. The official API contract is still required to implement `ScorpioAITransport`. When enabled without a complete transport, the adapter fails closed before sending any request. The stable provider ID allows future model configuration and routing without changing Director Core.
 
-The SQLite store persists:
-- Unique idempotency key and canonical input snapshot.
-- SHA-256 fingerprint of the exact execution input.
-- Route, provider/model identity, lifecycle status, timestamps and retry metadata.
-- Lease owner/expiry, provider job ID, output, error and estimated/actual cost.
-- Per-attempt start/finish, provider ID, status, output, error and cost.
-- Append-only lifecycle event records.
+## Job lifecycle and persistence
 
-Reusing an idempotency key with a different input hash or provider/route identity raises a conflict. Job input snapshots are never updated by the store after creation.
+The SQLite store persists canonical input snapshots and SHA-256 fingerprints, idempotency keys, route/provider/model identity, lifecycle timestamps, retry metadata, leases, provider IDs, outputs, errors, estimated/actual costs, per-attempt records and append-only lifecycle events.
+
+Worker claims are atomic. Each claim creates an attempt and lease. Expired running leases can be reclaimed. Only the current lease owner can finish an attempt. Retries are delayed and bounded by `max_attempts`.
 
 ## Provider adapter contract
 
-`GenerationProvider` defines:
-- `submit(route, prompt_package, idempotency_key)`
-- `poll(provider_job_id)`
-- `cancel(provider_job_id)`
+`GenerationProvider` defines submit/poll/cancel. Real adapters must make submit idempotent, normalize provider states, report actual costs where available, and never silently alter hard director constraints. The mock adapter performs no network calls.
 
-Real adapters must make submit idempotent, normalize provider states, report actual costs when available, and never silently alter hard director constraints. The mock adapter is deterministic and performs no network calls.
+## Production follow-up
 
-## Current scope and known follow-up
-
-v1 includes the persistent store, guarded state transitions, lease claims, retry history, provider protocol, mock adapter and authorization-gated service. It intentionally does not expose an HTTP job endpoint or register a paid provider.
-
-Next required work before production generation:
 1. Trusted RevisionStore lookup and effective approval/lock verification.
 2. Durable user authorization receipts bound to actor, plan hash, route, provider/model and cost estimate.
 3. Worker polling semantics for long-running remote jobs, lease heartbeat and graceful cancellation.
-4. Real provider adapters, secret management, budget reservation and reconciliation.
-5. API authentication, project/tenant isolation, rate limits and audit export.
-6. Integration tests against provider simulators and crash/restart recovery.
+4. Implement Scorpio AI transport only after obtaining official API docs or a verified request/response example.
+5. Provider secret management, budget reservation and cost reconciliation.
+6. API authentication, project/tenant isolation, rate limits, crash/restart and provider contract tests.

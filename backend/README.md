@@ -11,39 +11,35 @@ Python 3.11+. Install development dependencies with `pip install -e ".[dev]"` an
 - **hybrid** compiles both routes; Animation Stage is optional and explicitly requested.
 - Capability mismatches are structured findings. Hard constraints and immutable asset bindings are not silently discarded.
 
-Every PromptPackage records the intent revision/hash, asset snapshot ID/version/hash, provider/model/capability version, compiler/template version, structured parameters, asset versions and prompts.
-
 ## Director Execution Engine
 
-The `cinestage.execution` package turns an already compiled, route-specific PromptPackage into a persistent job. It provides:
+The `cinestage.execution` package provides SQLite jobs, immutable input snapshots, idempotency, atomic worker claims, leases, retry history, audit events, a provider-neutral `GenerationProvider` protocol and a deterministic `MockGenerationProvider`.
 
-- SQLite-backed jobs, immutable input snapshots and SHA-256 input fingerprints.
-- Idempotent creation: the same key and same request returns the original job; reusing a key with different input is rejected.
-- Atomic worker claims with leases, attempt history, retry scheduling, terminal states and audit events.
-- Provider-neutral `GenerationProvider` protocol and a deterministic `MockGenerationProvider`.
-- Explicit authorization gate: `ExecutionService.create_job(..., user_authorized=True)` must be called only after the product has captured a deliberate user confirmation. A false or missing authorization is rejected.
-- Provider/model identity and enabled route are checked against the compiled package before job creation.
+Job creation requires an explicit authorization signal from the trusted application layer. Blocked plans, plans requiring review, disabled routes and provider/model mismatches are rejected. The boolean authorization argument is an internal service boundary, not production authentication. A future HTTP endpoint must bind a durable authorization receipt to the exact approved revision, plan hash, user, route and cost.
 
-Example:
+## Scorpio AI API reservation
+
+CineStage now reserves a dedicated provider adapter with the stable provider ID `scorpio_ai`:
 
 ```python
-from cinestage.execution import ExecutionService, JobStore, MockGenerationProvider
+from cinestage.execution import ScorpioAIConfig, ScorpioAIProvider
 
-store = JobStore("data/cinestage-jobs.sqlite3")
-provider = MockGenerationProvider()
-service = ExecutionService(store, {provider.provider_id: provider})
-
-job, created = service.create_job(
-    execution_plan=compiled_plan.model_dump(mode="json"),
-    route="video",
-    idempotency_key="user-action-unique-id",
-    user_authorized=True,  # only after an explicit user confirmation
-)
-if created:
-    result = service.run_one("local-worker-1")
+scorpio = ScorpioAIProvider(ScorpioAIConfig.from_env())
+# Register only after the official Scorpio AI API contract is implemented:
+providers = {"scorpio_ai": scorpio}
 ```
 
-The mock provider performs no network calls. Real provider adapters must implement submit/poll/cancel and must make submit idempotent using the supplied idempotency key. Never place provider credentials or raw secrets in job snapshots.
+Environment variables (see `.env.example`):
+
+- `CINESTAGE_SCORPIO_AI_ENABLED=false` — disabled by default.
+- `SCORPIO_AI_API_BASE_URL=` — reserved base URL.
+- `SCORPIO_AI_API_KEY=` — load from a secret manager in production; never commit it.
+- `SCORPIO_AI_MODEL_ID=scorpio-ai-unconfigured` — replace with the vendor's exact model identifier.
+- `SCORPIO_AI_TIMEOUT_SECONDS=60`.
+
+**Important:** the vendor's actual endpoint paths, authentication header, request schema, response schema, task polling semantics and model IDs have not been supplied. The adapter deliberately does not guess them or send network requests. Enabling it without an implemented transport fails closed. Once the official API documentation or a working request example is available, implement the `ScorpioAITransport` contract in `execution/scorpio_ai.py`, add contract tests, and then enable it. The generic Director/Job layer will not need to change.
+
+Never put API keys in PromptPackages, job snapshots, logs, source control or client-side code.
 
 ## HTTP API
 
@@ -61,6 +57,6 @@ The development server binds to `127.0.0.1:8000`.
 - `POST /api/v1/director/compile`: validate and compile a DirectorIntent.
 - `GET /docs`: interactive OpenAPI documentation.
 
-The compile endpoint is preview-only. The execution engine is currently a backend service/library, not exposed as a public job-creation endpoint. This is deliberate: before adding HTTP job creation, CineStage must resolve the approved/locked revision from the trusted RevisionStore and bind the authorization confirmation to the exact plan hash, user, route and cost estimate. A client-supplied `status` field is never proof of approval.
+The compile endpoint is preview-only. The execution engine is currently a backend service/library, not exposed as a public job-creation endpoint. Before adding HTTP job creation, CineStage must resolve the approved/locked revision from the trusted RevisionStore and bind the authorization confirmation to the exact plan hash, user, route and cost estimate. A client-supplied `status` field is never proof of approval.
 
 Run tests with `pytest` from `backend/`.
