@@ -19,7 +19,9 @@ def test_two_person_handoff_fixture_is_semantically_valid():
 
 def test_actor_ids_must_be_unique():
     data = copy.deepcopy(FIXTURE)
-    data["participants"].append(copy.deepcopy(data["participants"][0]))
+    duplicate = copy.deepcopy(data["participants"][0])
+    duplicate["display_name"] = "Woman Duplicate Record"
+    data["participants"].append(duplicate)
     assert "actor.duplicate_id" in codes(data)
 
 
