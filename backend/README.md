@@ -1,38 +1,53 @@
 # CineStage backend
 
-Python 3.11+. Install development dependencies with pip install -e ".[dev]" and run pytest.
+Python 3.11+. Install development dependencies with `pip install -e ".[dev]"` and run `pytest`.
 
 ## Director Plan Compiler
 
-cinestage.director.plan_compiler.compile_director_plan() is a pure, side-effect-free
-compiler. It accepts an approved/locked DirectorIntent revision, an immutable
-AssetSnapshot, a versioned ProviderCapabilities declaration and a CompilationRequest.
-It returns a provider-neutral DirectorPlan plus route-specific PromptPackages.
-It does not call a model, enqueue a job, or spend credits.
+`cinestage.director.plan_compiler.compile_director_plan()` is a pure, side-effect-free compiler. It accepts a DirectorIntent, immutable AssetSnapshot, versioned ProviderCapabilities and CompilationRequest. It returns a provider-neutral DirectorPlan plus route-specific PromptPackages. It does not call a model, enqueue a job, or spend credits.
 
-### Independent production routes
+- **keyframe** compiles a keyframe-only package independently of video capability.
+- **video** compiles a complete-video package independently of keyframes.
+- **hybrid** compiles both routes; Animation Stage is optional and explicitly requested.
+- Capability mismatches are structured findings. Hard constraints and immutable asset bindings are not silently discarded.
 
-- keyframe: compiles a keyframe-only PromptPackage; it does not require video capability.
-- video: compiles a complete-video PromptPackage; it does not require keyframes.
-- hybrid: compiles both independent routes. Animation Stage is optional and appears
-  only when explicitly requested.
-- Capability mismatches are structured findings. Unsupported hard intent, missing
-  immutable asset bindings, scope mismatches and impossible duration/format requests
-  block production or require director review; the compiler never silently rewrites
-  hard constraints.
+Every PromptPackage records the intent revision/hash, asset snapshot ID/version/hash, provider/model/capability version, compiler/template version, structured parameters, asset versions and prompts.
 
-Every PromptPackage records exact intent revision and SHA-256, asset snapshot ID/version
-and SHA-256, provider/model/capability version, compiler version, prompt-template version,
-structured task parameters, asset versions and exact prompts. The neutral plan is
-retained independently from provider-specific packages.
+## Director Execution Engine
 
-Compilation is not authorization to generate. The generation/job layer must obtain
-explicit user authorization before submitting any paid model request.
+The `cinestage.execution` package turns an already compiled, route-specific PromptPackage into a persistent job. It provides:
 
+- SQLite-backed jobs, immutable input snapshots and SHA-256 input fingerprints.
+- Idempotent creation: the same key and same request returns the original job; reusing a key with different input is rejected.
+- Atomic worker claims with leases, attempt history, retry scheduling, terminal states and audit events.
+- Provider-neutral `GenerationProvider` protocol and a deterministic `MockGenerationProvider`.
+- Explicit authorization gate: `ExecutionService.create_job(..., user_authorized=True)` must be called only after the product has captured a deliberate user confirmation. A false or missing authorization is rejected.
+- Provider/model identity and enabled route are checked against the compiled package before job creation.
+
+Example:
+
+```python
+from cinestage.execution import ExecutionService, JobStore, MockGenerationProvider
+
+store = JobStore("data/cinestage-jobs.sqlite3")
+provider = MockGenerationProvider()
+service = ExecutionService(store, {provider.provider_id: provider})
+
+job, created = service.create_job(
+    execution_plan=compiled_plan.model_dump(mode="json"),
+    route="video",
+    idempotency_key="user-action-unique-id",
+    user_authorized=True,  # only after an explicit user confirmation
+)
+if created:
+    result = service.run_one("local-worker-1")
+```
+
+The mock provider performs no network calls. Real provider adapters must implement submit/poll/cancel and must make submit idempotent using the supplied idempotency key. Never place provider credentials or raw secrets in job snapshots.
 
 ## HTTP API
 
-Install the backend and start the local API:
+Install and start the local planning API:
 
 ```bash
 cd backend
@@ -43,11 +58,9 @@ cinestage-api
 The development server binds to `127.0.0.1:8000`.
 
 - `GET /health`: process health.
-- `POST /api/v1/director/compile`: validate a DirectorIntent and compile a provider-neutral plan with route-specific PromptPackages.
+- `POST /api/v1/director/compile`: validate and compile a DirectorIntent.
 - `GET /docs`: interactive OpenAPI documentation.
 
-The compile endpoint is a planning/preview boundary only. It does not submit jobs,
-call image/video providers, spend credits, or treat a client-supplied status field
-as an authoritative approval record. A production job service must load the
-immutable revision from the trusted RevisionStore and verify its effective
-approval/lock metadata before accepting a PromptPackage for generation.
+The compile endpoint is preview-only. The execution engine is currently a backend service/library, not exposed as a public job-creation endpoint. This is deliberate: before adding HTTP job creation, CineStage must resolve the approved/locked revision from the trusted RevisionStore and bind the authorization confirmation to the exact plan hash, user, route and cost estimate. A client-supplied `status` field is never proof of approval.
+
+Run tests with `pytest` from `backend/`.
