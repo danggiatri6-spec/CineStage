@@ -12,8 +12,9 @@ shot IDs, timestamps, or filenames. Pass one scene/sequence at a time.
   across adjacent shots. Conflicting participant and blocking pins within a shot
   are reported.
 - Prop ownership: when a prop has state events in both adjacent shots, the next
-  shot must declare its state at `t=0`; its initial state must match the prior
-  shot terminal state, including owner/hand or explicit scene anchor.
+  shot must declare its state at `t=0`. Carried ownership must match the prior
+  terminal owner/hand. An explicit `unassigned` or `placed_at` state is accepted
+  as a deliberate release from the prior actor's possession.
 - Camera axis: changing `axis_side` from A to B (or B to A) on the same declared
   axis within the same scene is flagged for review. A scene change resets this
   comparison.
@@ -41,7 +42,8 @@ field path, and an actionable message.
   dramatic action. It needs beat/coverage intent before it can be classified.
 - If a prop has a state timeline in the previous shot, the next shot must declare
   its state at t=0. Use `unassigned` or `placed_at` when it is intentionally no
-  longer held; omission is reported because it would otherwise silently drop it.
+  longer held; these explicit release states are accepted, while omission is
+  reported because it would otherwise silently drop the prop.
 - Axis changes are warnings, not hard failures; intentional crossings and neutral
   resets require director review.
 - This module validates intent data only. It does not alter CelStudio scenes or
