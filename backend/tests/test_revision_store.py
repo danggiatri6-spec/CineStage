@@ -76,3 +76,19 @@ def test_parent_from_another_intent_is_rejected(tmp_path):
     child["intent_id"] = str(uuid4())
     with pytest.raises(DirectorIntentError):
         store.create_revision(child, created_by="director")
+
+def test_child_revision_helper_binds_parent_and_diff_reports_changed_fields(tmp_path):
+    store = RevisionStore(tmp_path / "director.sqlite3")
+    parent = store.create_revision(new_revision(), created_by="director")
+    child_payload = new_revision()
+    child_payload["performances"][0]["performance_notes"] = "Hold eye contact before reaching"
+    child = store.create_child_revision(
+        parent.revision_id, child_payload, created_by="director"
+    )
+    assert child.parent_revision_id == parent.revision_id
+    changes = store.diff_revisions(parent.revision_id, child.revision_id)
+    assert any(
+        change.path.endswith("/performance_notes")
+        and change.after == "Hold eye contact before reaching"
+        for change in changes
+    )
