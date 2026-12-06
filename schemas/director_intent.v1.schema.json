@@ -1,0 +1,1047 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cinestage.dev/schemas/director-intent.v1.schema.json",
+  "title": "CineStage Director Intent v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "intent_id",
+    "revision_id",
+    "status",
+    "timebase",
+    "coordinate_system",
+    "participants",
+    "blocking",
+    "performances",
+    "interactions",
+    "camera",
+    "beats",
+    "constraints"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "intent_id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "revision_id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "parent_revision_id": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "project_id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "scene_id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "shot_id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "status": {
+      "enum": [
+        "draft",
+        "proposed",
+        "review_required",
+        "approved",
+        "locked",
+        "superseded"
+      ]
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "created_by": {
+      "type": "string",
+      "minLength": 1
+    },
+    "approved_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "approved_by": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "timebase": {
+      "$ref": "#/$defs/timebase"
+    },
+    "coordinate_system": {
+      "$ref": "#/$defs/coordinateSystem"
+    },
+    "participants": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/participant"
+      },
+      "uniqueItems": true
+    },
+    "scene_anchors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/anchor"
+      }
+    },
+    "blocking": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/blocking"
+      }
+    },
+    "performances": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/performance"
+      },
+      "minItems": 1
+    },
+    "interactions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/interaction"
+      }
+    },
+    "camera": {
+      "$ref": "#/$defs/camera"
+    },
+    "beats": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/beat"
+      }
+    },
+    "constraints": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/constraint"
+      }
+    },
+    "validation": {
+      "$ref": "#/$defs/validationReport"
+    }
+  },
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "time": {
+      "type": "number",
+      "minimum": 0
+    },
+    "interval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end"
+      ],
+      "properties": {
+        "start": {
+          "$ref": "#/$defs/time"
+        },
+        "end": {
+          "$ref": "#/$defs/time"
+        }
+      }
+    },
+    "vec3": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y",
+        "z"
+      ],
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        }
+      }
+    },
+    "quat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y",
+        "z",
+        "w"
+      ],
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        },
+        "w": {
+          "type": "number"
+        }
+      }
+    },
+    "transform": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "position",
+        "rotation"
+      ],
+      "properties": {
+        "position": {
+          "$ref": "#/$defs/vec3"
+        },
+        "rotation": {
+          "$ref": "#/$defs/quat"
+        },
+        "scale": {
+          "$ref": "#/$defs/vec3"
+        }
+      }
+    },
+    "timebase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "fps",
+        "duration"
+      ],
+      "properties": {
+        "unit": {
+          "const": "seconds"
+        },
+        "fps": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "duration": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "coordinateSystem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handedness",
+        "up",
+        "forward",
+        "unit"
+      ],
+      "properties": {
+        "handedness": {
+          "const": "right"
+        },
+        "up": {
+          "const": "+Y"
+        },
+        "forward": {
+          "const": "+Z"
+        },
+        "unit": {
+          "const": "meters"
+        },
+        "origin_description": {
+          "type": "string"
+        }
+      }
+    },
+    "entityRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entity_id"
+      ],
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "asset_version_id": {
+          "type": "string"
+        },
+        "anchor": {
+          "type": "string"
+        },
+        "body_part": {
+          "type": "string"
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "entity": {
+          "$ref": "#/$defs/entityRef"
+        },
+        "point": {
+          "$ref": "#/$defs/vec3"
+        },
+        "frame": {
+          "enum": [
+            "world",
+            "actor_root",
+            "actor_local",
+            "camera",
+            "screen",
+            "object_local"
+          ]
+        },
+        "anchor_id": {
+          "type": "string"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "entity"
+          ]
+        },
+        {
+          "required": [
+            "point",
+            "frame"
+          ]
+        },
+        {
+          "required": [
+            "anchor_id"
+          ]
+        }
+      ]
+    },
+    "participant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "actor_id",
+        "character_version_id"
+      ],
+      "properties": {
+        "actor_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "character_version_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "display_name": {
+          "type": "string"
+        }
+      }
+    },
+    "anchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "anchor_id",
+        "owner_id",
+        "frame",
+        "transform"
+      ],
+      "properties": {
+        "anchor_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "frame": {
+          "enum": [
+            "world",
+            "actor_root",
+            "actor_local",
+            "object_local"
+          ]
+        },
+        "transform": {
+          "$ref": "#/$defs/transform"
+        }
+      }
+    },
+    "blocking": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "actor_id",
+        "character_version_id",
+        "root_transform"
+      ],
+      "properties": {
+        "actor_id": {
+          "type": "string"
+        },
+        "character_version_id": {
+          "type": "string"
+        },
+        "root_transform": {
+          "$ref": "#/$defs/transform"
+        },
+        "screen_side": {
+          "enum": [
+            "left",
+            "center",
+            "right",
+            "offscreen_left",
+            "offscreen_right"
+          ]
+        },
+        "screen_depth": {
+          "type": "number"
+        },
+        "path": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "time",
+              "transform"
+            ],
+            "properties": {
+              "time": {
+                "$ref": "#/$defs/time"
+              },
+              "transform": {
+                "$ref": "#/$defs/transform"
+              }
+            }
+          }
+        },
+        "spacing_constraints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "other_actor_id",
+              "min_distance",
+              "max_distance"
+            ],
+            "properties": {
+              "other_actor_id": {
+                "type": "string"
+              },
+              "min_distance": {
+                "type": "number",
+                "minimum": 0
+              },
+              "max_distance": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "interval"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "interval": {
+          "$ref": "#/$defs/interval"
+        },
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "intensity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "transition_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "hand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "palm_orientation": {
+          "$ref": "#/$defs/quat"
+        },
+        "gesture": {
+          "enum": [
+            "point",
+            "open_palm",
+            "grasp",
+            "release",
+            "wave",
+            "touch",
+            "support",
+            "hold",
+            "reach",
+            "custom"
+          ]
+        },
+        "grip": {
+          "enum": [
+            "open",
+            "relaxed",
+            "contact",
+            "holding",
+            "closed"
+          ]
+        },
+        "finger_detail": {
+          "type": "string"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/event"
+          }
+        }
+      }
+    },
+    "performance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "actor_id"
+      ],
+      "properties": {
+        "actor_id": {
+          "type": "string"
+        },
+        "body_facing": {
+          "$ref": "#/$defs/target"
+        },
+        "torso_orientation": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "enum": [
+                "maintain",
+                "target",
+                "offset"
+              ]
+            },
+            "target": {
+              "$ref": "#/$defs/target"
+            },
+            "offset": {
+              "$ref": "#/$defs/quat"
+            }
+          }
+        },
+        "posture": {
+          "type": "string"
+        },
+        "weight_shift": {
+          "type": "object",
+          "properties": {
+            "support_side": {
+              "enum": [
+                "left",
+                "right",
+                "both",
+                "unknown"
+              ]
+            },
+            "center_of_mass_intent": {
+              "type": "string"
+            }
+          }
+        },
+        "movement": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/event"
+          }
+        },
+        "head_target": {
+          "$ref": "#/$defs/target"
+        },
+        "head_orientation_offset": {
+          "$ref": "#/$defs/quat"
+        },
+        "head_motion": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/event"
+          }
+        },
+        "gaze_target": {
+          "$ref": "#/$defs/target"
+        },
+        "gaze_mode": {
+          "enum": [
+            "direct",
+            "peripheral",
+            "averted",
+            "downcast",
+            "search",
+            "closed"
+          ]
+        },
+        "gaze_events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/event"
+          }
+        },
+        "left_hand": {
+          "$ref": "#/$defs/hand"
+        },
+        "right_hand": {
+          "$ref": "#/$defs/hand"
+        },
+        "emotional_state": {
+          "type": "string"
+        },
+        "intensity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "performance_notes": {
+          "type": "string"
+        },
+        "reaction_delay": {
+          "type": "number",
+          "minimum": 0
+        },
+        "tempo": {
+          "enum": [
+            "slow",
+            "measured",
+            "natural",
+            "brisk",
+            "custom"
+          ]
+        },
+        "subtext": {
+          "type": "string"
+        }
+      }
+    },
+    "interaction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "interaction_id",
+        "type",
+        "source",
+        "target",
+        "interval",
+        "status"
+      ],
+      "properties": {
+        "interaction_id": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "look_at",
+            "gesture_toward",
+            "reach_toward",
+            "touch",
+            "hold",
+            "support",
+            "embrace",
+            "handoff",
+            "push",
+            "pull",
+            "block",
+            "follow",
+            "lead",
+            "custom"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/entityRef"
+        },
+        "target": {
+          "$ref": "#/$defs/entityRef"
+        },
+        "prop_id": {
+          "type": "string"
+        },
+        "body_part": {
+          "type": "string"
+        },
+        "target_body_part": {
+          "type": "string"
+        },
+        "interval": {
+          "$ref": "#/$defs/interval"
+        },
+        "transfer_complete_at": {
+          "$ref": "#/$defs/time"
+        },
+        "intent_strength": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "required": {
+          "type": "boolean",
+          "default": false
+        },
+        "status": {
+          "enum": [
+            "declared",
+            "solved",
+            "validated",
+            "rejected",
+            "unresolved"
+          ]
+        },
+        "solver_output_ref": {
+          "type": "string"
+        },
+        "validation_findings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "camera": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "camera_id": {
+          "type": "string"
+        },
+        "shot_size": {
+          "enum": [
+            "ECU",
+            "CU",
+            "MCU",
+            "MS",
+            "MWS",
+            "WS",
+            "EWS",
+            "custom"
+          ]
+        },
+        "angle": {
+          "enum": [
+            "eye_level",
+            "high",
+            "low",
+            "overhead",
+            "dutch",
+            "custom"
+          ]
+        },
+        "lens_intent": {
+          "type": "string"
+        },
+        "camera_transform": {
+          "$ref": "#/$defs/transform"
+        },
+        "movement": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/event"
+          }
+        },
+        "focus_target": {
+          "$ref": "#/$defs/target"
+        },
+        "depth_of_field_intent": {
+          "type": "string"
+        },
+        "composition": {
+          "type": "object",
+          "properties": {
+            "subject_priority": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "headroom": {
+              "type": "string"
+            },
+            "lead_room": {
+              "type": "string"
+            },
+            "negative_space": {
+              "type": "string"
+            }
+          }
+        },
+        "screen_direction": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "actor_id",
+              "screen_side"
+            ],
+            "properties": {
+              "actor_id": {
+                "type": "string"
+              },
+              "screen_side": {
+                "enum": [
+                  "left",
+                  "center",
+                  "right"
+                ]
+              }
+            }
+          }
+        },
+        "axis_id": {
+          "type": "string"
+        },
+        "axis_side": {
+          "enum": [
+            "A",
+            "B",
+            "neutral"
+          ]
+        },
+        "coverage_role": {
+          "enum": [
+            "master",
+            "two_shot",
+            "over_shoulder",
+            "single",
+            "insert",
+            "reaction",
+            "custom"
+          ]
+        }
+      }
+    },
+    "beat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "beat_id",
+        "interval",
+        "dramatic_function"
+      ],
+      "properties": {
+        "beat_id": {
+          "type": "string"
+        },
+        "interval": {
+          "$ref": "#/$defs/interval"
+        },
+        "dramatic_function": {
+          "type": "string"
+        },
+        "initiator": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "reaction": {
+          "type": "string"
+        },
+        "dialogue_ref": {
+          "type": "string"
+        },
+        "dialogue_text": {
+          "type": "string"
+        },
+        "emotional_turn": {
+          "type": "string"
+        },
+        "attention_target": {
+          "$ref": "#/$defs/target"
+        },
+        "required_visual_outcome": {
+          "type": "string"
+        },
+        "pause": {
+          "type": "number",
+          "minimum": 0
+        },
+        "overlap_policy": {
+          "enum": [
+            "allow",
+            "avoid",
+            "sequential"
+          ]
+        }
+      }
+    },
+    "constraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "constraint_id",
+        "kind",
+        "priority",
+        "source",
+        "status"
+      ],
+      "properties": {
+        "constraint_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "participants": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "parameters": {
+          "type": "object"
+        },
+        "priority": {
+          "enum": [
+            "hard",
+            "soft",
+            "advisory"
+          ]
+        },
+        "source": {
+          "enum": [
+            "director",
+            "imported_script",
+            "AI_proposal",
+            "system_rule"
+          ]
+        },
+        "status": {
+          "enum": [
+            "declared",
+            "solved",
+            "validated",
+            "rejected",
+            "unresolved"
+          ]
+        },
+        "solver_version": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "override": {
+          "type": "object",
+          "required": [
+            "actor_id",
+            "reason"
+          ],
+          "properties": {
+            "actor_id": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      }
+    },
+    "validationReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "validator_version": {
+          "type": "string"
+        },
+        "validated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "overall_status": {
+          "enum": [
+            "passed",
+            "warnings",
+            "failed",
+            "not_run"
+          ]
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "code",
+              "severity",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "severity": {
+                "enum": [
+                  "info",
+                  "warning",
+                  "error"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "constraint_id": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
