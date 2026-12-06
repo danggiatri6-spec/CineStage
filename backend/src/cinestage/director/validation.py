@@ -186,6 +186,115 @@ def _handoffs(intent: dict[str, Any]) -> list[ValidationFinding]:
     return findings
 
 
+def _prop_timeline(intent: dict[str, Any]) -> list[ValidationFinding]:
+    findings: list[ValidationFinding] = []
+    events_by_prop: dict[str, list[dict[str, Any]]] = {}
+    interactions = {item.get("interaction_id"): item for item in intent.get("interactions", [])}
+    for index, event in enumerate(intent.get("prop_state_events", [])):
+        prop_id = event.get("prop_id")
+        time = event.get("time")
+        state = event.get("state")
+        path = f"$.prop_state_events[{index}]"
+        if time is not None and not 0 <= time <= intent["timebase"]["duration"]:
+            findings.append(ValidationFinding(
+                "prop_state.time_out_of_range",
+                f"Prop state time {time} is outside shot duration.",
+                path=f"{path}.time",
+            ))
+        if state in {"owned_by_actor", "supported_by_actor"} and not event.get("actor_id"):
+            findings.append(ValidationFinding(
+                "prop_state.missing_actor", f"State {state!r} requires actor_id.", path=path,
+            ))
+        if state == "placed_at" and not event.get("anchor_id"):
+            findings.append(ValidationFinding(
+                "prop_state.missing_anchor", "placed_at state requires anchor_id.", path=path,
+            ))
+        if state == "in_transit" and not (event.get("from_actor_id") and event.get("to_actor_id")):
+            findings.append(ValidationFinding(
+                "prop_state.missing_transfer_actors", "in_transit requires from_actor_id and to_actor_id.", path=path,
+            ))
+        if event.get("actor_id") and event["actor_id"] not in {p["actor_id"] for p in intent["participants"]}:
+            findings.append(ValidationFinding(
+                "prop_state.unknown_actor", f"Unknown prop owner {event['actor_id']!r}.", path=f"{path}.actor_id",
+            ))
+        if event.get("from_actor_id") and event["from_actor_id"] not in {p["actor_id"] for p in intent["participants"]}:
+            findings.append(ValidationFinding(
+                "prop_state.unknown_actor", f"Unknown transfer source {event['from_actor_id']!r}.", path=f"{path}.from_actor_id",
+            ))
+        if event.get("to_actor_id") and event["to_actor_id"] not in {p["actor_id"] for p in intent["participants"]}:
+            findings.append(ValidationFinding(
+                "prop_state.unknown_actor", f"Unknown transfer recipient {event['to_actor_id']!r}.", path=f"{path}.to_actor_id",
+            ))
+        interaction_id = event.get("interaction_id")
+        if interaction_id and interaction_id not in interactions:
+            findings.append(ValidationFinding(
+                "prop_state.unknown_interaction", f"Unknown interaction {interaction_id!r}.", path=f"{path}.interaction_id",
+            ))
+        events_by_prop.setdefault(prop_id, []).append(event)
+
+    for prop_id, events in events_by_prop.items():
+        events.sort(key=lambda event: event["time"])
+        if events and events[0]["time"] > 0:
+            findings.append(ValidationFinding(
+                "prop_state.missing_initial_state",
+                f"Prop {prop_id!r} must declare its initial state at or before t=0.",
+                path="$.prop_state_events",
+            ))
+        previous_time = -1.0
+        for event in events:
+            if event["time"] == previous_time:
+                findings.append(ValidationFinding(
+                    "prop_state.ambiguous_same_time",
+                    f"Prop {prop_id!r} has multiple state events at the same time.",
+                    path="$.prop_state_events",
+                ))
+            previous_time = event["time"]
+
+    for index, interaction in enumerate(intent.get("interactions", [])):
+        if interaction.get("type") != "handoff":
+            continue
+        prop_id = interaction.get("prop_id")
+        transfer_at = interaction.get("transfer_complete_at")
+        if not prop_id or transfer_at is None:
+            continue
+        events = events_by_prop.get(prop_id, [])
+        initial = [event for event in events if event["time"] == 0]
+        matching = [
+            event for event in events
+            if event.get("interaction_id") == interaction.get("interaction_id")
+        ]
+        if not initial:
+            findings.append(ValidationFinding(
+                "prop_state.missing_initial_state",
+                f"Handoff for prop {prop_id!r} requires an explicit initial ownership state at t=0.",
+                path=f"$.interactions[{index}]",
+            ))
+            continue
+        source = interaction.get("source", {}).get("entity_id")
+        target = interaction.get("target", {}).get("entity_id")
+        initial_owner = initial[0].get("actor_id") if initial[0].get("state") == "owned_by_actor" else None
+        if initial_owner != source:
+            findings.append(ValidationFinding(
+                "prop_state.handoff_source_not_owner",
+                f"Initial owner {initial_owner!r} does not match handoff source {source!r}.",
+                path=f"$.interactions[{index}].source",
+            ))
+        if not any(
+            event.get("time") == transfer_at
+            and event.get("state") == "owned_by_actor"
+            and event.get("actor_id") == target
+            and event.get("from_actor_id") == source
+            and event.get("to_actor_id") == target
+            for event in matching
+        ):
+            findings.append(ValidationFinding(
+                "prop_state.missing_transfer_event",
+                "A handoff must emit the receiving ownership state exactly at transfer_complete_at.",
+                path=f"$.interactions[{index}].transfer_complete_at",
+            ))
+    return findings
+
+
 def validate_director_intent(data: dict[str, Any] | DirectorIntent) -> list[ValidationFinding]:
     """Validate schema plus semantics; never upgrades declared status to validated."""
     raw = data.model_dump(mode="json", exclude_none=True) if isinstance(data, DirectorIntent) else data
@@ -205,4 +314,5 @@ def validate_director_intent(data: dict[str, Any] | DirectorIntent) -> list[Vali
     findings.extend(_quaternions(raw))
     findings.extend(_references(raw, actor_set))
     findings.extend(_handoffs(raw))
+    findings.extend(_prop_timeline(raw))
     return findings
