@@ -274,12 +274,27 @@ class JobStore:
             return tuple(self._load(i, db) for i in ids)
 
     def request_cancel_scoped(self, job_id: str, *, tenant_id: str, project_id: str) -> ExecutionJob:
+        now = _now()
         with closing(self._connect()) as db:
-            row = db.execute("SELECT 1 FROM jobs WHERE job_id=? AND tenant_id=? AND project_id=?",
-                             (job_id, tenant_id, project_id)).fetchone()
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT status FROM jobs
+                WHERE job_id=? AND tenant_id=? AND project_id=?""",
+                (job_id, tenant_id, project_id)).fetchone()
             if row is None:
+                db.rollback()
                 raise JobNotFoundError(job_id)
-        return self.request_cancel(job_id)
+            if row["status"] in ("succeeded", "failed", "cancelled"):
+                db.rollback()
+                raise JobConflictError("terminal jobs cannot be cancelled")
+            db.execute("""UPDATE jobs SET cancel_requested=1,updated_at=?
+                WHERE job_id=? AND tenant_id=? AND project_id=?""",
+                (_iso(now), job_id, tenant_id, project_id))
+            if db.execute("SELECT changes()").fetchone()[0] != 1:
+                db.rollback()
+                raise JobNotFoundError(job_id)
+            self._event(db, job_id, "cancel_requested", {})
+            db.commit()
+            return self._load(job_id, db)
 
     def list_job_events_scoped(self, job_id: str, *, tenant_id: str, project_id: str) -> tuple[dict[str, Any], ...]:
         with closing(self._connect()) as db:
