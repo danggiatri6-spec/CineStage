@@ -225,3 +225,93 @@ def test_background_heartbeat_prevents_lease_reclaim_during_long_call(tmp_path):
     assert completed.status == JobStatus.SUCCEEDED
     assert completed.attempt_count == 1
     assert claimed.lease_owner == "worker-a"
+
+
+def test_authorization_receipt_is_bound_to_trusted_revision_and_consumed_atomically(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from cinestage.execution import JobConflictError
+
+    class TrustedRevisionStore:
+        def __init__(self):
+            self.record = SimpleNamespace(
+                revision_id="revision-approved-1", status="approved",
+                content_sha256="a" * 64, content={"revision_id": "revision-approved-1"})
+        def get_revision(self, revision_id):
+            assert revision_id == self.record.revision_id
+            return self.record
+        def verify_integrity(self, revision_id):
+            return True
+
+    revision_store = TrustedRevisionStore()
+    plan = {
+        "plan": {"intent_revision_id": revision_store.record.revision_id,
+                 "intent_sha256": revision_store.record.content_sha256},
+        "compilation_blocked": False, "requires_director_review": False,
+        "routes": [{"route": "video", "enabled": True, "prompt_package": {
+            "provider_id": "mock", "model_id": "mock-v1",
+            "intent_revision_id": revision_store.record.revision_id,
+            "intent_sha256": revision_store.record.content_sha256,
+            "positive_prompt": "A cinematic scene", "estimated_cost": 0.42}}]
+    }
+    store = JobStore(tmp_path / "authorized.sqlite")
+    service = ExecutionService(store, {"mock": MockGenerationProvider()})
+    approval = service.issue_authorization(
+        plan, revision_store=revision_store, revision_id=revision_store.record.revision_id,
+        user_id="user-123", route="video", ttl_seconds=120)
+    job, created = service.create_authorized_job(
+        plan, revision_store=revision_store, revision_id=revision_store.record.revision_id,
+        user_id="user-123", receipt=approval["receipt"], route="video",
+        idempotency_key="one-time-approved-job")
+    assert created is True
+    assert job.status == JobStatus.QUEUED
+    assert job.input_snapshot["director_revision_sha256"] == "a" * 64
+
+    replay, replay_created = service.create_authorized_job(
+        plan, revision_store=revision_store, revision_id=revision_store.record.revision_id,
+        user_id="user-123", receipt=approval["receipt"], route="video",
+        idempotency_key="one-time-approved-job")
+    assert replay_created is False
+    assert replay.job_id == job.job_id
+
+    with pytest.raises(JobConflictError):
+        service.create_authorized_job(
+            plan, revision_store=revision_store, revision_id=revision_store.record.revision_id,
+            user_id="another-user", receipt=approval["receipt"], route="video",
+            idempotency_key="replay-as-another-user")
+
+
+def test_authorization_receipt_rejects_unapproved_revision_and_plan_tampering(tmp_path):
+    from types import SimpleNamespace
+
+    class RevisionStoreStub:
+        def __init__(self, status):
+            self.record = SimpleNamespace(revision_id="rev-2", status=status,
+                content_sha256="b" * 64, content={})
+        def get_revision(self, revision_id):
+            return self.record
+        def verify_integrity(self, revision_id):
+            return True
+
+    store = JobStore(tmp_path / "reject-auth.sqlite")
+    service = ExecutionService(store, {"mock": MockGenerationProvider()})
+    plan = {"plan": {"intent_revision_id": "rev-2", "intent_sha256": "b" * 64},
+        "compilation_blocked": False, "requires_director_review": False,
+        "routes": [{"route": "video", "enabled": True, "prompt_package": {
+            "provider_id": "mock", "model_id": "mock-v1",
+            "intent_revision_id": "rev-2", "intent_sha256": "b" * 64}}]}
+    with pytest.raises(ExecutionRejectedError):
+        service.issue_authorization(plan, revision_store=RevisionStoreStub("draft"),
+            revision_id="rev-2", user_id="user-1", route="video")
+
+    trusted = RevisionStoreStub("locked")
+    approval = service.issue_authorization(plan, revision_store=trusted,
+        revision_id="rev-2", user_id="user-1", route="video")
+    tampered = {**plan, "routes": [{"route": "video", "enabled": True,
+        "prompt_package": {"provider_id": "mock", "model_id": "mock-v1",
+            "intent_revision_id": "rev-2", "intent_sha256": "b" * 64,
+            "positive_prompt": "Changed after authorization"}}]}
+    with pytest.raises(ExecutionRejectedError):
+        service.create_authorized_job(tampered, revision_store=trusted,
+            revision_id="rev-2", user_id="user-1", receipt=approval["receipt"],
+            route="video", idempotency_key="tampered-plan")
