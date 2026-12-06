@@ -62,7 +62,6 @@ class JobStore:
               lease_owner TEXT, lease_expires_at TEXT, provider_job_id TEXT,
               output TEXT, error TEXT, estimated_cost REAL, actual_cost REAL
             );
-            CREATE INDEX IF NOT EXISTS idx_jobs_claim ON jobs(status, next_attempt_at, next_poll_at, created_at);
             CREATE TABLE IF NOT EXISTS job_attempts (
               job_id TEXT NOT NULL REFERENCES jobs(job_id) ON DELETE CASCADE,
               attempt_number INTEGER NOT NULL, started_at TEXT NOT NULL, finished_at TEXT,
@@ -80,6 +79,7 @@ class JobStore:
                 db.execute("ALTER TABLE jobs ADD COLUMN next_poll_at TEXT")
             if "cancel_requested" not in columns:
                 db.execute("ALTER TABLE jobs ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_claim ON jobs(status, next_attempt_at, next_poll_at, created_at)")
 
     def create_job(self, *, idempotency_key: str, route: str, provider_id: str, model_id: str,
                    input_snapshot: dict[str, Any], max_attempts: int = 3,
