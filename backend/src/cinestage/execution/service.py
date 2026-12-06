@@ -145,6 +145,11 @@ class ExecutionService:
         return self.store.get_job_scoped(
             job_id, tenant_id=principal.tenant_id, project_id=principal.project_id)
 
+    def list_job_events(self, job_id: str, *, principal: ExecutionPrincipal) -> tuple[dict[str, Any], ...]:
+        self._require_scope(principal, "execution:read")
+        return self.store.list_job_events_scoped(
+            job_id, tenant_id=principal.tenant_id, project_id=principal.project_id)
+
     def list_jobs(self, *, principal: ExecutionPrincipal, limit: int = 100) -> tuple[ExecutionJob, ...]:
         self._require_scope(principal, "execution:read")
         return self.store.list_jobs_scoped(
