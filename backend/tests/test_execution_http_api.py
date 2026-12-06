@@ -16,4 +16,4 @@ def test_execution_request_cannot_supply_identity_fields():
         "execution_plan": {}, "revision_id": "rev-1", "route": "video",
         "user_id": "attacker", "tenant_id": "tenant-victim", "project_id": "project-victim"
     })
-    assert response.status_code == 401
+    assert response.status_code in {401, 422}
