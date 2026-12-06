@@ -28,6 +28,13 @@ def _digest(serialized: str) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class RevisionChange:
+    path: str
+    before: Any
+    after: Any
+
+
+@dataclass(frozen=True, slots=True)
 class RevisionRecord:
     intent_id: str
     revision_id: str
@@ -170,6 +177,50 @@ class RevisionStore:
                 (intent_id,),
             ).fetchall()
         return [self.get_revision(row["revision_id"]) for row in ids]
+
+
+    def create_child_revision(
+        self, parent_revision_id: str, intent: dict[str, Any], *, created_by: str
+    ) -> RevisionRecord:
+        """Create a new immutable child snapshot, binding its parent explicitly."""
+        parent = self.get_revision(parent_revision_id)
+        child = dict(intent)
+        child["intent_id"] = parent.intent_id
+        child["parent_revision_id"] = parent.revision_id
+        return self.create_revision(child, created_by=created_by)
+
+    def diff_revisions(self, before_revision_id: str, after_revision_id: str) -> list[RevisionChange]:
+        """Return a deterministic leaf-level JSON diff between two revisions."""
+        before = self.get_revision(before_revision_id).content
+        after = self.get_revision(after_revision_id).content
+        changes: list[RevisionChange] = []
+
+        def walk(left: Any, right: Any, path: str) -> None:
+            if isinstance(left, dict) and isinstance(right, dict):
+                for key in sorted(set(left) | set(right)):
+                    escaped = str(key).replace("~", "~0").replace("/", "~1")
+                    child_path = f"{path}/{escaped}"
+                    if key not in left:
+                        changes.append(RevisionChange(child_path, None, right[key]))
+                    elif key not in right:
+                        changes.append(RevisionChange(child_path, left[key], None))
+                    else:
+                        walk(left[key], right[key], child_path)
+            elif isinstance(left, list) and isinstance(right, list):
+                limit = max(len(left), len(right))
+                for index in range(limit):
+                    child_path = f"{path}/{index}"
+                    if index >= len(left):
+                        changes.append(RevisionChange(child_path, None, right[index]))
+                    elif index >= len(right):
+                        changes.append(RevisionChange(child_path, left[index], None))
+                    else:
+                        walk(left[index], right[index], child_path)
+            elif left != right:
+                changes.append(RevisionChange(path or "/", left, right))
+
+        walk(before, after, "")
+        return changes
 
     def verify_integrity(self, revision_id: str) -> bool:
         record = self.get_revision(revision_id)
