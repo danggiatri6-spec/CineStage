@@ -91,7 +91,7 @@ def test_bridge_reports_unmapped_hand_contact_without_faking_ik():
     }]
     result = compile_director_to_celstudio_script(plan, base_script(), mapping())
     codes = {finding["code"] for finding in result.findings}
-    assert "celstudio.hand_ik_not_yet_mapped" in codes
+    assert "celstudio.native_ik_runtime_unavailable" in codes
     assert "celstudio.contact_solver_required" in codes
 
 
@@ -102,3 +102,55 @@ def test_bridge_rejects_unknown_character_asset_mapping():
     )
     with pytest.raises(ValueError, match="not in base project"):
         compile_director_to_celstudio_script(director_plan(), base_script(), bad)
+
+
+class FakeNativeIK:
+    def __init__(self):
+        self.calls = []
+    def solve_hand_target(self, root, script, shot_id, actor_id, target_world, t, side):
+        self.calls.append((actor_id, tuple(target_world), t, side))
+        return {f"arm_{side}_x": 25.0, f"arm_{side}_y": 40.0}
+    def resolve_actor_anchor(self, root, script, shot_id, actor_id, anchor_name, t):
+        assert actor_id == "bob"
+        assert anchor_name == "hand_r"
+        return (750.0, 520.0)
+
+
+def test_bridge_solves_world_hand_target_into_native_arm_channels():
+    plan = director_plan()
+    plan["performances"][0]["right_hand"] = {
+        "target": {"point": {"x": -0.2, "y": 1.0, "z": 0.0}, "frame": "world"},
+        "events": [{"type": "reach", "interval": {"start": 1.0, "end": 2.0},
+                    "transition_seconds": 0.4,
+                    "target": {"point": {"x": 0.0, "y": 1.0, "z": 0.0}, "frame": "world"}}],
+    }
+    native = FakeNativeIK()
+    result = compile_director_to_celstudio_script(
+        plan, base_script(), mapping(), native_adapter=native, project_root="project"
+    )
+    actions = [a for a in result.script["shots"][0]["actions"] if a.get("arm_r_x") is not None]
+    assert len(actions) == 2
+    assert actions[0]["t"] == 0.0
+    assert actions[1]["t"] == 1.0
+    assert actions[1]["dur"] == 0.4
+    assert native.calls[0][1] == (620.0, 500.0)
+    assert native.calls[1][1] == (640.0, 500.0)
+    assert not any(f["code"] == "celstudio.native_ik_runtime_unavailable" for f in result.findings)
+
+
+def test_bridge_resolves_hand_target_to_another_actors_native_anchor():
+    plan = director_plan()
+    plan["performances"][0]["left_hand"] = {
+        "events": [{
+            "type": "touch", "interval": {"start": 1.0, "end": 1.5},
+            "target": {"entity": {"entity_id": "bob", "body_part": "right_hand"}},
+        }]
+    }
+    native = FakeNativeIK()
+    result = compile_director_to_celstudio_script(
+        plan, base_script(), mapping(), native_adapter=native, project_root="project"
+    )
+    assert native.calls == [("alice", (750.0, 520.0), 1.0, "l")]
+    action = next(a for a in result.script["shots"][0]["actions"] if a.get("arm_l_x") == 25.0)
+    assert action["t"] == 1.0
+    assert not result.findings
