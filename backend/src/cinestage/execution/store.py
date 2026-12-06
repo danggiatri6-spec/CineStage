@@ -140,6 +140,9 @@ class JobStore:
             expires_at: datetime, tenant_id: str | None = None, project_id: str | None = None) -> str:
         if not user_id.strip() or not revision_id.strip() or not route.strip():
             raise ValueError("user, revision and route are required")
+        if (tenant_id is None) != (project_id is None) or (
+                tenant_id is not None and (not tenant_id.strip() or not project_id.strip())):
+            raise ValueError("tenant_id and project_id must both be non-blank or both be absent")
         if estimated_cost is not None and (not math.isfinite(estimated_cost) or estimated_cost < 0):
             raise ValueError("estimated_cost must be finite and non-negative")
         now = _now()
@@ -160,6 +163,11 @@ class JobStore:
             project_id: str | None = None) -> tuple[ExecutionJob, bool]:
         if not idempotency_key.strip() or max_attempts < 1:
             raise ValueError("valid idempotency_key and max_attempts are required")
+        if estimated_cost is not None and (not math.isfinite(estimated_cost) or estimated_cost < 0):
+            raise ValueError("estimated_cost must be finite and non-negative")
+        if (tenant_id is None) != (project_id is None) or (
+                tenant_id is not None and (not tenant_id.strip() or not project_id.strip())):
+            raise ValueError("tenant_id and project_id must both be non-blank or both be absent")
         canonical = _json(input_snapshot)
         digest = hashlib.sha256(canonical.encode()).hexdigest()
         receipt_hash = hashlib.sha256(receipt.encode("utf-8")).hexdigest()
