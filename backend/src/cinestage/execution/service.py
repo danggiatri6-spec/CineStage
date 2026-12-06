@@ -48,6 +48,21 @@ class ExecutionService:
             model_id=model_id, input_snapshot=snapshot, max_attempts=max_attempts,
             estimated_cost=estimated_cost)
 
+
+    def cancel_job(self, job_id: str) -> ExecutionJob:
+        job = self.store.request_cancel(job_id)
+        provider_cancel_error = None
+        if job.provider_job_id:
+            provider = self.providers.get(job.provider_id)
+            if provider is None:
+                provider_cancel_error = f"provider {job.provider_id!r} is not registered"
+            else:
+                try:
+                    provider.cancel(job.provider_job_id)
+                except Exception as exc:
+                    provider_cancel_error = f"{type(exc).__name__}: {exc}"
+        return self.store.finalize_cancel(job_id, error=provider_cancel_error)
+
     def run_one(self, worker_id: str, *, lease_seconds: int = 120,
                 poll_delay_seconds: int = 5) -> ExecutionJob | None:
         job = self.store.claim_next(worker_id, lease_seconds)
