@@ -86,3 +86,83 @@ def test_mock_provider_execution_end_to_end(tmp_path):
     assert done.status == JobStatus.SUCCEEDED
     assert done.output["asset_uri"].startswith("mock://generated/")
     assert done.actual_cost == 0.0
+
+
+class DeferredProvider(MockGenerationProvider):
+    def __init__(self):
+        super().__init__()
+        self.poll_calls = 0
+
+    def poll(self, provider_job_id):
+        from cinestage.execution.providers import ProviderStatus
+        self.poll_calls += 1
+        if self.poll_calls < 3:
+            return ProviderStatus("running")
+        return ProviderStatus("succeeded", {"asset_uri": "mock://deferred/final"}, actual_cost=0.25)
+
+
+def test_remote_polling_does_not_consume_generation_attempts(tmp_path):
+    store = JobStore(tmp_path / "polling.sqlite")
+    provider = DeferredProvider()
+    service = ExecutionService(store, {"mock": provider})
+    job, _ = service.create_job(compiled_plan(), route="video",
+        idempotency_key="deferred-job", user_authorized=True)
+
+    first = service.run_one("worker-a")
+    assert first.status == JobStatus.RUNNING
+    assert first.attempt_count == 1
+    assert first.provider_job_id == "mock-1"
+    assert first.attempts[0].status == "running"
+    assert first.next_poll_at is not None
+
+    # Make the scheduled poll immediately due without sleeping.
+    with store._connect() as db:
+        db.execute("UPDATE jobs SET next_poll_at=NULL WHERE job_id=?", (job.job_id,))
+    second = service.run_one("worker-b")
+    assert second.status == JobStatus.RUNNING
+    assert second.attempt_count == 1
+    assert len(second.attempts) == 1
+    assert provider.poll_calls == 2
+
+    with store._connect() as db:
+        db.execute("UPDATE jobs SET next_poll_at=NULL WHERE job_id=?", (job.job_id,))
+    third = service.run_one("worker-c")
+    assert third.status == JobStatus.SUCCEEDED
+    assert third.attempt_count == 1
+    assert len(third.attempts) == 1
+    assert third.actual_cost == 0.25
+    assert provider.poll_calls == 3
+
+
+def test_poll_transport_error_keeps_remote_job_and_attempt(tmp_path):
+    from cinestage.execution.providers import ProviderStatus
+
+    class FlakyPollProvider(MockGenerationProvider):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def poll(self, provider_job_id):
+            self.calls += 1
+            if self.calls == 1:
+                raise TimeoutError("temporary network timeout")
+            return ProviderStatus("succeeded", {"asset_uri": "mock://recovered"})
+
+    store = JobStore(tmp_path / "poll-error.sqlite")
+    provider = FlakyPollProvider()
+    service = ExecutionService(store, {"mock": provider})
+    job, _ = service.create_job(compiled_plan(), route="video",
+        idempotency_key="poll-error-job", user_authorized=True)
+
+    waiting = service.run_one("worker-a")
+    assert waiting.status == JobStatus.RUNNING
+    assert waiting.attempt_count == 1
+    assert waiting.provider_job_id == "mock-1"
+    assert "TimeoutError" in waiting.error
+
+    with store._connect() as db:
+        db.execute("UPDATE jobs SET next_poll_at=NULL WHERE job_id=?", (job.job_id,))
+    done = service.run_one("worker-b")
+    assert done.status == JobStatus.SUCCEEDED
+    assert done.attempt_count == 1
+    assert len(done.attempts) == 1
