@@ -28,6 +28,9 @@ class ExecutionService:
                    user_authorized: bool, max_attempts: int = 3) -> tuple[ExecutionJob, bool]:
         if user_authorized is not True:
             raise AuthorizationError("explicit user authorization is required before creating a generation job")
+        raise ExecutionRejectedError(
+            "boolean authorization is deprecated; use issue_authorization and create_authorized_job"
+        )
         if execution_plan.get("compilation_blocked"):
             raise ExecutionRejectedError("director compilation is blocked")
         if execution_plan.get("requires_director_review"):
