@@ -41,7 +41,7 @@ def test_prop_owner_carries_across_shot_boundary():
 def test_prop_owner_change_without_handoff_is_an_error():
     first = shot("s1", prop_events=[event(0), event(4)])
     second = shot("s2", prop_events=[event(0, actor="bob")])
-    assert "continuity.prop_state_discontinuity" not in codes(validate_film_continuity([first, second]))
+    assert "continuity.prop_state_discontinuity" in codes(validate_film_continuity([first, second]))
 
 
 def test_prop_missing_zero_time_state_is_a_warning():
