@@ -56,3 +56,48 @@ def test_project_routes_require_runtime_configuration():
     app = FastAPI()
     app.include_router(router)
     assert TestClient(app).get("/api/v1/celstudio/projects/demo").status_code == 503
+
+def test_director_preview_route_returns_unsaved_native_script(tmp_path):
+    class PreviewAdapter(FakeAdapter):
+        def load(self, root):
+            return SimpleNamespace(root=Path(root), script={
+                "id": "demo", "fps": 24, "width": 1920, "height": 1080,
+                "characters": {"alice_rig": {}, "bob_rig": {}},
+                "sets": {"room": {}}, "props": {}, "shots": [],
+            })
+    app = FastAPI()
+    app.include_router(router)
+    app.state.celstudio_adapter = PreviewAdapter()
+    app.state.celstudio_projects = {"demo": tmp_path}
+    payload = {
+        "director_plan": {
+            "shot_id": "shot-01", "duration_seconds": 2, "fps": 24,
+            "participants": [{"actor_id": "alice"}, {"actor_id": "bob"}],
+            "blocking": [
+                {"actor_id": "alice", "root_transform": {
+                    "position": {"x": -1, "y": 0, "z": 0},
+                    "rotation": {"x": 0, "y": 0.70710678, "z": 0, "w": 0.70710678}}},
+                {"actor_id": "bob", "root_transform": {
+                    "position": {"x": 1, "y": 0, "z": 0},
+                    "rotation": {"x": 0, "y": -0.70710678, "z": 0, "w": 0.70710678}}},
+            ],
+            "performances": [
+                {"actor_id": "alice", "gaze_target": {"entity": {"entity_id": "bob"}}},
+                {"actor_id": "bob", "gaze_target": {"entity": {"entity_id": "alice"}}},
+            ],
+            "interactions": [],
+        },
+        "set_name": "room",
+        "character_by_actor": {"alice": "alice_rig", "bob": "bob_rig"},
+        "projection": {
+            "pixels_per_meter": 100, "origin_x": 640, "ground_y": 600,
+            "screen_right_axis": "x", "depth_axis": "z",
+        },
+    }
+    response = TestClient(app).post("/api/v1/celstudio/projects/demo/director-preview", json=payload)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["saved"] is False
+    assert body["script"]["shots"][0]["id"] == "shot-01"
+    assert len([a for a in body["script"]["shots"][0]["actions"] if a["do"] == "look_at"]) == 2
+
