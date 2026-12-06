@@ -291,7 +291,7 @@ def test_bridge_maps_prop_state_events_to_native_hand_anchors():
     assert props[0]["spec"]["channels"]["opacity"] == [
         [0.0, 1.0, "step"], [1.5, 0.0, "step"]
     ]
-    assert props[1]["spec"]["channels"]["opacity"] == [[1.5, 1.0, "step"]]
+    assert props[1]["spec"]["channels"]["opacity"] == [[0.0, 0.0, "step"], [1.5, 1.0, "step"]]
     assert not result.findings
 
 
