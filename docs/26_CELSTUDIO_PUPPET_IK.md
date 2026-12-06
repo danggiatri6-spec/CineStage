@@ -89,3 +89,20 @@ a deterministic timeline ownership switch, not a physics simulation. It does
 not infer grip/finger articulation, prop collision, two-hand carrying,
 placement on arbitrary surfaces, or a transfer trajectory for the prop mesh.
 Those remain explicit director/solver work rather than guessed behavior.
+
+
+## Prop possession state events
+
+DirectorIntent `prop_state_events` with `owned_by_actor` or
+`supported_by_actor` are also translated into native prop instances when the
+prop id matches the CelStudio prop library. Each ownership segment attaches
+the asset to the named actor's explicit left or right hand anchor; the next
+state event closes the prior segment, and an ownership change switches the
+visible instance at that timeline boundary. `unassigned` and
+`in_transit` close an active ownership segment without inventing a holder.
+
+Two-hand grips and `placed_at` states are not guessed: they produce review
+findings until a two-anchor prop constraint or explicit scene-surface anchor
+mapping is available. For a prop also described by a `handoff` interaction,
+the handoff interaction owns the transfer track so the same prop is not
+instantiated twice by both mechanisms.
