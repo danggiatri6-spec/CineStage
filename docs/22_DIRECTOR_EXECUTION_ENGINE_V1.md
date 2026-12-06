@@ -7,10 +7,15 @@ The Director Execution Engine converts a compiled route-specific PromptPackage i
 ## Safety and authorization boundary
 
 - Compilation and preview never imply permission to generate.
-- Job creation requires explicit authorization from the trusted application layer.
+- Compilation and preview never imply permission to generate.
+- The legacy boolean-only `create_job(..., user_authorized=True)` path is disabled.
+- `issue_authorization` resolves the revision from the trusted RevisionStore, verifies the immutable content hash and requires effective status `approved` or `locked`.
+- The short-lived, opaque receipt is bound to user ID, revision ID/hash, complete execution-plan hash, route, provider/model and estimated cost.
+- `create_authorized_job` repeats trusted revision and plan checks immediately before job creation.
+- Receipt consumption and job insertion share one SQLite `BEGIN IMMEDIATE` transaction; failures roll back both.
+- Receipts are one-time. Exact idempotent replay returns only the job created by that receipt, and identity/binding checks happen before replay handling.
 - Blocked plans, plans requiring director review, disabled routes, missing PromptPackages, unregistered providers and provider/model mismatches are rejected.
-- The boolean authorization argument is an internal boundary, not production authentication. A future HTTP endpoint must bind a server-side authorization receipt to the exact plan hash, route and displayed cost.
-- Production execution must resolve immutable DirectorIntent revisions from the trusted RevisionStore and verify effective approval/lock metadata.
+- This is a service-layer authorization primitive, not a substitute for authenticated user identity, project/tenant authorization, CSRF protection or secure API deployment.
 - Provider credentials must never enter job snapshots, logs or client-side code.
 
 ## Scorpio AI provider reservation
