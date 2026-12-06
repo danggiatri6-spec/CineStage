@@ -329,7 +329,7 @@ def test_authorization_receipt_rejects_unapproved_revision_and_plan_tampering(tm
         "prompt_package": {"provider_id": "mock", "model_id": "mock-v1",
             "intent_revision_id": "rev-2", "intent_sha256": "b" * 64,
             "positive_prompt": "Changed after authorization"}}]}
-    with pytest.raises(ExecutionRejectedError):
+    with pytest.raises(JobConflictError):
         service.create_authorized_job(tampered, revision_store=trusted,
             revision_id="rev-2", user_id="user-1", receipt=approval["receipt"],
             route="video", idempotency_key="tampered-plan")
