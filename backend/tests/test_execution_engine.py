@@ -600,3 +600,19 @@ def test_legacy_database_migration_quarantines_unscoped_jobs_and_receipts(tmp_pa
     with pytest.raises(JobNotFoundError):
         store.get_job_scoped("legacy-job", tenant_id="tenant-default", project_id="project-default")
     assert store.list_jobs_scoped(tenant_id="tenant-default", project_id="project-default") == ()
+
+
+def test_receipt_store_rejects_partial_scope_and_invalid_cost(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    store = JobStore(tmp_path / "receipt-validation.sqlite")
+    expires = datetime.now(timezone.utc) + timedelta(seconds=60)
+    base = dict(user_id="user", revision_id="rev", revision_sha256="a" * 64,
+        plan_sha256="b" * 64, route="video", provider_id="mock", model_id="mock-v1",
+        estimated_cost=0.0, expires_at=expires)
+    with pytest.raises(ValueError, match="tenant_id and project_id"):
+        store.issue_authorization_receipt(**base, tenant_id="tenant-only")
+    with pytest.raises(ValueError, match="tenant_id and project_id"):
+        store.issue_authorization_receipt(**base, tenant_id=" ", project_id="project")
+    with pytest.raises(ValueError, match="finite and non-negative"):
+        store.issue_authorization_receipt(**(base | {"estimated_cost": float("nan")}),
+            tenant_id="tenant", project_id="project")
