@@ -1,18 +1,37 @@
-"""SQLite job store with atomic claims and guarded state transitions."""
+"""Durable SQLite execution queue with generation attempts separated from polling."""
 from __future__ import annotations
-import hashlib, json, sqlite3, uuid
+
+import hashlib
+import json
+import sqlite3
+import uuid
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
 from .models import ExecutionJob, JobAttempt, JobStatus
 
-class JobConflictError(RuntimeError): pass
-class JobNotFoundError(LookupError): pass
 
-def _now() -> datetime: return datetime.now(timezone.utc)
-def _iso(value: datetime | None) -> str | None: return value.isoformat() if value else None
-def _json(value: Any) -> str: return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+class JobConflictError(RuntimeError):
+    pass
+
+
+class JobNotFoundError(LookupError):
+    pass
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
 
 class JobStore:
     def __init__(self, database: str | Path):
@@ -26,6 +45,9 @@ class JobStore:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=30000")
+        if self.database != ":memory:":
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
         return conn
 
     def _initialize(self):
@@ -36,10 +58,11 @@ class JobStore:
               route TEXT NOT NULL, provider_id TEXT NOT NULL, model_id TEXT NOT NULL,
               status TEXT NOT NULL, input_sha256 TEXT NOT NULL, input_snapshot TEXT NOT NULL,
               created_at TEXT NOT NULL, updated_at TEXT NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0,
-              max_attempts INTEGER NOT NULL, next_attempt_at TEXT, lease_owner TEXT, lease_expires_at TEXT,
-              provider_job_id TEXT, output TEXT, error TEXT, estimated_cost REAL, actual_cost REAL
+              max_attempts INTEGER NOT NULL, next_attempt_at TEXT, next_poll_at TEXT,
+              lease_owner TEXT, lease_expires_at TEXT, provider_job_id TEXT,
+              output TEXT, error TEXT, estimated_cost REAL, actual_cost REAL
             );
-            CREATE INDEX IF NOT EXISTS idx_jobs_claim ON jobs(status, next_attempt_at, created_at);
+            CREATE INDEX IF NOT EXISTS idx_jobs_claim ON jobs(status, next_attempt_at, next_poll_at, created_at);
             CREATE TABLE IF NOT EXISTS job_attempts (
               job_id TEXT NOT NULL REFERENCES jobs(job_id) ON DELETE CASCADE,
               attempt_number INTEGER NOT NULL, started_at TEXT NOT NULL, finished_at TEXT,
@@ -52,13 +75,19 @@ class JobStore:
               occurred_at TEXT NOT NULL, event_type TEXT NOT NULL, details TEXT NOT NULL
             );
             """)
+            columns = {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}
+            if "next_poll_at" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN next_poll_at TEXT")
 
     def create_job(self, *, idempotency_key: str, route: str, provider_id: str, model_id: str,
                    input_snapshot: dict[str, Any], max_attempts: int = 3,
                    estimated_cost: float | None = None) -> tuple[ExecutionJob, bool]:
-        if not idempotency_key.strip(): raise ValueError("idempotency_key must not be blank")
-        if max_attempts < 1: raise ValueError("max_attempts must be at least 1")
-        if estimated_cost is not None and estimated_cost < 0: raise ValueError("estimated_cost cannot be negative")
+        if not idempotency_key.strip():
+            raise ValueError("idempotency_key must not be blank")
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be at least 1")
+        if estimated_cost is not None and estimated_cost < 0:
+            raise ValueError("estimated_cost cannot be negative")
         canonical = _json(input_snapshot)
         digest = hashlib.sha256(canonical.encode()).hexdigest()
         now = _now()
@@ -66,99 +95,200 @@ class JobStore:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute("SELECT * FROM jobs WHERE idempotency_key=?", (idempotency_key,)).fetchone()
             if existing:
-                if existing["input_sha256"] != digest or existing["route"] != route or existing["provider_id"] != provider_id or existing["model_id"] != model_id:
+                if (existing["input_sha256"] != digest or existing["route"] != route
+                        or existing["provider_id"] != provider_id or existing["model_id"] != model_id):
                     db.rollback()
                     raise JobConflictError("idempotency key already exists with different execution input")
                 db.commit()
                 return self._load(existing["job_id"], db), False
             job_id = str(uuid.uuid4())
-            db.execute("""INSERT INTO jobs(job_id,idempotency_key,route,provider_id,model_id,status,input_sha256,input_snapshot,created_at,updated_at,max_attempts,estimated_cost)
+            db.execute("""INSERT INTO jobs(job_id,idempotency_key,route,provider_id,model_id,status,
+                input_sha256,input_snapshot,created_at,updated_at,max_attempts,estimated_cost)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (job_id,idempotency_key,route,provider_id,model_id,JobStatus.QUEUED.value,digest,canonical,_iso(now),_iso(now),max_attempts,estimated_cost))
+                (job_id, idempotency_key, route, provider_id, model_id, JobStatus.QUEUED.value,
+                 digest, canonical, _iso(now), _iso(now), max_attempts, estimated_cost))
             self._event(db, job_id, "queued", {"input_sha256": digest})
             db.commit()
             return self._load(job_id), True
 
     def _event(self, db, job_id, kind, details):
         db.execute("INSERT INTO job_events(job_id,occurred_at,event_type,details) VALUES(?,?,?,?)",
-                   (job_id,_iso(_now()),kind,_json(details)))
+                   (job_id, _iso(_now()), kind, _json(details)))
 
     def _load(self, job_id: str, db=None) -> ExecutionJob:
         own = db is None
         conn = self._connect() if own else db
         try:
             row = conn.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
-            if row is None: raise JobNotFoundError(job_id)
-            attempts = conn.execute("SELECT * FROM job_attempts WHERE job_id=? ORDER BY attempt_number", (job_id,)).fetchall()
-            return ExecutionJob(job_id=row["job_id"], idempotency_key=row["idempotency_key"], route=row["route"],
+            if row is None:
+                raise JobNotFoundError(job_id)
+            attempts = conn.execute("SELECT * FROM job_attempts WHERE job_id=? ORDER BY attempt_number",
+                                    (job_id,)).fetchall()
+            return ExecutionJob(
+                job_id=row["job_id"], idempotency_key=row["idempotency_key"], route=row["route"],
                 provider_id=row["provider_id"], model_id=row["model_id"], status=row["status"],
                 input_sha256=row["input_sha256"], input_snapshot=json.loads(row["input_snapshot"]),
                 created_at=row["created_at"], updated_at=row["updated_at"], attempt_count=row["attempt_count"],
                 max_attempts=row["max_attempts"], next_attempt_at=row["next_attempt_at"],
-                lease_owner=row["lease_owner"], lease_expires_at=row["lease_expires_at"],
-                provider_job_id=row["provider_job_id"], output=json.loads(row["output"]) if row["output"] else None,
-                error=row["error"], estimated_cost=row["estimated_cost"], actual_cost=row["actual_cost"],
-                attempts=tuple(JobAttempt(attempt_number=a["attempt_number"],started_at=a["started_at"],
-                    finished_at=a["finished_at"],provider_job_id=a["provider_job_id"],status=a["status"],
-                    error=a["error"],output=json.loads(a["output"]) if a["output"] else None,
-                    estimated_cost=a["estimated_cost"],actual_cost=a["actual_cost"]) for a in attempts))
+                next_poll_at=row["next_poll_at"], lease_owner=row["lease_owner"],
+                lease_expires_at=row["lease_expires_at"], provider_job_id=row["provider_job_id"],
+                output=json.loads(row["output"]) if row["output"] else None, error=row["error"],
+                estimated_cost=row["estimated_cost"], actual_cost=row["actual_cost"],
+                attempts=tuple(JobAttempt(
+                    attempt_number=a["attempt_number"], started_at=a["started_at"],
+                    finished_at=a["finished_at"], provider_job_id=a["provider_job_id"],
+                    status=a["status"], error=a["error"],
+                    output=json.loads(a["output"]) if a["output"] else None,
+                    estimated_cost=a["estimated_cost"], actual_cost=a["actual_cost"])
+                    for a in attempts))
         finally:
-            if own: conn.close()
+            if own:
+                conn.close()
 
-    def get_job(self, job_id: str) -> ExecutionJob: return self._load(job_id)
+    def get_job(self, job_id: str) -> ExecutionJob:
+        return self._load(job_id)
 
     def list_jobs(self, limit: int = 100) -> tuple[ExecutionJob, ...]:
-        if not 1 <= limit <= 500: raise ValueError("limit must be between 1 and 500")
+        if not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
         with closing(self._connect()) as db:
-            ids = [r["job_id"] for r in db.execute("SELECT job_id FROM jobs ORDER BY created_at DESC LIMIT ?",(limit,))]
+            ids = [r["job_id"] for r in db.execute(
+                "SELECT job_id FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,))]
             return tuple(self._load(i, db) for i in ids)
 
     def claim_next(self, worker_id: str, lease_seconds: int = 120) -> ExecutionJob | None:
-        if not worker_id.strip() or lease_seconds < 1: raise ValueError("worker_id and positive lease_seconds are required")
-        now = _now(); expiry = now + timedelta(seconds=lease_seconds)
+        if not worker_id.strip() or lease_seconds < 1:
+            raise ValueError("worker_id and positive lease_seconds are required")
+        now = _now()
+        expiry = now + timedelta(seconds=lease_seconds)
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""SELECT * FROM jobs WHERE
                 (status='queued' AND (next_attempt_at IS NULL OR next_attempt_at<=?))
-                OR (status='running' AND lease_expires_at<=?)
-                ORDER BY created_at LIMIT 1""",(_iso(now),_iso(now))).fetchone()
-            if not row: db.commit(); return None
-            attempt = row["attempt_count"] + 1
-            if attempt > row["max_attempts"]:
-                db.execute("UPDATE jobs SET status='failed',error='maximum attempts exhausted',updated_at=? WHERE job_id=?",(_iso(now),row["job_id"]))
-                self._event(db,row["job_id"],"failed",{"reason":"maximum attempts exhausted"})
-                db.commit(); return None
-            db.execute("UPDATE jobs SET status='running',attempt_count=?,lease_owner=?,lease_expires_at=?,updated_at=?,error=NULL WHERE job_id=?",
-                       (attempt,worker_id,_iso(expiry),_iso(now),row["job_id"]))
-            db.execute("INSERT INTO job_attempts(job_id,attempt_number,started_at,status) VALUES(?,?,?,'running')",
-                       (row["job_id"],attempt,_iso(now)))
-            self._event(db,row["job_id"],"claimed",{"worker_id":worker_id,"attempt":attempt})
+                OR (status='running' AND (
+                    (lease_owner IS NULL AND (next_poll_at IS NULL OR next_poll_at<=?))
+                    OR (lease_expires_at IS NOT NULL AND lease_expires_at<=?)
+                )) ORDER BY created_at LIMIT 1""", (_iso(now), _iso(now), _iso(now))).fetchone()
+            if not row:
+                db.commit()
+                return None
+
+            # A persisted provider_job_id means this is a poll/recovery cycle, not a new generation.
+            is_poll = row["status"] == "running" and bool(row["provider_job_id"])
+            if is_poll:
+                attempt = row["attempt_count"]
+                previous_owner = row["lease_owner"]
+                if previous_owner and row["lease_expires_at"] and row["lease_expires_at"] <= _iso(now):
+                    self._event(db, row["job_id"], "poll_lease_expired",
+                                {"previous_worker": previous_owner, "attempt": attempt})
+            else:
+                attempt = row["attempt_count"] + 1
+                if attempt > row["max_attempts"]:
+                    db.execute("UPDATE jobs SET status='failed',error='maximum attempts exhausted',updated_at=? WHERE job_id=?",
+                               (_iso(now), row["job_id"]))
+                    self._event(db, row["job_id"], "failed", {"reason": "maximum attempts exhausted"})
+                    db.commit()
+                    return None
+                # If a worker died before persisting the provider submission, close its attempt.
+                if row["status"] == "running" and row["attempt_count"]:
+                    db.execute("""UPDATE job_attempts SET status='interrupted',finished_at=?,
+                        error='worker lease expired before provider job id was persisted'
+                        WHERE job_id=? AND attempt_number=? AND finished_at IS NULL""",
+                        (_iso(now), row["job_id"], row["attempt_count"]))
+            db.execute("""UPDATE jobs SET status='running',attempt_count=?,lease_owner=?,lease_expires_at=?,
+                updated_at=?,next_attempt_at=NULL,next_poll_at=NULL,error=NULL WHERE job_id=?""",
+                (attempt, worker_id, _iso(expiry), _iso(now), row["job_id"]))
+            if not is_poll:
+                db.execute("INSERT INTO job_attempts(job_id,attempt_number,started_at,status) VALUES(?,?,?,'running')",
+                           (row["job_id"], attempt, _iso(now)))
+            self._event(db, row["job_id"], "poll_claimed" if is_poll else "claimed",
+                        {"worker_id": worker_id, "attempt": attempt})
             db.commit()
             return self._load(row["job_id"])
+
+    def record_submission(self, job_id: str, worker_id: str, provider_job_id: str,
+                          estimated_cost: float | None = None) -> ExecutionJob:
+        if not provider_job_id.strip():
+            raise ValueError("provider_job_id must not be blank")
+        if estimated_cost is not None and estimated_cost < 0:
+            raise ValueError("estimated_cost cannot be negative")
+        now = _now()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+            if row is None:
+                raise JobNotFoundError(job_id)
+            if row["status"] != "running" or row["lease_owner"] != worker_id:
+                db.rollback()
+                raise JobConflictError("only the current lease owner can persist a provider submission")
+            if row["provider_job_id"] and row["provider_job_id"] != provider_job_id:
+                db.rollback()
+                raise JobConflictError("provider job id cannot be replaced")
+            db.execute("UPDATE jobs SET provider_job_id=?,estimated_cost=COALESCE(?,estimated_cost) WHERE job_id=?",
+                       (provider_job_id, estimated_cost, job_id))
+            db.execute("""UPDATE job_attempts SET provider_job_id=?,estimated_cost=COALESCE(?,estimated_cost)
+                WHERE job_id=? AND attempt_number=?""",
+                (provider_job_id, estimated_cost, job_id, row["attempt_count"]))
+            self._event(db, job_id, "provider_submitted", {"provider_job_id": provider_job_id})
+            db.commit()
+            return self._load(job_id)
+
+    def schedule_poll(self, job_id: str, worker_id: str, *, provider_job_id: str,
+                      delay_seconds: int = 5, error: str | None = None) -> ExecutionJob:
+        now = _now()
+        next_poll = now + timedelta(seconds=max(1, delay_seconds))
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+            if row is None:
+                raise JobNotFoundError(job_id)
+            if row["status"] != "running" or row["lease_owner"] != worker_id:
+                db.rollback()
+                raise JobConflictError("only the current lease owner can schedule polling")
+            if row["provider_job_id"] and row["provider_job_id"] != provider_job_id:
+                db.rollback()
+                raise JobConflictError("provider job id does not match the persisted submission")
+            db.execute("""UPDATE jobs SET provider_job_id=?,status='running',next_poll_at=?,
+                lease_owner=NULL,lease_expires_at=NULL,updated_at=?,error=? WHERE job_id=?""",
+                (provider_job_id, _iso(next_poll), _iso(now), error, job_id))
+            db.execute("UPDATE job_attempts SET provider_job_id=?,error=? WHERE job_id=? AND attempt_number=?",
+                       (provider_job_id, error, job_id, row["attempt_count"]))
+            self._event(db, job_id, "poll_scheduled",
+                        {"provider_job_id": provider_job_id, "next_poll_at": _iso(next_poll), "error": error})
+            db.commit()
+            return self._load(job_id)
 
     def finish_attempt(self, job_id: str, worker_id: str, *, success: bool,
                        provider_job_id: str | None = None, output: dict | None = None,
                        error: str | None = None, actual_cost: float | None = None,
                        retry_delay_seconds: int = 30) -> ExecutionJob:
-        if actual_cost is not None and actual_cost < 0: raise ValueError("actual_cost cannot be negative")
+        if actual_cost is not None and actual_cost < 0:
+            raise ValueError("actual_cost cannot be negative")
         now = _now()
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM jobs WHERE job_id=?",(job_id,)).fetchone()
-            if row is None: raise JobNotFoundError(job_id)
+            row = db.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+            if row is None:
+                raise JobNotFoundError(job_id)
             if row["status"] != "running" or row["lease_owner"] != worker_id:
-                db.rollback(); raise JobConflictError("only the current lease owner can finish a running job")
+                db.rollback()
+                raise JobConflictError("only the current lease owner can finish a running job")
             attempt = row["attempt_count"]
-            final_status = JobStatus.SUCCEEDED.value if success else (JobStatus.QUEUED.value if attempt < row["max_attempts"] else JobStatus.FAILED.value)
-            next_at = _iso(now + timedelta(seconds=max(0,retry_delay_seconds))) if final_status == JobStatus.QUEUED.value else None
+            final_status = JobStatus.SUCCEEDED.value if success else (
+                JobStatus.QUEUED.value if attempt < row["max_attempts"] else JobStatus.FAILED.value)
+            next_at = _iso(now + timedelta(seconds=max(0, retry_delay_seconds))) if final_status == "queued" else None
             output_json = _json(output) if output is not None else None
-            db.execute("""UPDATE job_attempts SET finished_at=?,provider_job_id=?,status=?,error=?,output=?,actual_cost=?
-                WHERE job_id=? AND attempt_number=?""",
-                (_iso(now),provider_job_id,"succeeded" if success else "failed",error,output_json,actual_cost,job_id,attempt))
-            db.execute("""UPDATE jobs SET status=?,updated_at=?,next_attempt_at=?,lease_owner=NULL,lease_expires_at=NULL,
-                provider_job_id=?,output=?,error=?,actual_cost=COALESCE(?,actual_cost) WHERE job_id=?""",
-                (final_status,_iso(now),next_at,provider_job_id,output_json,error,actual_cost,job_id))
-            self._event(db,job_id,final_status,{"attempt":attempt,"provider_job_id":provider_job_id,"error":error,"actual_cost":actual_cost})
+            attempt_status = "succeeded" if success else "failed"
+            db.execute("""UPDATE job_attempts SET finished_at=?,provider_job_id=COALESCE(?,provider_job_id),
+                status=?,error=?,output=?,actual_cost=? WHERE job_id=? AND attempt_number=?""",
+                (_iso(now), provider_job_id, attempt_status, error, output_json, actual_cost, job_id, attempt))
+            db.execute("""UPDATE jobs SET status=?,updated_at=?,next_attempt_at=?,next_poll_at=NULL,
+                lease_owner=NULL,lease_expires_at=NULL,provider_job_id=NULL,output=?,error=?,
+                actual_cost=COALESCE(?,actual_cost) WHERE job_id=?""",
+                (final_status, _iso(now), next_at, output_json, error, actual_cost, job_id))
+            self._event(db, job_id, final_status,
+                        {"attempt": attempt, "provider_job_id": provider_job_id, "error": error,
+                         "actual_cost": actual_cost})
             db.commit()
             return self._load(job_id)
 
@@ -166,11 +296,13 @@ class JobStore:
         now = _now()
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT status FROM jobs WHERE job_id=?",(job_id,)).fetchone()
-            if not row: raise JobNotFoundError(job_id)
-            if row["status"] not in ("queued","needs_review"):
-                db.rollback(); raise JobConflictError("only queued or needs_review jobs can be cancelled")
-            db.execute("UPDATE jobs SET status='cancelled',updated_at=? WHERE job_id=?",(_iso(now),job_id))
-            self._event(db,job_id,"cancelled",{})
+            row = db.execute("SELECT status FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+            if not row:
+                raise JobNotFoundError(job_id)
+            if row["status"] not in ("queued", "needs_review"):
+                db.rollback()
+                raise JobConflictError("only queued or needs_review jobs can be cancelled")
+            db.execute("UPDATE jobs SET status='cancelled',updated_at=? WHERE job_id=?", (_iso(now), job_id))
+            self._event(db, job_id, "cancelled", {})
             db.commit()
             return self._load(job_id)
