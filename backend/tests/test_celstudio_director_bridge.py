@@ -75,10 +75,10 @@ def test_bridge_preserves_base_script_without_mutating_it():
 
 def test_bridge_requires_explicit_character_and_set_mappings():
     incomplete = CelStudioDirectorMapping(
-        set_name="missing", character_by_actor={"alice": "alice_rig"},
+        set_name="room", character_by_actor={"alice": "alice_rig"},
         projection=mapping().projection,
     )
-    with pytest.raises(ValueError, match="set_name"):
+    with pytest.raises(ValueError, match="Missing explicit CelStudio character mapping"):
         compile_director_to_celstudio_script(director_plan(), base_script(), incomplete)
 
 
