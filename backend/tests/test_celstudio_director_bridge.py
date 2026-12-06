@@ -154,3 +154,60 @@ def test_bridge_resolves_hand_target_to_another_actors_native_anchor():
     action = next(a for a in result.script["shots"][0]["actions"] if a.get("arm_l_x") == 25.0)
     assert action["t"] == 1.0
     assert not result.findings
+
+
+class FakePairedContact:
+    def __init__(self, fail_actor=None):
+        self.fail_actor = fail_actor
+        self.resolved = []
+        self.solved = []
+
+    def resolve_actor_anchor(self, root, script, shot_id, actor_id, anchor_name, t):
+        self.resolved.append((actor_id, anchor_name, t))
+        return {"alice": (500.0, 400.0), "bob": (700.0, 500.0)}[actor_id]
+
+    def solve_hand_target(self, root, script, shot_id, actor_id, target_world, t, side):
+        self.solved.append((actor_id, target_world, t, side))
+        if actor_id == self.fail_actor:
+            raise ValueError("hand target out of reach")
+        return {f"arm_{side}_x": 12.0, f"arm_{side}_y": 34.0}
+
+
+def paired_touch_plan():
+    plan = director_plan()
+    plan["interactions"] = [{
+        "interaction_id": "handshake-1", "type": "touch",
+        "source": {"entity_id": "alice", "body_part": "right_hand"},
+        "target": {"entity_id": "bob", "body_part": "left_hand"},
+        "interval": {"start": 1.0, "end": 2.0},
+    }]
+    return plan
+
+
+def test_bridge_solves_two_person_contact_to_shared_midpoint():
+    native = FakePairedContact()
+    result = compile_director_to_celstudio_script(
+        paired_touch_plan(), base_script(), mapping(),
+        native_adapter=native, project_root="project",
+    )
+    paired = [a for a in result.script["shots"][0]["actions"] if "arm_r_x" in a or "arm_l_x" in a]
+    assert len(paired) == 2
+    assert {a["on"] for a in paired} == {"alice", "bob"}
+    assert all(a["t"] == 1.0 and a["dur"] == 1.0 for a in paired)
+    assert native.solved == [
+        ("alice", (600.0, 450.0), 1.0, "r"),
+        ("bob", (600.0, 450.0), 1.0, "l"),
+    ]
+    assert not result.findings
+
+
+def test_bridge_rejects_paired_contact_atomically_if_either_hand_is_unreachable():
+    native = FakePairedContact(fail_actor="bob")
+    result = compile_director_to_celstudio_script(
+        paired_touch_plan(), base_script(), mapping(),
+        native_adapter=native, project_root="project",
+    )
+    paired = [a for a in result.script["shots"][0]["actions"] if "arm_r_x" in a or "arm_l_x" in a]
+    assert paired == []
+    finding = next(f for f in result.findings if f["code"] == "celstudio.contact_ik_rejected")
+    assert "atomically" in finding["message"]
