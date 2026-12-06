@@ -1,0 +1,261 @@
+{
+  "schema_version": "1.0",
+  "intent_id": "11111111-1111-4111-8111-111111111111",
+  "revision_id": "22222222-2222-4222-8222-222222222222",
+  "parent_revision_id": null,
+  "project_id": "33333333-3333-4333-8333-333333333333",
+  "scene_id": "44444444-4444-4444-8444-444444444444",
+  "shot_id": "55555555-5555-4555-8555-555555555555",
+  "status": "draft",
+  "created_at": "2026-12-06T10:00:00Z",
+  "created_by": "director",
+  "approved_at": null,
+  "approved_by": null,
+  "timebase": {
+    "unit": "seconds",
+    "fps": 24,
+    "duration": 6
+  },
+  "coordinate_system": {
+    "handedness": "right",
+    "up": "+Y",
+    "forward": "+Z",
+    "unit": "meters",
+    "origin_description": "Shot origin at floor center"
+  },
+  "participants": [
+    {
+      "actor_id": "woman",
+      "character_version_id": "char-woman-v3",
+      "display_name": "Woman"
+    },
+    {
+      "actor_id": "man",
+      "character_version_id": "char-man-v2",
+      "display_name": "Man"
+    }
+  ],
+  "scene_anchors": [],
+  "blocking": [
+    {
+      "actor_id": "woman",
+      "character_version_id": "char-woman-v3",
+      "root_transform": {
+        "position": {
+          "x": -0.7,
+          "y": 0,
+          "z": 0
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.7071,
+          "z": 0,
+          "w": 0.7071
+        }
+      }
+    },
+    {
+      "actor_id": "man",
+      "character_version_id": "char-man-v2",
+      "root_transform": {
+        "position": {
+          "x": 0.7,
+          "y": 0,
+          "z": 0
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.7071,
+          "z": 0,
+          "w": 0.7071
+        }
+      }
+    }
+  ],
+  "performances": [
+    {
+      "actor_id": "woman",
+      "body_facing": {
+        "entity": {
+          "entity_id": "man",
+          "anchor": "chest"
+        }
+      },
+      "head_target": {
+        "entity": {
+          "entity_id": "man",
+          "anchor": "face"
+        }
+      },
+      "gaze_target": {
+        "entity": {
+          "entity_id": "man",
+          "anchor": "eyes"
+        }
+      },
+      "right_hand": {
+        "target": {
+          "entity": {
+            "entity_id": "man",
+            "anchor": "left_hand"
+          }
+        },
+        "gesture": "reach",
+        "grip": "open",
+        "events": [
+          {
+            "type": "reach",
+            "interval": {
+              "start": 1.2,
+              "end": 2.4
+            }
+          }
+        ]
+      },
+      "intensity": 0.7,
+      "tempo": "measured"
+    },
+    {
+      "actor_id": "man",
+      "body_facing": {
+        "entity": {
+          "entity_id": "woman",
+          "anchor": "chest"
+        }
+      },
+      "torso_orientation": {
+        "mode": "maintain"
+      },
+      "head_target": {
+        "entity": {
+          "entity_id": "woman",
+          "anchor": "face"
+        }
+      },
+      "gaze_target": {
+        "entity": {
+          "entity_id": "woman",
+          "anchor": "eyes"
+        }
+      },
+      "left_hand": {
+        "target": {
+          "entity": {
+            "entity_id": "woman",
+            "anchor": "right_hand"
+          }
+        },
+        "gesture": "open_palm",
+        "grip": "open",
+        "events": [
+          {
+            "type": "reach",
+            "interval": {
+              "start": 1.8,
+              "end": 2.5
+            }
+          }
+        ]
+      },
+      "intensity": 0.5,
+      "tempo": "natural"
+    }
+  ],
+  "interactions": [
+    {
+      "interaction_id": "touch-1",
+      "type": "touch",
+      "source": {
+        "entity_id": "woman",
+        "body_part": "right_hand"
+      },
+      "target": {
+        "entity_id": "man",
+        "body_part": "left_hand"
+      },
+      "interval": {
+        "start": 2.4,
+        "end": 3.2
+      },
+      "intent_strength": 1,
+      "required": true,
+      "status": "declared"
+    },
+    {
+      "interaction_id": "handoff-1",
+      "type": "handoff",
+      "source": {
+        "entity_id": "man",
+        "body_part": "left_hand"
+      },
+      "target": {
+        "entity_id": "woman",
+        "body_part": "right_hand"
+      },
+      "prop_id": "cup-v1",
+      "interval": {
+        "start": 3,
+        "end": 4
+      },
+      "transfer_complete_at": 3.8,
+      "intent_strength": 1,
+      "required": true,
+      "status": "declared"
+    }
+  ],
+  "camera": {
+    "camera_id": "camera-main",
+    "shot_size": "MWS",
+    "angle": "eye_level",
+    "coverage_role": "two_shot",
+    "axis_id": "axis-1",
+    "axis_side": "A",
+    "screen_direction": [
+      {
+        "actor_id": "woman",
+        "screen_side": "left"
+      },
+      {
+        "actor_id": "man",
+        "screen_side": "right"
+      }
+    ]
+  },
+  "beats": [
+    {
+      "beat_id": "beat-1",
+      "interval": {
+        "start": 0,
+        "end": 4.2
+      },
+      "dramatic_function": "Tentative connection",
+      "initiator": "woman",
+      "action": "She reaches toward him",
+      "reaction": "He responds and offers the prop",
+      "required_visual_outcome": "Both faces and the handoff remain readable"
+    }
+  ],
+  "constraints": [
+    {
+      "constraint_id": "keep-body-heading",
+      "kind": "root_orientation_unchanged_during_reach",
+      "participants": [
+        "man"
+      ],
+      "priority": "hard",
+      "source": "director",
+      "status": "declared"
+    },
+    {
+      "constraint_id": "visible-handoff",
+      "kind": "handoff_visible_in_frame",
+      "participants": [
+        "woman",
+        "man"
+      ],
+      "priority": "hard",
+      "source": "director",
+      "status": "declared"
+    }
+  ]
+}
