@@ -492,3 +492,21 @@ Do not start with IK or detailed rigging. First ensure the schema correctly expr
 6. Which solver features are available in the first 2D-only release.
 
 These decisions do not block adopting the semantic separation and revision rules defined above.
+
+
+## 14. Explicit prop state timeline (v1 implementation extension)
+
+The top-level optional `prop_state_events[]` field records authoritative prop
+state changes. Each event has `event_id`, `prop_id`, `time`, and `state`,
+with state-specific references:
+
+- `unassigned`: no owner;
+- `owned_by_actor`: requires `actor_id`, optionally `hand`;
+- `supported_by_actor`: requires `actor_id`, optionally `body_part`;
+- `placed_at`: requires `anchor_id`;
+- `in_transit`: requires `from_actor_id` and `to_actor_id`.
+
+For a handoff, the initial owner must be explicitly declared at t=0. A matching
+ownership event must identify the receiving actor and occur exactly at
+`transfer_complete_at`, referencing the handoff `interaction_id`. The state
+change therefore happens at transfer completion, never at reach initiation.
