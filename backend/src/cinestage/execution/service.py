@@ -6,6 +6,7 @@ from typing import Any
 from .store import JobStore
 from .providers import GenerationProvider
 from .models import ExecutionJob
+from .leases import LeaseHeartbeat
 
 
 class AuthorizationError(PermissionError):
@@ -75,10 +76,11 @@ class ExecutionService:
         provider_job_id = job.provider_job_id
         if not provider_job_id:
             try:
-                submission = provider.submit(
-                    route=job.route,
-                    prompt_package=job.input_snapshot["prompt_package"],
-                    idempotency_key=job.idempotency_key)
+                with LeaseHeartbeat(self.store, job.job_id, worker_id, lease_seconds):
+                    submission = provider.submit(
+                        route=job.route,
+                        prompt_package=job.input_snapshot["prompt_package"],
+                        idempotency_key=job.idempotency_key)
                 provider_job_id = submission.provider_job_id
                 self.store.record_submission(
                     job.job_id, worker_id, provider_job_id, submission.estimated_cost)
@@ -88,7 +90,8 @@ class ExecutionService:
                     error=f"submit {type(exc).__name__}: {exc}")
 
         try:
-            status = provider.poll(provider_job_id)
+            with LeaseHeartbeat(self.store, job.job_id, worker_id, lease_seconds):
+                status = provider.poll(provider_job_id)
         except Exception as exc:
             # Poll transport errors do not mean the generation failed. Keep the same
             # provider job and generation attempt; retry polling on a later worker tick.
