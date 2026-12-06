@@ -10,8 +10,8 @@ FIXTURE["status"] = "approved"
 
 def snapshot():
     return AssetSnapshot(snapshot_id="snapshot-01", version="3", assets=(
-        AssetBinding(entity_id="woman", asset_id="char-w", version_id="char-w-v2", asset_type="character", name="Woman", description="Short dark hair, blue coat", content_hash="sha-w", reference_images=("asset://woman/front.png",)),
-        AssetBinding(entity_id="man", asset_id="char-m", version_id="char-m-v4", asset_type="character", name="Man", description="Brown jacket", content_hash="sha-m", reference_images=("asset://man/front.png",)),
+        AssetBinding(entity_id="woman", asset_id="char-w", version_id="char-woman-v3", asset_type="character", name="Woman", description="Short dark hair, blue coat", content_hash="sha-w", reference_images=("asset://woman/front.png",)),
+        AssetBinding(entity_id="man", asset_id="char-m", version_id="char-man-v2", asset_type="character", name="Man", description="Brown jacket", content_hash="sha-m", reference_images=("asset://man/front.png",)),
         AssetBinding(entity_id="cup-v1", asset_id="prop-cup", version_id="cup-v1", asset_type="prop", name="Ceramic cup", description="Small white ceramic cup", content_hash="sha-cup"),
     ))
 
@@ -69,3 +69,28 @@ def test_duplicate_asset_entity_bindings_rejected():
     item = snapshot().assets[0]
     with pytest.raises(ValidationError):
         AssetSnapshot(snapshot_id="dup", version="1", assets=(item, item))
+
+def test_negative_prompt_notes_are_preserved_when_provider_has_no_negative_field():
+    result = compile_director_plan(FIXTURE, snapshot(), caps(supports_negative_prompt=False),
+        CompilationRequest(mode="video", negative_prompt_notes=("Do not obscure the cup.",)))
+    package = result.routes[0].prompt_package
+    assert package.negative_prompt == ""
+    assert "Do not obscure the cup." in package.positive_prompt
+    assert any(f.code == "provider.negative_prompt_folded" for f in result.findings)
+
+def test_hard_constraints_and_prop_timeline_are_in_neutral_plan_and_prompt():
+    result = compile_director_plan(FIXTURE, snapshot(), caps(), CompilationRequest(mode="video"))
+    plan = result.plan
+    package = result.routes[0].prompt_package
+    assert len(plan.hard_constraints) == 2
+    assert len(plan.prop_state_events) == 2
+    assert "handoff_visible_in_frame" in package.positive_prompt
+    assert "prop-cup-transferred" in package.positive_prompt
+
+def test_character_asset_version_mismatch_blocks_compilation():
+    data = snapshot().model_dump()
+    data["assets"][0]["version_id"] = "stale-character-version"
+    stale = type(snapshot()).model_validate(data)
+    result = compile_director_plan(FIXTURE, stale, caps(), CompilationRequest(mode="video"))
+    assert result.compilation_blocked
+    assert any(f.code == "asset.character_version_mismatch" for f in result.findings)
