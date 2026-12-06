@@ -1,0 +1,45 @@
+import json
+from pathlib import Path
+from fastapi.testclient import TestClient
+from cinestage.director.api import app
+
+FIXTURE = json.loads((Path(__file__).parent / "fixtures/director_intent_two_person_handoff.v1.json").read_text())
+FIXTURE["status"] = "approved"
+
+def payload():
+    return {
+        "intent": FIXTURE,
+        "asset_snapshot": {"snapshot_id": "assets-r1", "version": "1", "assets": [
+            {"entity_id": "woman", "asset_id": "char-w", "version_id": "char-woman-v3", "asset_type": "character", "name": "Woman", "reference_images": ["asset://woman/front.png"]},
+            {"entity_id": "man", "asset_id": "char-m", "version_id": "char-man-v2", "asset_type": "character", "name": "Man", "reference_images": ["asset://man/front.png"]},
+            {"entity_id": "cup-v1", "asset_id": "prop-cup", "version_id": "cup-v1", "asset_type": "prop", "name": "Cup"},
+        ]},
+        "provider_capabilities": {"provider_id": "test", "model_id": "test-video", "capability_version": "1", "supported_modes": ["keyframe", "video"]},
+        "compilation_request": {"mode": "video"},
+    }
+
+def test_health_endpoint():
+    response = TestClient(app).get("/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+
+def test_compile_endpoint_returns_versioned_plan():
+    response = TestClient(app).post("/api/v1/director/compile", json=payload())
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["routes"][0]["route"] == "video"
+    assert data["routes"][0]["prompt_package"]["asset_snapshot_id"] == "assets-r1"
+    assert any("Prop cup-v1 transfers" in x for x in data["plan"]["continuity_requirements"])
+
+def test_compile_endpoint_rejects_unapproved_intent():
+    data = payload()
+    data["intent"]["status"] = "draft"
+    assert TestClient(app).post("/api/v1/director/compile", json=data).status_code == 422
+
+def test_compile_endpoint_reports_missing_character_asset_as_blocking():
+    data = payload()
+    data["asset_snapshot"]["assets"] = [a for a in data["asset_snapshot"]["assets"] if a["entity_id"] != "woman"]
+    response = TestClient(app).post("/api/v1/director/compile", json=data)
+    assert response.status_code == 200
+    assert response.json()["compilation_blocked"] is True
+    assert response.json()["requires_director_review"] is True
