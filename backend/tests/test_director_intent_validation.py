@@ -77,3 +77,10 @@ def test_sequential_handoffs_must_follow_current_owner():
     second["target"]["entity_id"] = "man"
     data["interactions"].append(second)
     assert "handoff.owner_chain_discontinuity" in codes(data)
+
+def test_public_parser_returns_typed_intent_after_validation():
+    from cinestage.director import DirectorIntent, parse_director_intent
+
+    parsed = parse_director_intent(FIXTURE)
+    assert isinstance(parsed, DirectorIntent)
+    assert parsed.schema_version == "1.0"
