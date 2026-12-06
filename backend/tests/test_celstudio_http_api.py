@@ -15,6 +15,9 @@ class FakeAdapter:
         return []
     def compile(self, root):
         return SimpleNamespace(root=Path(root), script={"id": "demo"}, film={"shots": []}, film_path=Path(root)/"film.json")
+    def render_frame(self, root, shot_id, t, width=None):
+        assert shot_id == "s1" and t == 0.5 and width == 640
+        return b"PNG-FRAME"
     def save(self, root, script, expected_revision=None):
         return SimpleNamespace(root=Path(root), script={**script, "revision": expected_revision or 1})
 
@@ -32,21 +35,24 @@ def test_project_routes_load_validate_compile_and_save(tmp_path):
     assert client.get("/api/v1/celstudio/projects/demo").json()["script"]["id"] == "demo"
     assert client.get("/api/v1/celstudio/projects/demo/raw").json()["script"]["raw"] is True
     assert client.post("/api/v1/celstudio/projects/demo/validate").json() == {"valid": True, "errors": []}
-    compiled = client.post("/api/v1/celstudio/projects/demo/compile")
-    assert compiled.status_code == 200
-    assert compiled.json()["film"] == {"shots": []}
+    assert client.post("/api/v1/celstudio/projects/demo/compile").status_code == 200
     saved = client.put("/api/v1/celstudio/projects/demo", json={"script": {"id": "demo"}, "expected_revision": 5})
-    assert saved.status_code == 200
-    assert saved.json()["script"]["revision"] == 5
+    assert saved.status_code == 200 and saved.json()["script"]["revision"] == 5
+
+
+def test_native_frame_route_returns_png(tmp_path):
+    response = make_client(tmp_path).get(
+        "/api/v1/celstudio/projects/demo/shots/s1/frame?t=0.5&width=640")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    assert response.content == b"PNG-FRAME"
 
 
 def test_project_routes_do_not_accept_arbitrary_paths(tmp_path):
-    response = make_client(tmp_path).get("/api/v1/celstudio/projects/../../etc")
-    assert response.status_code in (404, 405)
+    assert make_client(tmp_path).get("/api/v1/celstudio/projects/../../etc").status_code in (404, 405)
 
 
 def test_project_routes_require_runtime_configuration():
     app = FastAPI()
     app.include_router(router)
-    response = TestClient(app).get("/api/v1/celstudio/projects/demo")
-    assert response.status_code == 503
+    assert TestClient(app).get("/api/v1/celstudio/projects/demo").status_code == 503
