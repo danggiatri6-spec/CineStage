@@ -129,6 +129,49 @@ class NativeCelStudioAdapter:
         except Exception as exc:
             raise NativeCelStudioRenderError(f"CelStudio frame render failed: {exc}") from exc
 
+    def _preview_stage(self, root, script, shot_id):
+        path = self._root(root)
+        if self._stage is None or not callable(getattr(self._stage, "Stage", None)):
+            raise NativeCelStudioUnavailable(
+                "CelStudio Puppet IK requires the native Stage runtime with Skia/Pillow dependencies."
+            )
+        compile_script = getattr(self._project, "compile_script", None)
+        if not callable(compile_script):
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no compile_script API")
+        film = compile_script(script, path)
+        stage = self._stage.Stage(film, path)
+        shot = next((item for item in film.get("shots", []) if item.get("id") == shot_id), None)
+        if shot is None:
+            raise KeyError(f"Shot not found: {shot_id}")
+        return stage, shot
+
+    def solve_hand_target(self, root, script, shot_id, actor_id, target_world, time_seconds, side):
+        """Use the real compiled CelStudio Rig/Performer to solve native arm channels."""
+        from .ik_solver import solve_hand_target_channels
+        stage, shot = self._preview_stage(root, script, shot_id)
+        performers = stage.performers(shot)
+        performer = performers.get(actor_id)
+        if performer is None:
+            raise KeyError(f"Actor not found in shot: {actor_id}")
+        return solve_hand_target_channels(
+            performer.rig, performer, tuple(target_world), float(time_seconds), side
+        )
+
+    def resolve_actor_anchor(self, root, script, shot_id, actor_id, anchor_name, time_seconds):
+        """Resolve a CelStudio Puppet anchor (hand_l, hand_r, face, head_top, etc.)."""
+        stage, shot = self._preview_stage(root, script, shot_id)
+        performer = stage.performers(shot).get(actor_id)
+        if performer is None:
+            raise KeyError(f"Actor not found in shot: {actor_id}")
+        pose = performer.rig.pose(
+            performer.values(float(time_seconds)),
+            performer.wobble(float(time_seconds), performer.values(float(time_seconds)).get("facing", 1.0)),
+        )
+        if anchor_name not in pose:
+            raise ValueError(f"Unknown CelStudio Puppet anchor: {anchor_name}")
+        # Performer.anchor includes root transform, facing, scale, and actor rotation.
+        return performer.anchor(anchor_name, float(time_seconds))
+
     def save(self, root, script, *, expected_revision=None):
         path = self._root(root)
         if not isinstance(script, dict):
