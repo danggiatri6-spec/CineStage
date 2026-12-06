@@ -43,3 +43,12 @@ Worker claims are atomic. Each claim creates an attempt and lease. Expired runni
 4. Implement Scorpio AI transport only after obtaining official API docs or a verified request/response example.
 5. Provider secret management, budget reservation and cost reconciliation.
 6. API authentication, project/tenant isolation, rate limits, crash/restart and provider contract tests.
+
+
+## Remote polling and generation-attempt semantics
+
+The queue distinguishes a generation attempt from remote-provider polling. A successful submit persists the provider job ID against the active attempt. A provider response of `queued` or `running`, and a transient polling transport error, schedules `next_poll_at` and releases the worker lease without finishing or incrementing the generation attempt. A later worker claims the same running job and polls the same provider job ID.
+
+Only a terminal provider failure (or a submit failure before a provider job ID is persisted) finishes a generation attempt and consumes the retry budget. Poll lease expiry is recoverable: if a provider job ID exists, the next worker resumes polling the same remote job; if submission was not persisted, the next worker safely retries submit with the same idempotency key. Attempts abandoned before a provider ID is recorded are marked `interrupted`.
+
+The SQLite store enables WAL for file-backed databases and migrates existing databases by adding `next_poll_at`. This remains a single-host SQLite queue; multi-host workers should use PostgreSQL with equivalent row-locking/claim semantics.
