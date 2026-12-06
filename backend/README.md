@@ -76,7 +76,7 @@ Worker cycles do not equal generation attempts. After submit, CineStage persists
 
 The `cinestage.execution.principal` module now defines an immutable `ExecutionPrincipal` carrying `user_id`, `tenant_id`, `project_id`, roles and explicit scopes. Identity is resolved only through a server-installed `ExecutionAuthenticator`; `require_execution_principal()` fails closed when no adapter is configured and rejects dictionaries or other client-shaped identity claims. `require_execution_scope()` provides deny-by-default scope checks.
 
-This is an authentication integration boundary, **not an implemented login system**. No OIDC/JWT issuer, signature validation, key rotation, audience/issuer policy or session lifecycle is configured yet. Do not expose execution endpoints until a production-grade authenticator is installed and job rows, receipts, reads, cancellation, retries and result access are all tenant/project scoped. The current service-level `user_id` arguments remain internal inputs and must not be populated directly from HTTP request bodies or query parameters.
+This is an authentication integration boundary, **not an implemented login system**. No OIDC/JWT issuer, signature validation, key rotation, audience/issuer policy or session lifecycle is configured yet. Do not expose execution endpoints until a production-grade authenticator is installed and job rows, receipts, reads, cancellation, retries and result access are all tenant/project scoped. Legacy lower-level store APIs that accept identity fields are internal persistence interfaces and must never be exposed directly to HTTP callers.
 
 
 ### Execution identity and tenant/project isolation
