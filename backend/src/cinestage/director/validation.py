@@ -122,7 +122,7 @@ def _references(intent: dict[str, Any], actor_ids: set[str]) -> list[ValidationF
         participants = node.get("participants")
         if isinstance(participants, list):
             for actor in participants:
-                if actor not in actor_ids:
+                if isinstance(actor, str) and actor not in actor_ids:
                     findings.append(ValidationFinding(
                         "actor.unknown_reference", f"Constraint participant {actor!r} is not a participant.",
                         path=f"{path}.participants",
