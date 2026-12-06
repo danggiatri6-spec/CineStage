@@ -70,3 +70,10 @@ Worker cycles do not equal generation attempts. After submit, CineStage persists
 ### Worker leases and cancellation
 
 `ExecutionService.run_one` runs a background `LeaseHeartbeat` during synchronous provider submit and poll calls, renewing the current worker lease every one-third of the configured lease duration. The store remains authoritative: heartbeat and state transitions verify current lease ownership, and cancellation prevents further renewal. Direct workers can also call `JobStore.heartbeat`. Cancellation persists a request before calling the provider adapter, then records the local terminal state. A provider cancellation error is retained for inspection rather than silently discarded. Cancellation and worker completion are guarded by database transactions to prevent both from winning.
+
+
+### Execution identity and authentication boundary
+
+The `cinestage.execution.principal` module now defines an immutable `ExecutionPrincipal` carrying `user_id`, `tenant_id`, `project_id`, roles and explicit scopes. Identity is resolved only through a server-installed `ExecutionAuthenticator`; `require_execution_principal()` fails closed when no adapter is configured and rejects dictionaries or other client-shaped identity claims. `require_execution_scope()` provides deny-by-default scope checks.
+
+This is an authentication integration boundary, **not an implemented login system**. No OIDC/JWT issuer, signature validation, key rotation, audience/issuer policy or session lifecycle is configured yet. Do not expose execution endpoints until a production-grade authenticator is installed and job rows, receipts, reads, cancellation, retries and result access are all tenant/project scoped. The current service-level `user_id` arguments remain internal inputs and must not be populated directly from HTTP request bodies or query parameters.
