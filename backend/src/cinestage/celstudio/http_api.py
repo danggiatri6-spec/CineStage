@@ -8,9 +8,21 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict
 
+from .director_bridge import CelStudioDirectorMapping, CelStudioProjection, compile_director_to_celstudio_script
 from .native import NativeCelStudioUnavailable, NativeCelStudioRenderError
 
 router = APIRouter(prefix="/api/v1/celstudio/projects", tags=["celstudio"])
+
+
+class DirectorPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    director_plan: dict[str, Any]
+    set_name: str
+    character_by_actor: dict[str, str]
+    projection: dict[str, Any]
+    default_scale: float = 1.0
+    look_duration: float = 0.18
+    expression_duration: float = 0.28
 
 
 class SaveNativeProjectRequest(BaseModel):
@@ -106,6 +118,27 @@ def render_frame(project_id: str, shot_id: str, request: Request,
     try:
         png = renderer(_project(adapter, projects, project_id), shot_id, t, width)
         return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@router.post("/{project_id}/director-preview")
+def preview_director_plan(project_id: str, payload: DirectorPreviewRequest, request: Request):
+    """Compile a DirectorPlan into an unsaved native CelStudio screenplay preview."""
+    adapter, projects = _adapter(request)
+    try:
+        root = _project(adapter, projects, project_id)
+        base = adapter.load(root).script
+        mapping = CelStudioDirectorMapping(
+            set_name=payload.set_name,
+            character_by_actor=payload.character_by_actor,
+            projection=CelStudioProjection(**payload.projection),
+            default_scale=payload.default_scale,
+            look_duration=payload.look_duration,
+            expression_duration=payload.expression_duration,
+        )
+        result = compile_director_to_celstudio_script(payload.director_plan, base, mapping)
+        return {"script": result.script, "findings": list(result.findings), "saved": False}
     except Exception as exc:
         raise _translate(exc) from exc
 
