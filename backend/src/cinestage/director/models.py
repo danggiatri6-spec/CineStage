@@ -275,6 +275,20 @@ class ValidationReport(StrictModel):
     findings: list[ValidationFindingModel] = Field(default_factory=list)
 
 
+class PropStateEvent(StrictModel):
+    event_id: str = Field(min_length=1)
+    prop_id: str = Field(min_length=1)
+    time: float = Field(ge=0)
+    state: Literal["unassigned", "owned_by_actor", "supported_by_actor", "placed_at", "in_transit"]
+    actor_id: str | None = None
+    hand: Literal["left", "right", "both"] | None = None
+    body_part: str | None = None
+    anchor_id: str | None = None
+    from_actor_id: str | None = None
+    to_actor_id: str | None = None
+    interaction_id: str | None = None
+
+
 class DirectorIntent(StrictModel):
     schema_version: Literal["1.0"]
     intent_id: str
@@ -298,4 +312,5 @@ class DirectorIntent(StrictModel):
     approved_at: str | None = None
     approved_by: str | None = None
     scene_anchors: list[Anchor] = Field(default_factory=list)
+    prop_state_events: list[PropStateEvent] = Field(default_factory=list)
     validation: ValidationReport | None = None
