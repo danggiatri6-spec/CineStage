@@ -154,3 +154,23 @@ The intended foundation and extension boundaries are:
 - CineStage target branch: `feature/director-core-v1`
 
 **Bottom line:** CineStage should become an AI live-action film-production upgrade built around CelStudio's original authoring and staging system. AVFS contributes selected 3D and production infrastructure; it does not redefine the foundation.
+
+
+## 8. First compatibility implementation
+
+The first safe integration boundary is now implemented at `backend/src/cinestage/celstudio/compat.py`.
+
+It intentionally wraps rather than rewrites native project documents:
+- Preserves all unrecognized upstream fields.
+- Removes the CineStage namespace from the native payload before hashing.
+- Stores CineStage extensions under a dedicated `cinestage` object.
+- Supports namespaced extension payloads without mutating native project data.
+- Rejects documents that cannot be identified as a plausible CelStudio project rather than guessing a schema.
+
+Tests are in `backend/tests/test_celstudio_compat.py` and cover lossless round-trip, extension isolation, unrecognized documents and invalid extension namespaces.
+
+**CI:** GitHub Actions run #130 completed successfully, including the Director Core backend test step. This verifies the new compatibility boundary against the current backend test environment; it does not yet prove full upstream CelStudio runtime integration.
+
+## 9. Next implementation gate
+
+Before importing the native renderer or compiler, pin the exact upstream CelStudio revision and inspect its project schema and dependencies. Then implement version-specific read/compile/render adapters with fixture projects from the upstream repository. Do not copy or migrate the full UI/runtime until license and dependency compatibility are documented.
