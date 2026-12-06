@@ -60,3 +60,8 @@ The development server binds to `127.0.0.1:8000`.
 The compile endpoint is preview-only. The execution engine is currently a backend service/library, not exposed as a public job-creation endpoint. Before adding HTTP job creation, CineStage must resolve the approved/locked revision from the trusted RevisionStore and bind the authorization confirmation to the exact plan hash, user, route and cost estimate. A client-supplied `status` field is never proof of approval.
 
 Run tests with `pytest` from `backend/`.
+
+
+### Long-running provider jobs
+
+Worker cycles do not equal generation attempts. After submit, CineStage persists the provider job ID. Pending provider states and transient poll errors schedule a later poll via `next_poll_at`; they do not consume the generation retry budget. Workers resume the same remote job after a poll lease expires. Only terminal generation failures consume a generation attempt.
