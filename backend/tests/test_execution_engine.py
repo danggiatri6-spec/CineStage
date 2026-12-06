@@ -427,3 +427,80 @@ def test_execution_cost_estimates_reject_non_finite_or_negative_values(tmp_path,
             estimated_cost=invalid_cost)
     with pytest.raises(ValueError, match="finite and non-negative"):
         _issue_test_receipt(store, estimated_cost=invalid_cost)
+
+
+def test_tenant_project_scoped_job_reads_and_lists_are_isolated(tmp_path):
+    from cinestage.execution import JobNotFoundError
+
+    store = JobStore(tmp_path / "tenant-scope.sqlite")
+    legacy, _ = store.create_job(idempotency_key="legacy-unscoped", route="video",
+        provider_id="mock", model_id="mock-v1", input_snapshot={})
+    receipt = store.issue_authorization_receipt(
+        user_id="user-a", revision_id="rev-a", revision_sha256="a" * 64,
+        plan_sha256="b" * 64, route="video", provider_id="mock", model_id="mock-v1",
+        estimated_cost=0.1, expires_at=__import__("datetime").datetime.now(
+            __import__("datetime").timezone.utc) + __import__("datetime").timedelta(seconds=60),
+        tenant_id="tenant-a", project_id="project-a")
+    job, created = store.create_job_with_receipt(
+        receipt=receipt, user_id="user-a", revision_id="rev-a",
+        revision_sha256="a" * 64, plan_sha256="b" * 64,
+        idempotency_key="scoped-a", route="video", provider_id="mock",
+        model_id="mock-v1", input_snapshot={"prompt": "approved"},
+        estimated_cost=0.1, tenant_id="tenant-a", project_id="project-a")
+    assert created
+    assert [j.job_id for j in store.list_jobs_scoped(
+        tenant_id="tenant-a", project_id="project-a")] == [job.job_id]
+    assert store.list_jobs_scoped(tenant_id="tenant-a", project_id="project-b") == ()
+    assert store.list_jobs_scoped(tenant_id="tenant-b", project_id="project-a") == ()
+    with pytest.raises(JobNotFoundError):
+        store.get_job_scoped(job.job_id, tenant_id="tenant-a", project_id="project-b")
+    with pytest.raises(JobNotFoundError):
+        store.get_job_scoped(legacy.job_id, tenant_id="tenant-a", project_id="project-a")
+
+
+def test_authorization_receipt_cannot_cross_tenant_or_project(tmp_path):
+    store = JobStore(tmp_path / "receipt-scope.sqlite")
+    from datetime import datetime, timedelta, timezone
+    receipt = store.issue_authorization_receipt(
+        user_id="user-a", revision_id="rev-a", revision_sha256="a" * 64,
+        plan_sha256="b" * 64, route="video", provider_id="mock", model_id="mock-v1",
+        estimated_cost=0.1, expires_at=datetime.now(timezone.utc) + timedelta(seconds=60),
+        tenant_id="tenant-a", project_id="project-a")
+    kwargs = dict(receipt=receipt, user_id="user-a", revision_id="rev-a",
+        revision_sha256="a" * 64, plan_sha256="b" * 64,
+        idempotency_key="cross-scope", route="video", provider_id="mock",
+        model_id="mock-v1", input_snapshot={"prompt": "approved"},
+        estimated_cost=0.1)
+    with pytest.raises(JobConflictError, match="identity or revision binding"):
+        store.create_job_with_receipt(**kwargs, tenant_id="tenant-b", project_id="project-a")
+    with pytest.raises(JobConflictError, match="identity or revision binding"):
+        store.create_job_with_receipt(**kwargs, tenant_id="tenant-a", project_id="project-b")
+    assert store.list_jobs() == ()
+    created, is_new = store.create_job_with_receipt(
+        **{**kwargs, "idempotency_key": "correct-scope"},
+        tenant_id="tenant-a", project_id="project-a")
+    assert is_new
+    replay, is_new = store.create_job_with_receipt(
+        **{**kwargs, "idempotency_key": "correct-scope"},
+        tenant_id="tenant-a", project_id="project-a")
+    assert not is_new and replay.job_id == created.job_id
+
+
+def test_scoped_cancel_rejects_cross_project_access(tmp_path):
+    from cinestage.execution import JobNotFoundError
+    store = JobStore(tmp_path / "scoped-cancel.sqlite")
+    from datetime import datetime, timedelta, timezone
+    receipt = store.issue_authorization_receipt(
+        user_id="user-a", revision_id="rev-a", revision_sha256="a" * 64,
+        plan_sha256="b" * 64, route="video", provider_id="mock", model_id="mock-v1",
+        estimated_cost=0.1, expires_at=datetime.now(timezone.utc) + timedelta(seconds=60),
+        tenant_id="tenant-a", project_id="project-a")
+    job, _ = store.create_job_with_receipt(
+        receipt=receipt, user_id="user-a", revision_id="rev-a",
+        revision_sha256="a" * 64, plan_sha256="b" * 64,
+        idempotency_key="cancel-scoped", route="video", provider_id="mock",
+        model_id="mock-v1", input_snapshot={}, estimated_cost=0.1,
+        tenant_id="tenant-a", project_id="project-a")
+    with pytest.raises(JobNotFoundError):
+        store.request_cancel_scoped(job.job_id, tenant_id="tenant-a", project_id="other")
+    assert store.get_job_scoped(job.job_id, tenant_id="tenant-a", project_id="project-a").status == JobStatus.QUEUED
