@@ -137,7 +137,9 @@ def preview_director_plan(project_id: str, payload: DirectorPreviewRequest, requ
             look_duration=payload.look_duration,
             expression_duration=payload.expression_duration,
         )
-        result = compile_director_to_celstudio_script(payload.director_plan, base, mapping)
+        result = compile_director_to_celstudio_script(
+            payload.director_plan, base, mapping, native_adapter=adapter, project_root=root
+        )
         native_diagnostics = adapter.validate(root, result.script)
         return {"script": result.script, "findings": list(result.findings),
                 "native_validation": native_diagnostics, "native_valid": not native_diagnostics, "saved": False}
