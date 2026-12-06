@@ -1,7 +1,7 @@
 import pytest
 from cinestage.execution import (
     AuthorizationError, ExecutionRejectedError, ExecutionService, JobConflictError,
-    JobStatus, JobStore, MockGenerationProvider,
+    JobStatus, JobStore, MockGenerationProvider, ExecutionPrincipal,
 )
 
 def compiled_plan():
@@ -12,6 +12,11 @@ def compiled_plan():
     return {"plan": {"intent_revision_id": revision_id, "intent_sha256": revision_hash},
         "compilation_blocked": False, "requires_director_review": False,
         "routes": [{"route": "video", "enabled": True, "prompt_package": package}]}
+
+
+def test_principal(user_id="test-user", tenant_id="test-tenant", project_id="test-project"):
+    return ExecutionPrincipal(user_id=user_id, tenant_id=tenant_id, project_id=project_id,
+        scopes=frozenset({"execution:create", "execution:cancel", "execution:read"}))
 
 
 def authorized_create(service, plan, idempotency_key):
@@ -27,9 +32,9 @@ def authorized_create(service, plan, idempotency_key):
 
     revisions = ApprovedRevisionStore()
     approval = service.issue_authorization(plan, revision_store=revisions,
-        revision_id=revisions.record.revision_id, user_id="test-user", route="video")
+        revision_id=revisions.record.revision_id, principal=test_principal(), route="video")
     return service.create_authorized_job(plan, revision_store=revisions,
-        revision_id=revisions.record.revision_id, user_id="test-user",
+        revision_id=revisions.record.revision_id, principal=test_principal(),
         receipt=approval["receipt"], route="video", idempotency_key=idempotency_key)
 
 def test_job_creation_is_idempotent_and_pins_input(tmp_path):
@@ -205,7 +210,7 @@ def test_running_job_cancellation_calls_provider_and_closes_attempt(tmp_path):
     job, _ = authorized_create(service, compiled_plan(), "cancel-running")
     claimed = store.claim_next("worker-a")
     store.record_submission(job.job_id, "worker-a", "remote-job-1", 0.0)
-    cancelled = service.cancel_job(job.job_id)
+    cancelled = service.cancel_job(job.job_id, principal=test_principal())
     assert cancelled.status == JobStatus.CANCELLED
     assert cancelled.cancel_requested is True
     assert "remote-job-1" in provider.cancelled
@@ -276,10 +281,10 @@ def test_authorization_receipt_is_bound_to_trusted_revision_and_consumed_atomica
     service = ExecutionService(store, {"mock": MockGenerationProvider()})
     approval = service.issue_authorization(
         plan, revision_store=revision_store, revision_id=revision_store.record.revision_id,
-        user_id="user-123", route="video", ttl_seconds=120)
+        principal=test_principal(user_id="user-123"), route="video", ttl_seconds=120)
     job, created = service.create_authorized_job(
         plan, revision_store=revision_store, revision_id=revision_store.record.revision_id,
-        user_id="user-123", receipt=approval["receipt"], route="video",
+        principal=test_principal(user_id="user-123"), receipt=approval["receipt"], route="video",
         idempotency_key="one-time-approved-job")
     assert created is True
     assert job.status == JobStatus.QUEUED
@@ -295,7 +300,7 @@ def test_authorization_receipt_is_bound_to_trusted_revision_and_consumed_atomica
     with pytest.raises(JobConflictError):
         service.create_authorized_job(
             plan, revision_store=revision_store, revision_id=revision_store.record.revision_id,
-            user_id="another-user", receipt=approval["receipt"], route="video",
+            principal=test_principal(user_id="another-user"), receipt=approval["receipt"], route="video",
             idempotency_key="replay-as-another-user")
 
 
@@ -320,7 +325,7 @@ def test_authorization_receipt_rejects_unapproved_revision_and_plan_tampering(tm
             "intent_revision_id": "rev-2", "intent_sha256": "b" * 64}}]}
     with pytest.raises(ExecutionRejectedError):
         service.issue_authorization(plan, revision_store=RevisionStoreStub("draft"),
-            revision_id="rev-2", user_id="user-1", route="video")
+            revision_id="rev-2", principal=test_principal(user_id="user-1"), route="video")
 
     trusted = RevisionStoreStub("locked")
     approval = service.issue_authorization(plan, revision_store=trusted,
@@ -331,7 +336,7 @@ def test_authorization_receipt_rejects_unapproved_revision_and_plan_tampering(tm
             "positive_prompt": "Changed after authorization"}}]}
     with pytest.raises(JobConflictError):
         service.create_authorized_job(tampered, revision_store=trusted,
-            revision_id="rev-2", user_id="user-1", receipt=approval["receipt"],
+            revision_id="rev-2", principal=test_principal(user_id="user-1"), receipt=approval["receipt"],
             route="video", idempotency_key="tampered-plan")
 
 
