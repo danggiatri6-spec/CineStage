@@ -86,6 +86,8 @@ class RevisionStore:
         if not created_by.strip():
             raise DirectorIntentError("created_by must not be empty")
         validate_director_intent(intent)
+        if intent["status"] not in {"draft", "proposed", "review_required"}:
+            raise DirectorIntentError("new revisions must start as draft, proposed, or review_required")
         revision_id = str(UUID(intent["revision_id"]))
         intent_id = str(UUID(intent["intent_id"]))
         parent_id = intent.get("parent_revision_id")
