@@ -6,6 +6,7 @@ import json
 import sqlite3
 import uuid
 import secrets
+import math
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -97,8 +98,8 @@ class JobStore:
             raise ValueError("idempotency_key must not be blank")
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
-        if estimated_cost is not None and estimated_cost < 0:
-            raise ValueError("estimated_cost cannot be negative")
+        if estimated_cost is not None and (not math.isfinite(estimated_cost) or estimated_cost < 0):
+            raise ValueError("estimated_cost must be finite and non-negative")
         canonical = _json(input_snapshot)
         digest = hashlib.sha256(canonical.encode()).hexdigest()
         now = _now()
