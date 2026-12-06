@@ -85,6 +85,9 @@ def compile_director_to_celstudio_script(
     director_plan: Any,
     base_script: dict[str, Any],
     mapping: CelStudioDirectorMapping,
+    *,
+    native_adapter: Any | None = None,
+    project_root: Any | None = None,
 ) -> DirectorBridgeResult:
     """Create a native CelStudio script from a compiled DirectorPlan.
 
@@ -230,12 +233,73 @@ def compile_director_to_celstudio_script(
 
         for hand_name in ("left_hand", "right_hand"):
             hand = performance.get(hand_name)
-            if hand and (hand.get("target") or hand.get("events")):
-                findings.append({
-                    "code": "celstudio.hand_ik_not_yet_mapped", "severity": "requires_director_review",
-                    "path": f"performances.{actor_id}.{hand_name}",
-                    "message": "Hand targets/contacts are retained in DirectorPlan but not approximated as arbitrary rig coordinates."
+            if not hand:
+                continue
+            side = "l" if hand_name == "left_hand" else "r"
+            hand_events = hand.get("events", [])
+            scheduled = []
+            if hand.get("target"):
+                scheduled.append({
+                    "time": 0.0, "dur": mapping.expression_duration,
+                    "target": hand["target"], "path": f"performances.{actor_id}.{hand_name}.target",
                 })
+            for event_index, event in enumerate(hand_events):
+                interval = event.get("interval", {})
+                scheduled.append({
+                    "time": float(interval.get("start", -1)),
+                    "dur": float(event.get("transition_seconds") or 0.25),
+                    "target": event.get("target") or hand.get("target"),
+                    "path": f"performances.{actor_id}.{hand_name}.events[{event_index}]",
+                })
+
+            for item in scheduled:
+                target = item["target"]
+                t, dur = item["time"], item["dur"]
+                if target is None:
+                    findings.append({
+                        "code": "celstudio.hand_target_missing", "severity": "requires_director_review",
+                        "path": item["path"], "message": "Hand event has no target."
+                    })
+                    continue
+                if t < 0 or t > duration or dur <= 0 or t + dur > duration + 1e-6:
+                    findings.append({
+                        "code": "celstudio.hand_event_time_invalid", "severity": "requires_director_review",
+                        "path": item["path"], "message": "Hand event time/duration is outside the shot."
+                    })
+                    continue
+                if native_adapter is None or project_root is None:
+                    findings.append({
+                        "code": "celstudio.native_ik_runtime_unavailable", "severity": "requires_director_review",
+                        "path": item["path"], "message": "Install the native CelStudio Stage/Puppet runtime to solve calibrated hand IK."
+                    })
+                    continue
+                try:
+                    if target.get("point") is not None and target.get("frame") == "world":
+                        target_world = mapping.projection.point(target["point"])
+                    elif target.get("entity", {}).get("entity_id") in actor_positions:
+                        entity = target["entity"]
+                        anchor_name = entity.get("anchor") or entity.get("body_part")
+                        aliases = {"left_hand": "hand_l", "right_hand": "hand_r"}
+                        anchor_name = aliases.get(anchor_name, anchor_name)
+                        if not anchor_name:
+                            raise ValueError("Entity hand target must specify an explicit CelStudio anchor/body_part")
+                        target_world = native_adapter.resolve_actor_anchor(
+                            project_root, script, shot_id, entity["entity_id"], anchor_name, t
+                        )
+                    else:
+                        raise ValueError("Only world-space points and explicitly anchored blocked actors are supported")
+                    channels = native_adapter.solve_hand_target(
+                        project_root, script, shot_id, actor_id, target_world, t, side
+                    )
+                    actions.append({
+                        "on": actor_id, "do": "to", "t": t, "dur": dur,
+                        "ease": "inout", **channels,
+                    })
+                except Exception as exc:
+                    findings.append({
+                        "code": "celstudio.hand_ik_solve_failed", "severity": "requires_director_review",
+                        "path": item["path"], "message": str(exc),
+                    })
 
     for interaction in plan.get("interactions", []):
         if interaction.get("type") in ("touch", "hold", "support", "embrace", "handoff", "push", "pull", "reach_toward"):
