@@ -504,3 +504,4 @@ def test_scoped_cancel_rejects_cross_project_access(tmp_path):
     with pytest.raises(JobNotFoundError):
         store.request_cancel_scoped(job.job_id, tenant_id="tenant-a", project_id="other")
     assert store.get_job_scoped(job.job_id, tenant_id="tenant-a", project_id="project-a").status == JobStatus.QUEUED
+    assert store.request_cancel_scoped(job.job_id, tenant_id="tenant-a", project_id="project-a").cancel_requested is True
