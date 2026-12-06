@@ -15,7 +15,7 @@ Python 3.11+. Install development dependencies with `pip install -e ".[dev]"` an
 
 The `cinestage.execution` package provides SQLite jobs, immutable input snapshots, idempotency, atomic worker claims, leases, retry history, audit events, a provider-neutral `GenerationProvider` protocol and a deterministic `MockGenerationProvider`.
 
-Job creation requires an explicit authorization signal from the trusted application layer. Blocked plans, plans requiring review, disabled routes and provider/model mismatches are rejected. The boolean authorization argument is an internal service boundary, not production authentication. A future HTTP endpoint must bind a durable authorization receipt to the exact approved revision, plan hash, user, route and cost.
+The legacy boolean-only `create_job(..., user_authorized=True)` path is disabled. Production job creation uses `issue_authorization` and `create_authorized_job`: the service resolves the Director revision from the trusted `RevisionStore`, verifies its content hash and approved/locked status, and binds a short-lived one-time receipt to user, revision hash, complete execution-plan hash, route, provider/model and estimated cost. Receipt consumption and job insertion occur in one SQLite `BEGIN IMMEDIATE` transaction. A receipt cannot be reused for another user, plan, route, model or cost; an exact idempotent replay returns only the job created by that same receipt.
 
 ## Scorpio AI API reservation
 
