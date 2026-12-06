@@ -39,3 +39,8 @@ def create_app() -> FastAPI:
     return app
 
 app = create_app()
+
+def run() -> None:
+    """Run the local development API server."""
+    import uvicorn
+    uvicorn.run("cinestage.director.api:app", host="127.0.0.1", port=8000, reload=False)
