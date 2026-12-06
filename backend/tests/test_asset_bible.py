@@ -1,0 +1,100 @@
+import pytest
+from pydantic import ValidationError
+
+from cinestage.assets.bible import (
+    AssetBible, AssetKind, AssetLock, AssetRecord, AssetRelationship,
+    AssetRelationshipKind, AssetVersion, AssetReferenceImage, ReferenceRole,
+)
+
+
+def character(version_id="char-v1", approved=True, locked=True):
+    return AssetRecord(
+        asset_id="asset-char",
+        entity_id="character-1",
+        kind=AssetKind.CHARACTER,
+        canonical_name="Mina",
+        locks=AssetLock(identity=True, continuity=True),
+        versions=(AssetVersion(
+            version_id=version_id,
+            version_number=1,
+            approved=approved,
+            locked=locked,
+            reference_images=(AssetReferenceImage(
+                reference_id="ref-front",
+                asset_version_id=version_id,
+                role=ReferenceRole.FRONT,
+                approved=True,
+            ),),
+        ),),
+        active_version_id=version_id,
+    )
+
+
+def test_bible_requires_unique_assets_and_entities():
+    with pytest.raises(ValidationError, match="asset_id values must be unique"):
+        AssetBible(
+            project_id="p1", bible_id="b1",
+            assets=(character(), character()),
+        )
+
+
+def test_bible_rejects_relationships_to_unknown_entities():
+    with pytest.raises(ValidationError, match="target_entity_id is unknown"):
+        AssetBible(
+            project_id="p1", bible_id="b1",
+            assets=(character(),),
+            relationships=(AssetRelationship(
+                relationship_id="r1",
+                source_entity_id="character-1",
+                target_entity_id="missing",
+                kind=AssetRelationshipKind.WEARS,
+            ),),
+        )
+
+
+def test_active_version_must_belong_to_asset():
+    with pytest.raises(ValidationError, match="active_version_id"):
+        AssetRecord(
+            asset_id="a1", entity_id="e1", kind=AssetKind.PROP,
+            canonical_name="Cup", active_version_id="missing",
+        )
+
+
+def test_reference_images_must_bind_to_containing_version():
+    with pytest.raises(ValidationError, match="must belong"):
+        AssetVersion(
+            version_id="v1", version_number=1,
+            reference_images=(AssetReferenceImage(
+                reference_id="r1", asset_version_id="v2",
+                role=ReferenceRole.IDENTITY,
+            ),),
+        )
+
+
+def test_generation_readiness_requires_approved_and_locked_active_version():
+    bible = AssetBible(project_id="p1", bible_id="b1", assets=(character(),))
+    bible.require_generation_ready()
+
+    unlocked = AssetBible(
+        project_id="p1", bible_id="b1",
+        assets=(character(locked=False),),
+    )
+    with pytest.raises(ValueError, match="not locked"):
+        unlocked.require_generation_ready()
+
+
+def test_unapproved_version_is_not_generation_ready():
+    bible = AssetBible(
+        project_id="p1", bible_id="b1",
+        assets=(character(approved=False),),
+    )
+    with pytest.raises(ValueError, match="not approved"):
+        bible.require_generation_ready()
+
+
+def test_approved_active_assets_excludes_unapproved_versions():
+    bible = AssetBible(
+        project_id="p1", bible_id="b1",
+        assets=(character(), character(version_id="char-v2", approved=False)),
+    )
+    assert len(bible.approved_active_assets()) == 1
