@@ -547,3 +547,56 @@ def test_job_events_are_project_scoped(tmp_path):
     assert events and events[0]["event_type"] == "queued"
     with pytest.raises(JobNotFoundError):
         service.list_job_events(job.job_id, principal=test_principal(project_id="other-project"))
+
+
+def test_legacy_database_migration_quarantines_unscoped_jobs_and_receipts(tmp_path):
+    import sqlite3
+    from cinestage.execution import JobNotFoundError
+
+    path = tmp_path / "legacy-execution.sqlite"
+    db = sqlite3.connect(path)
+    db.executescript("""
+        CREATE TABLE jobs (
+          job_id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE,
+          route TEXT NOT NULL, provider_id TEXT NOT NULL, model_id TEXT NOT NULL,
+          status TEXT NOT NULL, input_sha256 TEXT NOT NULL, input_snapshot TEXT NOT NULL,
+          created_at TEXT NOT NULL, updated_at TEXT NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0,
+          max_attempts INTEGER NOT NULL, next_attempt_at TEXT, lease_owner TEXT,
+          lease_expires_at TEXT, provider_job_id TEXT, output TEXT, error TEXT,
+          estimated_cost REAL, actual_cost REAL
+        );
+        CREATE TABLE authorization_receipts (
+          receipt_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, revision_id TEXT NOT NULL,
+          revision_sha256 TEXT NOT NULL, plan_sha256 TEXT NOT NULL, route TEXT NOT NULL,
+          provider_id TEXT NOT NULL, model_id TEXT NOT NULL, estimated_cost REAL,
+          expires_at TEXT NOT NULL, created_at TEXT NOT NULL, consumed_at TEXT, consumed_job_id TEXT
+        );
+        CREATE TABLE job_attempts (
+          job_id TEXT NOT NULL REFERENCES jobs(job_id) ON DELETE CASCADE,
+          attempt_number INTEGER NOT NULL, started_at TEXT NOT NULL, finished_at TEXT,
+          provider_job_id TEXT, status TEXT NOT NULL, error TEXT, output TEXT,
+          estimated_cost REAL, actual_cost REAL, PRIMARY KEY(job_id, attempt_number)
+        );
+        CREATE TABLE job_events (
+          event_id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL REFERENCES jobs(job_id),
+          occurred_at TEXT NOT NULL, event_type TEXT NOT NULL, details TEXT NOT NULL
+        );
+        INSERT INTO jobs(job_id,idempotency_key,route,provider_id,model_id,status,input_sha256,
+          input_snapshot,created_at,updated_at,max_attempts)
+        VALUES('legacy-job','legacy-key','video','mock','mock-v1','queued','abc','{}',
+          '2026-01-01T00:00:00+00:00','2026-01-01T00:00:00+00:00',3);
+    """)
+    db.commit()
+    db.close()
+
+    store = JobStore(path)
+    with store._connect() as migrated:
+        job_columns = {row["name"] for row in migrated.execute("PRAGMA table_info(jobs)")}
+        receipt_columns = {row["name"] for row in migrated.execute("PRAGMA table_info(authorization_receipts)")}
+        legacy = migrated.execute("SELECT tenant_id,project_id,cancel_requested,next_poll_at FROM jobs WHERE job_id='legacy-job'").fetchone()
+    assert {"tenant_id", "project_id", "cancel_requested", "next_poll_at"} <= job_columns
+    assert {"tenant_id", "project_id"} <= receipt_columns
+    assert tuple(legacy) == (None, None, 0, None)
+    with pytest.raises(JobNotFoundError):
+        store.get_job_scoped("legacy-job", tenant_id="tenant-default", project_id="project-default")
+    assert store.list_jobs_scoped(tenant_id="tenant-default", project_id="project-default") == ()
