@@ -12,7 +12,7 @@ def snapshot():
     return AssetSnapshot(snapshot_id="snapshot-01", version="3", assets=(
         AssetBinding(entity_id="woman", asset_id="char-w", version_id="char-w-v2", asset_type="character", name="Woman", description="Short dark hair, blue coat", content_hash="sha-w", reference_images=("asset://woman/front.png",)),
         AssetBinding(entity_id="man", asset_id="char-m", version_id="char-m-v4", asset_type="character", name="Man", description="Brown jacket", content_hash="sha-m", reference_images=("asset://man/front.png",)),
-        AssetBinding(entity_id="cup", asset_id="prop-cup", version_id="cup-v1", asset_type="prop", name="Ceramic cup", description="Small white ceramic cup", content_hash="sha-cup"),
+        AssetBinding(entity_id="cup-v1", asset_id="prop-cup", version_id="cup-v1", asset_type="prop", name="Ceramic cup", description="Small white ceramic cup", content_hash="sha-cup"),
     ))
 
 def caps(**kwargs):
