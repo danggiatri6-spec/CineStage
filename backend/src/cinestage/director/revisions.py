@@ -1,0 +1,174 @@
+"""Append-only SQLite revision storage for Director Intent snapshots."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+from .errors import DirectorIntentError
+from .validation import validate_director_intent
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _canonical(data: dict[str, Any]) -> str:
+    return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _digest(serialized: str) -> str:
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class RevisionRecord:
+    intent_id: str
+    revision_id: str
+    parent_revision_id: str | None
+    status: str
+    content: dict[str, Any]
+    content_sha256: str
+    created_at: str
+    created_by: str
+    approved_at: str | None
+    approved_by: str | None
+    locked_at: str | None
+
+
+class RevisionStore:
+    """SQLite-backed immutable revision snapshots.
+
+    Editing is represented by creating a child revision. Approved and locked
+    revisions cannot be overwritten; approval/lock transitions are recorded
+    in metadata while the authored payload remains content-addressed.
+    """
+
+    def __init__(self, database: str | Path):
+        self.database = str(database)
+        Path(self.database).parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database, timeout=15, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA journal_mode = WAL")
+        return connection
+
+    def _initialize(self) -> None:
+        with self._connect() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS director_revisions (
+                    revision_id TEXT PRIMARY KEY,
+                    intent_id TEXT NOT NULL,
+                    parent_revision_id TEXT NULL REFERENCES director_revisions(revision_id),
+                    status TEXT NOT NULL CHECK(status IN
+                        ('draft','proposed','review_required','approved','locked','superseded')),
+                    content_json TEXT NOT NULL,
+                    content_sha256 TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    created_by TEXT NOT NULL,
+                    approved_at TEXT NULL,
+                    approved_by TEXT NULL,
+                    locked_at TEXT NULL
+                )
+            """)
+            db.execute("CREATE INDEX IF NOT EXISTS idx_director_revisions_intent ON director_revisions(intent_id, created_at)")
+
+    def create_revision(self, intent: dict[str, Any], *, created_by: str) -> RevisionRecord:
+        if not created_by.strip():
+            raise DirectorIntentError("created_by must not be empty")
+        validate_director_intent(intent)
+        revision_id = str(UUID(intent["revision_id"]))
+        intent_id = str(UUID(intent["intent_id"]))
+        parent_id = intent.get("parent_revision_id")
+        if parent_id:
+            parent_id = str(UUID(parent_id))
+        content = dict(intent)
+        content["created_by"] = created_by
+        content.setdefault("created_at", _now())
+        serialized = _canonical(content)
+        digest = _digest(serialized)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if parent_id:
+                parent = db.execute(
+                    "SELECT intent_id FROM director_revisions WHERE revision_id = ?", (parent_id,)
+                ).fetchone()
+                if parent is None:
+                    raise DirectorIntentError(f"parent revision {parent_id} does not exist")
+                if parent["intent_id"] != intent_id:
+                    raise DirectorIntentError("parent revision belongs to a different intent")
+            db.execute("""
+                INSERT INTO director_revisions
+                (revision_id,intent_id,parent_revision_id,status,content_json,content_sha256,created_at,created_by)
+                VALUES (?,?,?,?,?,?,?,?)
+            """, (
+                revision_id, intent_id, parent_id, content["status"], serialized, digest,
+                content["created_at"], created_by,
+            ))
+        return self.get_revision(revision_id)
+
+    def get_revision(self, revision_id: str) -> RevisionRecord:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM director_revisions WHERE revision_id = ?", (revision_id,)).fetchone()
+        if row is None:
+            raise KeyError(revision_id)
+        content = json.loads(row["content_json"])
+        return RevisionRecord(
+            intent_id=row["intent_id"], revision_id=row["revision_id"],
+            parent_revision_id=row["parent_revision_id"], status=row["status"],
+            content=content, content_sha256=row["content_sha256"],
+            created_at=row["created_at"], created_by=row["created_by"],
+            approved_at=row["approved_at"], approved_by=row["approved_by"],
+            locked_at=row["locked_at"],
+        )
+
+    def approve_revision(self, revision_id: str, *, approved_by: str) -> RevisionRecord:
+        if not approved_by.strip():
+            raise DirectorIntentError("approved_by must not be empty")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT status FROM director_revisions WHERE revision_id = ?", (revision_id,)).fetchone()
+            if row is None:
+                raise KeyError(revision_id)
+            if row["status"] not in {"draft", "proposed", "review_required"}:
+                raise DirectorIntentError(f"cannot approve revision in status {row['status']!r}")
+            db.execute(
+                "UPDATE director_revisions SET status='approved', approved_at=?, approved_by=? WHERE revision_id=?",
+                (_now(), approved_by, revision_id),
+            )
+        return self.get_revision(revision_id)
+
+    def lock_revision(self, revision_id: str) -> RevisionRecord:
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT status FROM director_revisions WHERE revision_id = ?", (revision_id,)).fetchone()
+            if row is None:
+                raise KeyError(revision_id)
+            if row["status"] != "approved":
+                raise DirectorIntentError("only an approved revision can be locked")
+            db.execute(
+                "UPDATE director_revisions SET status='locked', locked_at=? WHERE revision_id=?",
+                (_now(), revision_id),
+            )
+        return self.get_revision(revision_id)
+
+    def list_revisions(self, intent_id: str) -> list[RevisionRecord]:
+        with self._connect() as db:
+            ids = db.execute(
+                "SELECT revision_id FROM director_revisions WHERE intent_id=? ORDER BY created_at, revision_id",
+                (intent_id,),
+            ).fetchall()
+        return [self.get_revision(row["revision_id"]) for row in ids]
+
+    def verify_integrity(self, revision_id: str) -> bool:
+        record = self.get_revision(revision_id)
+        return _digest(_canonical(record.content)) == record.content_sha256
