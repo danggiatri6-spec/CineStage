@@ -47,3 +47,21 @@ verify transform inversion, shoulder-relative offsets, far-arm compensation,
 reach rejection and bridge integration. They do not claim a real production
 character render has passed. A pinned upstream character asset integration
 fixture is still required for visual acceptance.
+
+
+## Paired two-person hand contact
+
+For DirectorIntent interactions of type `touch`, `hold` or `support`, the
+bridge can solve a conservative hand-to-hand contact when both participants
+are blocked in the same shot and each endpoint explicitly names
+`left_hand`/`hand_l` or `right_hand`/`hand_r`. The source and target
+hands are sampled from native Performer anchors at the interaction start.
+Their Stage-space midpoint becomes the shared contact target, and native IK
+is solved independently for both actors.
+
+The bridge appends neither action until both IK calls succeed. If either side
+is unreachable, an anchor is missing, the interval is invalid, or the native
+runtime is unavailable, the pair is rejected and a review finding is returned.
+This is a paired endpoint approximation, not a physical hand collision,
+finger-grip, force, or continuous contact solver. It does not yet implement
+prop handoff, embraces, pushes or pulls; those remain explicit review items.
