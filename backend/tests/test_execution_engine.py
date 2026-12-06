@@ -536,3 +536,14 @@ def test_execution_service_enforces_principal_scopes_and_project_boundary(tmp_pa
 
     assert service.list_jobs(principal=test_principal()) == (job,)
     assert service.get_job(job.job_id, principal=test_principal()).job_id == job.job_id
+
+
+def test_job_events_are_project_scoped(tmp_path):
+    from cinestage.execution import JobNotFoundError
+    store = JobStore(tmp_path / "event-scope.sqlite")
+    service = ExecutionService(store, {"mock": MockGenerationProvider()})
+    job, _ = authorized_create(service, compiled_plan(), "event-scope-job")
+    events = service.list_job_events(job.job_id, principal=test_principal())
+    assert events and events[0]["event_type"] == "queued"
+    with pytest.raises(JobNotFoundError):
+        service.list_job_events(job.job_id, principal=test_principal(project_id="other-project"))
