@@ -31,6 +31,49 @@ class AssetSnapshot(CompilerModel):
             raise ValueError("environment_asset_id must resolve to an asset in this snapshot")
         return self
 
+    @classmethod
+    def from_asset_bible(cls, bible: Any) -> "AssetSnapshot":
+        """Build an immutable compiler snapshot from an approved, locked AssetBible.
+
+        Only approved reference images are exposed to generation providers. The
+        AssetBible remains the source of truth; this is a frozen projection.
+        """
+        from cinestage.assets.bible import AssetBible, AssetKind
+
+        if not isinstance(bible, AssetBible):
+            raise TypeError("bible must be an AssetBible")
+        bible.require_generation_ready()
+        bindings = []
+        environments = []
+        for asset in bible.assets:
+            version = asset.active_version
+            if version is None:  # guarded by require_generation_ready
+                continue
+            kind = asset.kind.value
+            bindings.append(AssetBinding(
+                entity_id=asset.entity_id,
+                asset_id=asset.asset_id,
+                version_id=version.version_id,
+                asset_type=kind,
+                name=asset.canonical_name,
+                description=version.description or asset.description,
+                content_hash=version.content_sha256,
+                reference_images=tuple(
+                    ref.reference_id for ref in version.reference_images if ref.approved
+                ),
+            ))
+            if asset.kind == AssetKind.ENVIRONMENT:
+                environments.append(asset.entity_id)
+        if len(environments) > 1:
+            raise ValueError("AssetBible has multiple environment assets; select one environment explicitly")
+        return cls(
+            snapshot_id=f"{bible.bible_id}:r{bible.revision}",
+            version=str(bible.revision),
+            assets=tuple(bindings),
+            environment_asset_id=environments[0] if environments else None,
+            metadata={"project_id": bible.project_id, "bible_id": bible.bible_id},
+        )
+
 class ProviderCapabilities(CompilerModel):
     provider_id: str = Field(min_length=1)
     model_id: str = Field(min_length=1)
