@@ -13,6 +13,13 @@ class JobStatus(str, Enum):
     CANCELLED = "cancelled"
     NEEDS_REVIEW = "needs_review"
 
+class JobAttemptStatus(str, Enum):
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    INTERRUPTED = "interrupted"
+    CANCELLED = "cancelled"
+
 class ExecutionModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -21,7 +28,7 @@ class JobAttempt(ExecutionModel):
     started_at: datetime
     finished_at: datetime | None = None
     provider_job_id: str | None = None
-    status: str
+    status: JobAttemptStatus
     error: str | None = None
     output: dict[str, Any] | None = None
     estimated_cost: float | None = Field(default=None, ge=0)
