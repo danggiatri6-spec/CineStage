@@ -5,10 +5,32 @@ from cinestage.execution import (
 )
 
 def compiled_plan():
+    revision_id, revision_hash = "test-approved-revision", "c" * 64
     package = {"provider_id": "mock", "model_id": "mock-v1",
+        "intent_revision_id": revision_id, "intent_sha256": revision_hash,
         "positive_prompt": "two people exchange a cup", "task_parameters": {"duration": 6}}
-    return {"compilation_blocked": False, "requires_director_review": False,
+    return {"plan": {"intent_revision_id": revision_id, "intent_sha256": revision_hash},
+        "compilation_blocked": False, "requires_director_review": False,
         "routes": [{"route": "video", "enabled": True, "prompt_package": package}]}
+
+
+def authorized_create(service, plan, idempotency_key):
+    from types import SimpleNamespace
+
+    class ApprovedRevisionStore:
+        record = SimpleNamespace(revision_id="test-approved-revision", status="approved",
+            content_sha256="c" * 64, content={})
+        def get_revision(self, revision_id):
+            return self.record
+        def verify_integrity(self, revision_id):
+            return True
+
+    revisions = ApprovedRevisionStore()
+    approval = service.issue_authorization(plan, revision_store=revisions,
+        revision_id=revisions.record.revision_id, user_id="test-user", route="video")
+    return service.create_authorized_job(plan, revision_store=revisions,
+        revision_id=revisions.record.revision_id, user_id="test-user",
+        receipt=approval["receipt"], route="video", idempotency_key=idempotency_key)
 
 def test_job_creation_is_idempotent_and_pins_input(tmp_path):
     store = JobStore(tmp_path / "jobs.sqlite")
@@ -79,8 +101,7 @@ def test_mock_provider_execution_end_to_end(tmp_path):
     store = JobStore(tmp_path / "jobs.sqlite")
     provider = MockGenerationProvider()
     service = ExecutionService(store, {"mock": provider})
-    job, created = service.create_job(compiled_plan(), route="video",
-        idempotency_key="authorized-1", user_authorized=True)
+    job, created = authorized_create(service, compiled_plan(), "authorized-1")
     assert created and job.status == JobStatus.QUEUED
     done = service.run_one("worker-1")
     assert done.status == JobStatus.SUCCEEDED
@@ -105,8 +126,7 @@ def test_remote_polling_does_not_consume_generation_attempts(tmp_path):
     store = JobStore(tmp_path / "polling.sqlite")
     provider = DeferredProvider()
     service = ExecutionService(store, {"mock": provider})
-    job, _ = service.create_job(compiled_plan(), route="video",
-        idempotency_key="deferred-job", user_authorized=True)
+    job, _ = authorized_create(service, compiled_plan(), "deferred-job")
 
     first = service.run_one("worker-a")
     assert first.status == JobStatus.RUNNING
@@ -151,8 +171,7 @@ def test_poll_transport_error_keeps_remote_job_and_attempt(tmp_path):
     store = JobStore(tmp_path / "poll-error.sqlite")
     provider = FlakyPollProvider()
     service = ExecutionService(store, {"mock": provider})
-    job, _ = service.create_job(compiled_plan(), route="video",
-        idempotency_key="poll-error-job", user_authorized=True)
+    job, _ = authorized_create(service, compiled_plan(), "poll-error-job")
 
     waiting = service.run_one("worker-a")
     assert waiting.status == JobStatus.RUNNING
@@ -183,8 +202,7 @@ def test_running_job_cancellation_calls_provider_and_closes_attempt(tmp_path):
     store = JobStore(tmp_path / "cancel-running.sqlite")
     provider = MockGenerationProvider()
     service = ExecutionService(store, {"mock": provider})
-    job, _ = service.create_job(compiled_plan(), route="video",
-        idempotency_key="cancel-running", user_authorized=True)
+    job, _ = authorized_create(service, compiled_plan(), "cancel-running")
     claimed = store.claim_next("worker-a")
     store.record_submission(job.job_id, "worker-a", "remote-job-1", 0.0)
     cancelled = service.cancel_job(job.job_id)
