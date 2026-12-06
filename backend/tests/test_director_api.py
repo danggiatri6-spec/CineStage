@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 from pathlib import Path
 from fastapi.testclient import TestClient
 from cinestage.director.api import app
@@ -8,7 +9,7 @@ FIXTURE["status"] = "approved"
 
 def payload():
     return {
-        "intent": FIXTURE,
+        "intent": deepcopy(FIXTURE),
         "asset_snapshot": {"snapshot_id": "assets-r1", "version": "1", "assets": [
             {"entity_id": "woman", "asset_id": "char-w", "version_id": "char-woman-v3", "asset_type": "character", "name": "Woman", "reference_images": ["asset://woman/front.png"]},
             {"entity_id": "man", "asset_id": "char-m", "version_id": "char-man-v2", "asset_type": "character", "name": "Man", "reference_images": ["asset://man/front.png"]},
