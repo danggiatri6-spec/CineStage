@@ -41,6 +41,7 @@ class ExecutionJob(ExecutionModel):
     attempt_count: int = 0
     max_attempts: int = 3
     next_attempt_at: datetime | None = None
+    next_poll_at: datetime | None = None
     lease_owner: str | None = None
     lease_expires_at: datetime | None = None
     provider_job_id: str | None = None
