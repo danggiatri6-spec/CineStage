@@ -42,6 +42,7 @@ class ExecutionJob(ExecutionModel):
     max_attempts: int = 3
     next_attempt_at: datetime | None = None
     next_poll_at: datetime | None = None
+    cancel_requested: bool = False
     lease_owner: str | None = None
     lease_expires_at: datetime | None = None
     provider_job_id: str | None = None
