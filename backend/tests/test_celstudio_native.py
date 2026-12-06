@@ -1,5 +1,5 @@
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 import json
 import pytest
 from cinestage.celstudio.native import NativeCelStudioAdapter, NativeCelStudioUnavailable
@@ -18,7 +18,7 @@ def fake_module():
     module.load = load
     module.load_raw = load
     module.check = lambda script, root: []
-    module.compile_project = lambda root: ({"id": "demo"}, Path(root) / "film.json")
+    module.compile_project = lambda root: ({"id": "demo", "fps": 24, "shots": []}, Path(root) / "film.json")
     module.save = lambda root, script, expect_revision=None: {**script, "revision": 4}
     return module
 
@@ -27,13 +27,12 @@ def test_native_adapter_delegates_load_and_compile(project_dir):
     adapter = NativeCelStudioAdapter(fake_module())
     assert adapter.load(project_dir).script["id"] == "demo"
     result = adapter.compile(project_dir)
-    assert result.film == {"id": "demo"}
+    assert result.film == {"id": "demo", "fps": 24, "shots": []}
     assert result.film_path == project_dir / "film.json"
 
 
 def test_native_adapter_passes_expected_revision(project_dir):
-    module = fake_module()
-    seen = {}
+    module, seen = fake_module(), {}
     def save(root, script, expect_revision=None):
         seen["revision"] = expect_revision
         return script
@@ -45,3 +44,38 @@ def test_native_adapter_passes_expected_revision(project_dir):
 def test_native_adapter_rejects_incomplete_runtime():
     with pytest.raises(NativeCelStudioUnavailable):
         NativeCelStudioAdapter(ModuleType("empty"))
+
+
+def test_native_renderer_renders_native_stage_frame(project_dir):
+    project = fake_module()
+    project.compile_project = lambda root: ({
+        "fps": 24, "shots": [{"id": "s1", "duration": 2.0}]
+    }, Path(root) / "film.json")
+    class Encoded:
+        def encodeToData(self):
+            return b"PNG-FRAME"
+    class FakeStage:
+        def __init__(self, film, root, width=None):
+            assert film["shots"][0]["id"] == "s1"
+            assert width == 640
+        def frame(self, shot, t, frame_index=0):
+            assert t == 1.25
+            assert frame_index == 30
+            return Encoded()
+    stage = ModuleType("fake_stage")
+    stage.Stage = FakeStage
+    adapter = NativeCelStudioAdapter(project, stage)
+    assert adapter.render_frame(project_dir, "s1", 1.25, 640) == b"PNG-FRAME"
+
+
+def test_native_renderer_validates_shot_and_time(project_dir):
+    project = fake_module()
+    project.compile_project = lambda root: ({"fps": 24, "shots": [
+        {"id": "s1", "duration": 2.0}]}, Path(root) / "film.json")
+    stage = ModuleType("fake_stage")
+    stage.Stage = lambda *args, **kwargs: pytest.fail("must not render invalid time")
+    adapter = NativeCelStudioAdapter(project, stage)
+    with pytest.raises(ValueError):
+        adapter.render_frame(project_dir, "s1", 3.0)
+    with pytest.raises(KeyError):
+        adapter.render_frame(project_dir, "missing", 1.0)
