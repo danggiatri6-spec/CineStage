@@ -69,4 +69,4 @@ Worker cycles do not equal generation attempts. After submit, CineStage persists
 
 ### Worker leases and cancellation
 
-Workers may extend their lease with \`JobStore.heartbeat\`. Cancellation persists a request before calling the provider adapter, then records the local terminal state. A provider cancellation error is retained for inspection rather than silently discarded. Cancellation and worker completion are guarded by database transactions to prevent both from winning.
+`ExecutionService.run_one` runs a background `LeaseHeartbeat` during synchronous provider submit and poll calls, renewing the current worker lease every one-third of the configured lease duration. The store remains authoritative: heartbeat and state transitions verify current lease ownership, and cancellation prevents further renewal. Direct workers can also call `JobStore.heartbeat`. Cancellation persists a request before calling the provider adapter, then records the local terminal state. A provider cancellation error is retained for inspection rather than silently discarded. Cancellation and worker completion are guarded by database transactions to prevent both from winning.
