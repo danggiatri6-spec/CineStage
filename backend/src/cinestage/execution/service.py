@@ -50,7 +50,7 @@ class ExecutionService:
         return record
 
     def issue_authorization(self, execution_plan: dict[str, Any], *,
-            revision_store, revision_id: str, user_id: str, route: str,
+            revision_store, revision_id: str, route: str,
             ttl_seconds: int = 300, principal: ExecutionPrincipal) -> dict[str, Any]:
         if not 1 <= ttl_seconds <= 900:
             raise ValueError("a receipt TTL between 1 and 900 seconds is required")
@@ -131,6 +131,14 @@ class ExecutionService:
                 except Exception as exc:
                     provider_cancel_error = f"{type(exc).__name__}: {exc}"
         return self.store.finalize_cancel(job_id, error=provider_cancel_error)
+
+    def get_job(self, job_id: str, *, principal: ExecutionPrincipal) -> ExecutionJob:
+        return self.store.get_job_scoped(
+            job_id, tenant_id=principal.tenant_id, project_id=principal.project_id)
+
+    def list_jobs(self, *, principal: ExecutionPrincipal, limit: int = 100) -> tuple[ExecutionJob, ...]:
+        return self.store.list_jobs_scoped(
+            tenant_id=principal.tenant_id, project_id=principal.project_id, limit=limit)
 
     def run_one(self, worker_id: str, *, lease_seconds: int = 120,
                 poll_delay_seconds: int = 5) -> ExecutionJob | None:
