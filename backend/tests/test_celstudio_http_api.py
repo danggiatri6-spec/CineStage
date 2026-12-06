@@ -11,7 +11,7 @@ class FakeAdapter:
         return SimpleNamespace(root=Path(root), script={"id": "demo"})
     def load_raw(self, root):
         return SimpleNamespace(root=Path(root), script={"id": "demo", "raw": True})
-    def validate(self, root):
+    def validate(self, root, script=None):
         return []
     def compile(self, root):
         return SimpleNamespace(root=Path(root), script={"id": "demo"}, film={"shots": []}, film_path=Path(root)/"film.json")
@@ -98,6 +98,8 @@ def test_director_preview_route_returns_unsaved_native_script(tmp_path):
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["saved"] is False
+    assert body["native_valid"] is True
+    assert body["native_validation"] == []
     assert body["script"]["shots"][0]["id"] == "shot-01"
     assert len([a for a in body["script"]["shots"][0]["actions"] if a["do"] == "look_at"]) == 2
 
