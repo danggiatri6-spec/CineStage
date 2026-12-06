@@ -56,7 +56,7 @@ class JobStore:
         with closing(self._connect()) as db:
             db.executescript("""
             CREATE TABLE IF NOT EXISTS jobs (
-              job_id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE,
+              job_id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, idempotency_key TEXT NOT NULL UNIQUE,
               route TEXT NOT NULL, provider_id TEXT NOT NULL, model_id TEXT NOT NULL,
               status TEXT NOT NULL, input_sha256 TEXT NOT NULL, input_snapshot TEXT NOT NULL,
               created_at TEXT NOT NULL, updated_at TEXT NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0,
@@ -65,7 +65,7 @@ class JobStore:
               output TEXT, error TEXT, estimated_cost REAL, actual_cost REAL
             );
             CREATE TABLE IF NOT EXISTS authorization_receipts (
-              receipt_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL,
+              receipt_hash TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, user_id TEXT NOT NULL,
               revision_id TEXT NOT NULL, revision_sha256 TEXT NOT NULL,
               plan_sha256 TEXT NOT NULL, route TEXT NOT NULL,
               provider_id TEXT NOT NULL, model_id TEXT NOT NULL,
@@ -85,10 +85,20 @@ class JobStore:
             );
             """)
             columns = {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}
+            if "tenant_id" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN tenant_id TEXT")
+            if "project_id" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN project_id TEXT")
             if "next_poll_at" not in columns:
                 db.execute("ALTER TABLE jobs ADD COLUMN next_poll_at TEXT")
             if "cancel_requested" not in columns:
                 db.execute("ALTER TABLE jobs ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0")
+            receipt_columns = {r["name"] for r in db.execute("PRAGMA table_info(authorization_receipts)")}
+            if "tenant_id" not in receipt_columns:
+                db.execute("ALTER TABLE authorization_receipts ADD COLUMN tenant_id TEXT")
+            if "project_id" not in receipt_columns:
+                db.execute("ALTER TABLE authorization_receipts ADD COLUMN project_id TEXT")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_tenant_project ON jobs(tenant_id, project_id, created_at)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_claim ON jobs(status, next_attempt_at, next_poll_at, created_at)")
 
     def create_job(self, *, idempotency_key: str, route: str, provider_id: str, model_id: str,
@@ -127,7 +137,7 @@ class JobStore:
     def issue_authorization_receipt(self, *, user_id: str, revision_id: str,
             revision_sha256: str, plan_sha256: str, route: str,
             provider_id: str, model_id: str, estimated_cost: float | None,
-            expires_at: datetime) -> str:
+            expires_at: datetime, tenant_id: str | None = None, project_id: str | None = None) -> str:
         if not user_id.strip() or not revision_id.strip() or not route.strip():
             raise ValueError("user, revision and route are required")
         if estimated_cost is not None and (not math.isfinite(estimated_cost) or estimated_cost < 0):
@@ -138,15 +148,16 @@ class JobStore:
         token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         with closing(self._connect()) as db:
-            db.execute("INSERT INTO authorization_receipts(receipt_hash,user_id,revision_id,revision_sha256,plan_sha256,route,provider_id,model_id,estimated_cost,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                (token_hash,user_id,revision_id,revision_sha256,plan_sha256,route,provider_id,model_id,estimated_cost,_iso(expires_at),_iso(now)))
+            db.execute("INSERT INTO authorization_receipts(receipt_hash,user_id,revision_id,revision_sha256,plan_sha256,route,provider_id,model_id,estimated_cost,expires_at,created_at,tenant_id,project_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (token_hash,user_id,revision_id,revision_sha256,plan_sha256,route,provider_id,model_id,estimated_cost,_iso(expires_at),_iso(now),tenant_id,project_id))
         return token
 
     def create_job_with_receipt(self, *, receipt: str, user_id: str,
             revision_id: str, revision_sha256: str, plan_sha256: str,
             idempotency_key: str, route: str, provider_id: str, model_id: str,
             input_snapshot: dict[str, Any], max_attempts: int = 3,
-            estimated_cost: float | None = None) -> tuple[ExecutionJob, bool]:
+            estimated_cost: float | None = None, tenant_id: str | None = None,
+            project_id: str | None = None) -> tuple[ExecutionJob, bool]:
         if not idempotency_key.strip() or max_attempts < 1:
             raise ValueError("valid idempotency_key and max_attempts are required")
         canonical = _json(input_snapshot)
@@ -159,7 +170,8 @@ class JobStore:
             if auth is None:
                 db.rollback()
                 raise JobConflictError("authorization receipt is invalid")
-            if auth["user_id"] != user_id or auth["revision_id"] != revision_id or auth["revision_sha256"] != revision_sha256:
+            if (auth["user_id"] != user_id or auth["revision_id"] != revision_id or auth["revision_sha256"] != revision_sha256
+                    or auth["tenant_id"] != tenant_id or auth["project_id"] != project_id):
                 db.rollback()
                 raise JobConflictError("authorization receipt identity or revision binding mismatch")
             if auth["plan_sha256"] != plan_sha256 or auth["route"] != route or auth["provider_id"] != provider_id or auth["model_id"] != model_id:
@@ -185,10 +197,10 @@ class JobStore:
                 raise JobConflictError("idempotency key already exists without this receipt's job")
             job_id = str(uuid.uuid4())
             db.execute("""INSERT INTO jobs(job_id,idempotency_key,route,provider_id,model_id,status,
-                input_sha256,input_snapshot,created_at,updated_at,max_attempts,estimated_cost)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                input_sha256,input_snapshot,created_at,updated_at,max_attempts,estimated_cost,tenant_id,project_id)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (job_id,idempotency_key,route,provider_id,model_id,JobStatus.QUEUED.value,
-                 digest,canonical,_iso(now),_iso(now),max_attempts,estimated_cost))
+                 digest,canonical,_iso(now),_iso(now),max_attempts,estimated_cost,tenant_id,project_id))
             self._event(db,job_id,"queued",{"input_sha256":digest,"authorization_revision_id":revision_id})
             db.execute("UPDATE authorization_receipts SET consumed_at=?,consumed_job_id=? WHERE receipt_hash=? AND consumed_at IS NULL",
                        (_iso(now),job_id,receipt_hash))
@@ -234,6 +246,23 @@ class JobStore:
 
     def get_job(self, job_id: str) -> ExecutionJob:
         return self._load(job_id)
+
+    def get_job_scoped(self, job_id: str, *, tenant_id: str, project_id: str) -> ExecutionJob:
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT job_id FROM jobs WHERE job_id=? AND tenant_id=? AND project_id=?",
+                             (job_id, tenant_id, project_id)).fetchone()
+            if row is None:
+                raise JobNotFoundError(job_id)
+            return self._load(job_id, db)
+
+    def list_jobs_scoped(self, *, tenant_id: str, project_id: str, limit: int = 100) -> tuple[ExecutionJob, ...]:
+        if not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        with closing(self._connect()) as db:
+            ids = [r["job_id"] for r in db.execute(
+                "SELECT job_id FROM jobs WHERE tenant_id=? AND project_id=? ORDER BY created_at DESC LIMIT ?",
+                (tenant_id, project_id, limit))]
+            return tuple(self._load(i, db) for i in ids)
 
     def list_jobs(self, limit: int = 100) -> tuple[ExecutionJob, ...]:
         if not 1 <= limit <= 500:
