@@ -166,7 +166,7 @@ class RevisionStore:
     def list_revisions(self, intent_id: str) -> list[RevisionRecord]:
         with self._connect() as db:
             ids = db.execute(
-                "SELECT revision_id FROM director_revisions WHERE intent_id=? ORDER BY created_at, revision_id",
+                "SELECT revision_id FROM director_revisions WHERE intent_id=? ORDER BY rowid",
                 (intent_id,),
             ).fetchall()
         return [self.get_revision(row["revision_id"]) for row in ids]
