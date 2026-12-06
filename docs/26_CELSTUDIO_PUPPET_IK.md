@@ -65,3 +65,27 @@ runtime is unavailable, the pair is rejected and a review finding is returned.
 This is a paired endpoint approximation, not a physical hand collision,
 finger-grip, force, or continuous contact solver. It does not yet implement
 prop handoff, embraces, pushes or pulls; those remain explicit review items.
+
+
+## Native prop handoff
+
+The bridge supports a conservative `handoff` interaction when its
+`prop_id` resolves to an existing CelStudio prop-library entry,
+`source` and `target` identify two blocked actors with explicit hand
+anchors, and `transfer_complete_at` falls inside the interaction interval.
+
+At the interval start, both native hand anchors are resolved and both hands
+are solved toward their shared Stage-space midpoint. The two IK actions are
+committed only after both solutions succeed. The prop is represented by two
+mutually exclusive instances of the same native prop asset: one anchored to
+the source hand and one to the receiver hand. Their native `opacity` tracks
+switch at the exact transfer boundary, while the native `attach` channel
+keeps each instance on its actor's Puppet anchor. This uses CelStudio's
+existing `Prop.anchor`, `attach`, and opacity rendering path.
+
+The bridge rejects the whole handoff if either hand solve fails; no prop
+instances or one-sided IK actions are emitted. The current implementation is
+a deterministic timeline ownership switch, not a physics simulation. It does
+not infer grip/finger articulation, prop collision, two-hand carrying,
+placement on arbitrary surfaces, or a transfer trajectory for the prop mesh.
+Those remain explicit director/solver work rather than guessed behavior.
