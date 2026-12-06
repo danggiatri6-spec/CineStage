@@ -257,5 +257,26 @@
       "source": "director",
       "status": "declared"
     }
+  ],
+  "prop_state_events": [
+    {
+      "event_id": "prop-cup-initial",
+      "prop_id": "cup-v1",
+      "time": 0,
+      "state": "owned_by_actor",
+      "actor_id": "man",
+      "hand": "left"
+    },
+    {
+      "event_id": "prop-cup-transferred",
+      "prop_id": "cup-v1",
+      "time": 3.8,
+      "state": "owned_by_actor",
+      "actor_id": "woman",
+      "hand": "right",
+      "from_actor_id": "man",
+      "to_actor_id": "woman",
+      "interaction_id": "handoff-1"
+    }
   ]
 }
