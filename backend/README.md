@@ -70,7 +70,7 @@ locked = store.lock_revision(approved.revision_id)
 assert store.verify_integrity(locked.revision_id)
 ```
 
-Edits create a new revision with `parent_revision_id`; the store rejects
+Edits create a new revision with `parent_revision_id`; `create_child_revision()` binds lineage automatically, and `diff_revisions()` returns a deterministic JSON-path change list. The store rejects
 pre-approved new snapshots, cross-intent parents, and repeated approval/locking.
 The authored JSON snapshot is content-addressed with SHA-256. Approval and lock
 metadata are stored separately, so these workflow transitions do not rewrite the
