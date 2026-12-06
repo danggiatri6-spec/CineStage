@@ -211,3 +211,63 @@ def test_bridge_rejects_paired_contact_atomically_if_either_hand_is_unreachable(
     assert paired == []
     finding = next(f for f in result.findings if f["code"] == "celstudio.contact_ik_rejected")
     assert "atomically" in finding["message"]
+
+
+def handoff_plan():
+    plan = director_plan()
+    plan["interactions"] = [{
+        "interaction_id": "cup-transfer", "type": "handoff",
+        "source": {"entity_id": "alice", "body_part": "right_hand"},
+        "target": {"entity_id": "bob", "body_part": "left_hand"},
+        "interval": {"start": 1.0, "end": 2.5},
+        "transfer_complete_at": 2.0, "prop_id": "cup",
+    }]
+    return plan
+
+
+def handoff_base_script():
+    script = base_script()
+    script["props"] = {"cup": {"sheet": "cup.png", "cells": [[0, 0, 32, 32]], "upp": 1.0}}
+    return script
+
+
+def test_bridge_creates_native_anchor_based_prop_handoff():
+    native = FakePairedContact()
+    result = compile_director_to_celstudio_script(
+        handoff_plan(), handoff_base_script(), mapping(),
+        native_adapter=native, project_root="project",
+    )
+    shot = result.script["shots"][0]
+    assert len(shot["props"]) == 2
+    source_prop, target_prop = shot["props"]
+    assert source_prop["spec"]["anchor"] == {"actor": "alice", "point": "hand_r"}
+    assert target_prop["spec"]["anchor"] == {"actor": "bob", "point": "hand_l"}
+    assert source_prop["spec"]["channels"]["opacity"] == [
+        [0.0, 1.0, "step"], [2.0, 0.0, "step"]
+    ]
+    assert target_prop["spec"]["channels"]["opacity"] == [
+        [0.0, 0.0, "step"], [2.0, 1.0, "step"]
+    ]
+    assert len([a for a in shot["actions"] if a.get("do") == "to"]) == 2
+    assert not result.findings
+
+
+def test_bridge_rejects_handoff_atomically_if_receiver_ik_fails():
+    native = FakePairedContact(fail_actor="bob")
+    result = compile_director_to_celstudio_script(
+        handoff_plan(), handoff_base_script(), mapping(),
+        native_adapter=native, project_root="project",
+    )
+    shot = result.script["shots"][0]
+    assert shot["props"] == []
+    assert not [a for a in shot["actions"] if "arm_r_x" in a or "arm_l_x" in a]
+    assert any(f["code"] == "celstudio.handoff_ik_rejected" for f in result.findings)
+
+
+def test_bridge_rejects_handoff_without_registered_prop_asset():
+    result = compile_director_to_celstudio_script(
+        handoff_plan(), base_script(), mapping(),
+        native_adapter=FakePairedContact(), project_root="project",
+    )
+    assert result.script["shots"][0]["props"] == []
+    assert any(f["code"] == "celstudio.handoff_spec_incomplete" for f in result.findings)
