@@ -58,7 +58,7 @@ class JobStore:
               route TEXT NOT NULL, provider_id TEXT NOT NULL, model_id TEXT NOT NULL,
               status TEXT NOT NULL, input_sha256 TEXT NOT NULL, input_snapshot TEXT NOT NULL,
               created_at TEXT NOT NULL, updated_at TEXT NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0,
-              max_attempts INTEGER NOT NULL, next_attempt_at TEXT, next_poll_at TEXT,
+              max_attempts INTEGER NOT NULL, next_attempt_at TEXT, next_poll_at TEXT, cancel_requested INTEGER NOT NULL DEFAULT 0,
               lease_owner TEXT, lease_expires_at TEXT, provider_job_id TEXT,
               output TEXT, error TEXT, estimated_cost REAL, actual_cost REAL
             );
@@ -78,6 +78,8 @@ class JobStore:
             columns = {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}
             if "next_poll_at" not in columns:
                 db.execute("ALTER TABLE jobs ADD COLUMN next_poll_at TEXT")
+            if "cancel_requested" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0")
 
     def create_job(self, *, idempotency_key: str, route: str, provider_id: str, model_id: str,
                    input_snapshot: dict[str, Any], max_attempts: int = 3,
@@ -130,7 +132,7 @@ class JobStore:
                 input_sha256=row["input_sha256"], input_snapshot=json.loads(row["input_snapshot"]),
                 created_at=row["created_at"], updated_at=row["updated_at"], attempt_count=row["attempt_count"],
                 max_attempts=row["max_attempts"], next_attempt_at=row["next_attempt_at"],
-                next_poll_at=row["next_poll_at"], lease_owner=row["lease_owner"],
+                next_poll_at=row["next_poll_at"], cancel_requested=bool(row["cancel_requested"]), lease_owner=row["lease_owner"],
                 lease_expires_at=row["lease_expires_at"], provider_job_id=row["provider_job_id"],
                 output=json.loads(row["output"]) if row["output"] else None, error=row["error"],
                 estimated_cost=row["estimated_cost"], actual_cost=row["actual_cost"],
@@ -207,6 +209,67 @@ class JobStore:
             db.commit()
             return self._load(row["job_id"])
 
+
+    def heartbeat(self, job_id: str, worker_id: str, lease_seconds: int = 120) -> ExecutionJob:
+        if lease_seconds < 1:
+            raise ValueError("lease_seconds must be positive")
+        now = _now()
+        expiry = now + timedelta(seconds=lease_seconds)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT status,lease_owner,cancel_requested FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+            if row is None:
+                raise JobNotFoundError(job_id)
+            if row["status"] != "running" or row["lease_owner"] != worker_id:
+                db.rollback()
+                raise JobConflictError("only the current lease owner can heartbeat")
+            if row["cancel_requested"]:
+                db.rollback()
+                raise JobConflictError("job cancellation has been requested")
+            db.execute("UPDATE jobs SET lease_expires_at=?,updated_at=? WHERE job_id=?", (_iso(expiry), _iso(now), job_id))
+            self._event(db, job_id, "lease_heartbeat", {"worker_id": worker_id, "lease_expires_at": _iso(expiry)})
+            db.commit()
+            return self._load(job_id)
+
+    def request_cancel(self, job_id: str) -> ExecutionJob:
+        now = _now()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT status FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+            if row is None:
+                raise JobNotFoundError(job_id)
+            if row["status"] in ("succeeded", "failed", "cancelled"):
+                db.rollback()
+                raise JobConflictError("terminal jobs cannot be cancelled")
+            db.execute("UPDATE jobs SET cancel_requested=1,updated_at=? WHERE job_id=?", (_iso(now), job_id))
+            self._event(db, job_id, "cancel_requested", {})
+            db.commit()
+            return self._load(job_id)
+
+    def finalize_cancel(self, job_id: str, *, error: str | None = None) -> ExecutionJob:
+        now = _now()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT status,cancel_requested,attempt_count FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+            if row is None:
+                raise JobNotFoundError(job_id)
+            if not row["cancel_requested"]:
+                db.rollback()
+                raise JobConflictError("cancellation was not requested")
+            if row["status"] in ("succeeded", "failed"):
+                db.rollback()
+                raise JobConflictError("job reached a terminal state before cancellation completed")
+            if row["status"] == "running" and row["attempt_count"]:
+                db.execute("""UPDATE job_attempts SET status='cancelled',finished_at=?,error=COALESCE(?,error)
+                    WHERE job_id=? AND attempt_number=? AND finished_at IS NULL""",
+                    (_iso(now), error, job_id, row["attempt_count"]))
+            db.execute("""UPDATE jobs SET status='cancelled',updated_at=?,lease_owner=NULL,
+                lease_expires_at=NULL,next_poll_at=NULL,next_attempt_at=NULL,error=? WHERE job_id=?""",
+                (_iso(now), error, job_id))
+            self._event(db, job_id, "cancelled", {"provider_cancel_error": error})
+            db.commit()
+            return self._load(job_id)
+
     def record_submission(self, job_id: str, worker_id: str, provider_job_id: str,
                           estimated_cost: float | None = None) -> ExecutionJob:
         if not provider_job_id.strip():
@@ -274,6 +337,9 @@ class JobStore:
             if row["status"] != "running" or row["lease_owner"] != worker_id:
                 db.rollback()
                 raise JobConflictError("only the current lease owner can finish a running job")
+            if row["cancel_requested"]:
+                db.rollback()
+                raise JobConflictError("job cancellation has been requested")
             attempt = row["attempt_count"]
             final_status = JobStatus.SUCCEEDED.value if success else (
                 JobStatus.QUEUED.value if attempt < row["max_attempts"] else JobStatus.FAILED.value)
