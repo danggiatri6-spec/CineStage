@@ -273,6 +273,14 @@ class JobStore:
                 "SELECT job_id FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,))]
             return tuple(self._load(i, db) for i in ids)
 
+    def request_cancel_scoped(self, job_id: str, *, tenant_id: str, project_id: str) -> ExecutionJob:
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT 1 FROM jobs WHERE job_id=? AND tenant_id=? AND project_id=?",
+                             (job_id, tenant_id, project_id)).fetchone()
+            if row is None:
+                raise JobNotFoundError(job_id)
+        return self.request_cancel(job_id)
+
     def claim_next(self, worker_id: str, lease_seconds: int = 120) -> ExecutionJob | None:
         if not worker_id.strip() or lease_seconds < 1:
             raise ValueError("worker_id and positive lease_seconds are required")
