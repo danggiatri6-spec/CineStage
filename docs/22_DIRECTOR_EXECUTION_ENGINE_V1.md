@@ -52,3 +52,12 @@ The queue distinguishes a generation attempt from remote-provider polling. A suc
 Only a terminal provider failure (or a submit failure before a provider job ID is persisted) finishes a generation attempt and consumes the retry budget. Poll lease expiry is recoverable: if a provider job ID exists, the next worker resumes polling the same remote job; if submission was not persisted, the next worker safely retries submit with the same idempotency key. Attempts abandoned before a provider ID is recorded are marked `interrupted`.
 
 The SQLite store enables WAL for file-backed databases and migrates existing databases by adding `next_poll_at`. This remains a single-host SQLite queue; multi-host workers should use PostgreSQL with equivalent row-locking/claim semantics.
+
+
+## Lease heartbeat and coordinated cancellation
+
+Long-running worker/provider operations can extend their lease with \`JobStore.heartbeat\`. Heartbeats are accepted only from the current lease owner and are rejected after cancellation has been requested.
+
+Cancellation is a two-phase operation: persist \`cancel_requested\` first, call the provider's cancellation adapter when a remote provider job exists, then finalize the local job as cancelled and close the active attempt. A concurrent worker completion is rejected after the cancellation request wins the database transaction. Provider cancellation errors are retained on the terminal job for operator visibility; local cancellation does not claim that a provider successfully stopped when its adapter returned an error.
+
+The queue schema migrates \`next_poll_at\` and \`cancel_requested\` before creating the claim index, so older SQLite databases can be upgraded safely.
