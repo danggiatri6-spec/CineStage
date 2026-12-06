@@ -461,6 +461,77 @@ def compile_director_to_celstudio_script(
                 "message": f"Interaction '{kind}' requires a dedicated calibrated solver; no fake contact animation was generated."
             })
 
+    # Optional DirectorIntent prop-state timeline. Each ownership segment is
+    # represented by a native prop instance attached to one explicit Puppet
+    # hand anchor; unassigned/in-transit events close the previous segment.
+    handoff_prop_ids = {
+        item.get("prop_id") for item in plan.get("interactions", [])
+        if item.get("type") == "handoff" and item.get("prop_id")
+    }
+    prop_events_by_id: dict[str, list[dict[str, Any]]] = {}
+    for event in plan.get("prop_state_events", []):
+        prop_events_by_id.setdefault(event.get("prop_id"), []).append(event)
+    for prop_id, events in prop_events_by_id.items():
+        if prop_id in handoff_prop_ids:
+            continue  # The handoff interaction owns this prop's transfer track.
+        if prop_id not in script.get("props", {}):
+            findings.append({
+                "code": "celstudio.prop_asset_unmapped", "severity": "requires_director_review",
+                "path": f"prop_state_events.{prop_id}",
+                "message": "Prop state references no existing CelStudio prop-library asset."
+            })
+            continue
+        ordered = sorted(events, key=lambda item: float(item.get("time", -1)))
+        times = [float(item.get("time", -1)) for item in ordered]
+        if any(t < 0 or t > duration for t in times) or len(times) != len(set(times)):
+            findings.append({
+                "code": "celstudio.prop_state_timeline_invalid", "severity": "requires_director_review",
+                "path": f"prop_state_events.{prop_id}",
+                "message": "Prop state times must be unique and within the shot."
+            })
+            continue
+        for index, event in enumerate(ordered):
+            state = event.get("state")
+            if state not in ("owned_by_actor", "supported_by_actor"):
+                if state == "placed_at":
+                    findings.append({
+                        "code": "celstudio.prop_surface_anchor_unsupported", "severity": "requires_director_review",
+                        "path": f"prop_state_events.{event.get('event_id', index)}",
+                        "message": "Surface placement needs an explicit mapped CelStudio scene anchor; no location was guessed."
+                    })
+                continue
+            actor_id = event.get("actor_id")
+            hand_value = event.get("hand")
+            hand_part = event.get("body_part")
+            side = hand_aliases.get(hand_part) if hand_part else (
+                {"left": ("l", "hand_l"), "right": ("r", "hand_r")}.get(hand_value)
+            )
+            if actor_id not in actor_positions or side is None:
+                findings.append({
+                    "code": "celstudio.prop_owner_anchor_incomplete", "severity": "requires_director_review",
+                    "path": f"prop_state_events.{event.get('event_id', index)}",
+                    "message": "Prop ownership requires a blocked actor and one explicit left/right hand anchor; two-hand grip is not yet supported."
+                })
+                continue
+            start = float(event.get("time", 0))
+            end = times[index + 1] if index + 1 < len(times) else duration
+            if end <= start:
+                continue
+            instance_id = f"{prop_id}__state__{event.get('event_id', index)}"
+            opacity_keys = [[0.0, 0.0, "step"]] if start > 0 else []
+            opacity_keys.append([start, 1.0, "step"])
+            if end < duration:
+                opacity_keys.append([end, 0.0, "step"])
+            shot["props"].append({
+                "id": instance_id, "prop": prop_id, "spec": {
+                    "anchor": {"actor": actor_id, "point": side[1]},
+                    "channels": {
+                        "attach": [[0.0, 1.0, "linear"]],
+                        "opacity": opacity_keys,
+                    },
+                },
+            })
+
     script["shots"].append(shot)
     script["fps"] = fps
     return DirectorBridgeResult(script=script, findings=tuple(findings))
