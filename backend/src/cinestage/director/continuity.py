@@ -123,7 +123,11 @@ def validate_film_continuity(shots: Iterable[Any]) -> list[ContinuityFinding]:
                 ))
                 continue
             old_state, new_state = _state_signature(old_events[-1]), _state_signature(new_events[0])
-            if old_state != new_state:
+            # An explicit unassigned/placed_at state is a valid declaration that
+            # the prop is no longer being carried into this shot. It must not be
+            # mistaken for an accidental ownership discontinuity.
+            declared_release = new_state[0] in ("unassigned", "placed_at")
+            if old_state != new_state and not declared_release:
                 findings.append(ContinuityFinding(
                     "continuity.prop_state_discontinuity", "error", current_id, previous_id,
                     f"prop_state_events.{prop_id}",
