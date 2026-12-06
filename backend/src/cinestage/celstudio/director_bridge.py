@@ -371,7 +371,90 @@ def compile_director_to_celstudio_script(
                     "code": "celstudio.contact_ik_rejected", "severity": "requires_director_review",
                     "path": path, "message": f"Paired contact rejected atomically: {exc}"
                 })
-        elif kind in ("embrace", "handoff", "push", "pull", "reach_toward"):
+        elif kind == "handoff":
+            source = interaction.get("source") or {}
+            target = interaction.get("target") or {}
+            source_actor, target_actor = source.get("entity_id"), target.get("entity_id")
+            source_hand = hand_aliases.get(source.get("anchor") or source.get("body_part") or interaction.get("body_part"))
+            target_hand = hand_aliases.get(target.get("anchor") or target.get("body_part") or interaction.get("target_body_part"))
+            interval = interaction.get("interval") or {}
+            t0, t1 = float(interval.get("start", -1)), float(interval.get("end", -1))
+            transfer_at = interaction.get("transfer_complete_at")
+            prop_id = interaction.get("prop_id")
+            if (not prop_id or prop_id not in script.get("props", {})
+                    or source_actor not in actor_positions or target_actor not in actor_positions
+                    or source_actor == target_actor or source_hand is None or target_hand is None
+                    or transfer_at is None):
+                findings.append({
+                    "code": "celstudio.handoff_spec_incomplete", "severity": "requires_director_review",
+                    "path": path,
+                    "message": "Handoff requires a known prop library id, two blocked actors, explicit source/target hand anchors, and transfer_complete_at."
+                })
+                continue
+            transfer_at = float(transfer_at)
+            if t0 < 0 or transfer_at <= t0 or transfer_at > t1 or t1 > duration + 1e-6:
+                findings.append({
+                    "code": "celstudio.handoff_time_invalid", "severity": "requires_director_review",
+                    "path": path, "message": "Handoff transfer_complete_at must fall after interval.start and no later than interval.end within the shot."
+                })
+                continue
+            if native_adapter is None or project_root is None:
+                findings.append({
+                    "code": "celstudio.native_handoff_runtime_unavailable", "severity": "requires_director_review",
+                    "path": path, "message": "Native CelStudio Stage/Puppet runtime is required to solve the paired handoff."
+                })
+                continue
+            try:
+                source_anchor = native_adapter.resolve_actor_anchor(
+                    project_root, script, shot_id, source_actor, source_hand[1], t0
+                )
+                target_anchor = native_adapter.resolve_actor_anchor(
+                    project_root, script, shot_id, target_actor, target_hand[1], t0
+                )
+                contact = (
+                    (float(source_anchor[0]) + float(target_anchor[0])) / 2.0,
+                    (float(source_anchor[1]) + float(target_anchor[1])) / 2.0,
+                )
+                source_channels = native_adapter.solve_hand_target(
+                    project_root, script, shot_id, source_actor, contact, t0, source_hand[0]
+                )
+                target_channels = native_adapter.solve_hand_target(
+                    project_root, script, shot_id, target_actor, contact, t0, target_hand[0]
+                )
+                # Both hands reach the same point before ownership switches.
+                actions.extend([
+                    {"on": source_actor, "do": "to", "t": t0, "dur": transfer_at - t0,
+                     "ease": "inout", **source_channels},
+                    {"on": target_actor, "do": "to", "t": t0, "dur": transfer_at - t0,
+                     "ease": "inout", **target_channels},
+                ])
+                # CelStudio renders props from a static anchor plus its native
+                # attach channel. Two mutually exclusive instances let ownership
+                # switch at one exact timeline boundary without inventing parenting.
+                source_instance = f"{prop_id}__handoff_from__{interaction.get('interaction_id', 'event')}"
+                target_instance = f"{prop_id}__handoff_to__{interaction.get('interaction_id', 'event')}"
+                shot["props"].extend([
+                    {"id": source_instance, "prop": prop_id, "spec": {
+                        "anchor": {"actor": source_actor, "point": source_hand[1]},
+                        "channels": {
+                            "attach": [[0.0, 1.0, "linear"]],
+                            "opacity": [[0.0, 1.0, "step"], [transfer_at, 0.0, "step"]],
+                        },
+                    }},
+                    {"id": target_instance, "prop": prop_id, "spec": {
+                        "anchor": {"actor": target_actor, "point": target_hand[1]},
+                        "channels": {
+                            "attach": [[0.0, 1.0, "linear"]],
+                            "opacity": [[0.0, 0.0, "step"], [transfer_at, 1.0, "step"]],
+                        },
+                    }},
+                ])
+            except Exception as exc:
+                findings.append({
+                    "code": "celstudio.handoff_ik_rejected", "severity": "requires_director_review",
+                    "path": path, "message": f"Prop handoff rejected atomically: {exc}"
+                })
+        elif kind in ("embrace", "push", "pull", "reach_toward"):
             findings.append({
                 "code": "celstudio.contact_solver_required", "severity": "requires_director_review",
                 "path": path,
