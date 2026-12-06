@@ -54,3 +54,31 @@ Known v1 limitations:
 
 `../schemas/director_intent.v1.schema.json` is the normative structural contract.
 The two-person handoff fixture is copied into `tests/fixtures` for regression tests.
+
+
+## Revision persistence
+
+`RevisionStore` stores append-only snapshots in SQLite:
+
+```python
+from cinestage.director import RevisionStore
+
+store = RevisionStore("data/cinestage.sqlite3")
+record = store.create_revision(intent_payload, created_by="director")
+approved = store.approve_revision(record.revision_id, approved_by="human-reviewer")
+locked = store.lock_revision(approved.revision_id)
+assert store.verify_integrity(locked.revision_id)
+```
+
+Edits create a new revision with `parent_revision_id`; the store rejects
+pre-approved new snapshots, cross-intent parents, and repeated approval/locking.
+The authored JSON snapshot is content-addressed with SHA-256. Approval and lock
+metadata are stored separately, so these workflow transitions do not rewrite the
+authored payload or its content hash.
+
+## Prop state timeline
+
+Optional top-level `prop_state_events` records the prop's state at exact times.
+A handoff requires an initial state at t=0 and a receiving-owner event whose
+timestamp equals `transfer_complete_at`. This makes ownership transfer explicit
+and reviewable instead of inferred from the handoff edge alone.
