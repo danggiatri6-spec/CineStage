@@ -39,8 +39,9 @@ field path, and an actionable message.
   preserve identity but are not a substitute for wardrobe-state modeling.
 - Gaze direction is not compared automatically: a gaze change can be a valid
   dramatic action. It needs beat/coverage intent before it can be classified.
-- A prop absent from one shot’s state timeline is not assumed to be present or
-  absent. Only explicit state timelines are compared.
+- If a prop has a state timeline in the previous shot, the next shot must declare
+  its state at t=0. Use `unassigned` or `placed_at` when it is intentionally no
+  longer held; omission is reported because it would otherwise silently drop it.
 - Axis changes are warnings, not hard failures; intentional crossings and neutral
   resets require director review.
 - This module validates intent data only. It does not alter CelStudio scenes or
