@@ -206,3 +206,22 @@ def test_cancel_running_without_remote_submission_is_persisted(tmp_path):
     done = store.finalize_cancel(job.job_id)
     assert done.status == JobStatus.CANCELLED
     assert done.attempts[0].status == "cancelled"
+
+
+def test_background_heartbeat_prevents_lease_reclaim_during_long_call(tmp_path):
+    import time
+    from cinestage.execution import LeaseHeartbeat
+
+    store = JobStore(tmp_path / "long-call.sqlite")
+    job, _ = store.create_job(idempotency_key="long-call", route="video",
+        provider_id="mock", model_id="mock-v1", input_snapshot={})
+    claimed = store.claim_next("worker-a", lease_seconds=1)
+
+    with LeaseHeartbeat(store, job.job_id, "worker-a", lease_seconds=1):
+        time.sleep(1.25)
+        assert store.claim_next("worker-b", lease_seconds=1) is None
+
+    completed = store.finish_attempt(job.job_id, "worker-a", success=True)
+    assert completed.status == JobStatus.SUCCEEDED
+    assert completed.attempt_count == 1
+    assert claimed.lease_owner == "worker-a"
