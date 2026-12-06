@@ -36,6 +36,11 @@ class ExecutionService:
 
 
     @staticmethod
+    def _require_scope(principal: ExecutionPrincipal, scope: str) -> None:
+        if scope not in principal.scopes:
+            raise AuthorizationError(f"missing required execution scope: {scope}")
+
+    @staticmethod
     def _canonical_hash(value: dict[str, Any]) -> str:
         encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
@@ -52,8 +57,10 @@ class ExecutionService:
     def issue_authorization(self, execution_plan: dict[str, Any], *,
             revision_store, revision_id: str, route: str,
             ttl_seconds: int = 300, principal: ExecutionPrincipal) -> dict[str, Any]:
+        self._require_scope(principal, "execution:create")
         if not 1 <= ttl_seconds <= 900:
             raise ValueError("a receipt TTL between 1 and 900 seconds is required")
+        self._require_scope(principal, "execution:create")
         revision = self._trusted_revision(revision_store, revision_id)
         plan = execution_plan.get("plan") or {}
         if plan.get("intent_revision_id") != revision.revision_id:
@@ -118,6 +125,7 @@ class ExecutionService:
             project_id=principal.project_id)
 
     def cancel_job(self, job_id: str, *, principal: ExecutionPrincipal) -> ExecutionJob:
+        self._require_scope(principal, "execution:cancel")
         job = self.store.request_cancel_scoped(
             job_id, tenant_id=principal.tenant_id, project_id=principal.project_id)
         provider_cancel_error = None
@@ -133,10 +141,12 @@ class ExecutionService:
         return self.store.finalize_cancel(job_id, error=provider_cancel_error)
 
     def get_job(self, job_id: str, *, principal: ExecutionPrincipal) -> ExecutionJob:
+        self._require_scope(principal, "execution:read")
         return self.store.get_job_scoped(
             job_id, tenant_id=principal.tenant_id, project_id=principal.project_id)
 
     def list_jobs(self, *, principal: ExecutionPrincipal, limit: int = 100) -> tuple[ExecutionJob, ...]:
+        self._require_scope(principal, "execution:read")
         return self.store.list_jobs_scoped(
             tenant_id=principal.tenant_id, project_id=principal.project_id, limit=limit)
 
