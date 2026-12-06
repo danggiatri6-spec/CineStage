@@ -292,7 +292,7 @@ def test_authorization_receipt_is_bound_to_trusted_revision_and_consumed_atomica
 
     replay, replay_created = service.create_authorized_job(
         plan, revision_store=revision_store, revision_id=revision_store.record.revision_id,
-        user_id="user-123", receipt=approval["receipt"], route="video",
+        principal=test_principal(user_id="user-123"), receipt=approval["receipt"], route="video",
         idempotency_key="one-time-approved-job")
     assert replay_created is False
     assert replay.job_id == job.job_id
@@ -329,7 +329,7 @@ def test_authorization_receipt_rejects_unapproved_revision_and_plan_tampering(tm
 
     trusted = RevisionStoreStub("locked")
     approval = service.issue_authorization(plan, revision_store=trusted,
-        revision_id="rev-2", user_id="user-1", route="video")
+        revision_id="rev-2", principal=test_principal(user_id="user-1"), route="video")
     tampered = {**plan, "routes": [{"route": "video", "enabled": True,
         "prompt_package": {"provider_id": "mock", "model_id": "mock-v1",
             "intent_revision_id": "rev-2", "intent_sha256": "b" * 64,
