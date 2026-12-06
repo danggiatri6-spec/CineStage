@@ -146,7 +146,7 @@ def compile_director_to_celstudio_script(
         sx, sy = mapping.projection.point(position)
         yaw = _quat_yaw(rotation)
         # A 2D rig can express facing direction, not arbitrary 3D body orientation.
-        forward_x = math.sin(yaw)
+        forward_x = math.sin(yaw) if mapping.projection.screen_right_axis == "x" else math.cos(yaw)
         if abs(forward_x) < 0.15:
             findings.append({
                 "code": "celstudio.facing_projection_ambiguous", "severity": "requires_director_review",
@@ -174,10 +174,6 @@ def compile_director_to_celstudio_script(
                 })
                 continue
             px, py = mapping.projection.point(p)
-            if 0 <= t <= duration:
-                script_action = {"on": actor_id, "do": "to", "t": t, "dur": 0.25, "x": px, "y": py}
-                actions.append(script_action) if False else None
-
     shot = {
         "id": shot_id, "duration": duration, "set": mapping.set_name,
         "description": plan.get("scene_summary", "DirectorPlan generated shot"),
