@@ -60,7 +60,6 @@ class ExecutionService:
         self._require_scope(principal, "execution:create")
         if not 1 <= ttl_seconds <= 900:
             raise ValueError("a receipt TTL between 1 and 900 seconds is required")
-        self._require_scope(principal, "execution:create")
         revision = self._trusted_revision(revision_store, revision_id)
         plan = execution_plan.get("plan") or {}
         if plan.get("intent_revision_id") != revision.revision_id:
@@ -96,6 +95,7 @@ class ExecutionService:
     def create_authorized_job(self, execution_plan: dict[str, Any], *,
             revision_store, revision_id: str, principal: ExecutionPrincipal, receipt: str,
             route: str, idempotency_key: str, max_attempts: int = 3):
+        self._require_scope(principal, "execution:create")
         revision = self._trusted_revision(revision_store, revision_id)
         plan = execution_plan.get("plan") or {}
         if plan.get("intent_revision_id") != revision.revision_id or plan.get("intent_sha256") != revision.content_sha256:
