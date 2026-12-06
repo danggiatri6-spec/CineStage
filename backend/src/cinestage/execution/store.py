@@ -130,8 +130,8 @@ class JobStore:
             expires_at: datetime) -> str:
         if not user_id.strip() or not revision_id.strip() or not route.strip():
             raise ValueError("user, revision and route are required")
-        if estimated_cost is not None and estimated_cost < 0:
-            raise ValueError("estimated_cost cannot be negative")
+        if estimated_cost is not None and (not math.isfinite(estimated_cost) or estimated_cost < 0):
+            raise ValueError("estimated_cost must be finite and non-negative")
         now = _now()
         if expires_at.tzinfo is None or expires_at <= now:
             raise ValueError("receipt expiry must be a future timezone-aware datetime")
