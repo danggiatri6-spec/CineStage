@@ -110,15 +110,16 @@ def validate_film_continuity(shots: Iterable[Any]) -> list[ContinuityFinding]:
                 f"Camera crosses declared axis {old_axis!r} between adjacent shots; confirm an intentional crossing or neutral reset.",
             ))
         old_props, new_props = _prop_states(previous), _prop_states(current)
-        for prop_id in sorted(old_props.keys() & new_props.keys()):
-            old_events, new_events = old_props[prop_id], new_props[prop_id]
+        for prop_id in sorted(old_props):
+            old_events = old_props[prop_id]
+            new_events = new_props.get(prop_id, [])
             if not old_events:
                 continue
-            if float(new_events[0].get("time", -1)) != 0:
+            if not new_events or float(new_events[0].get("time", -1)) != 0:
                 findings.append(ContinuityFinding(
                     "continuity.prop_initial_state_missing", "warning", current_id, previous_id,
                     f"prop_state_events.{prop_id}",
-                    f"Prop {prop_id!r} has no explicit state at t=0 in the next shot; ownership carry-over cannot be verified.",
+                    f"Prop {prop_id!r} has no explicit state at t=0 in the next shot; declare its carried state or an explicit unassigned/placed state.",
                 ))
                 continue
             old_state, new_state = _state_signature(old_events[-1]), _state_signature(new_events[0])
