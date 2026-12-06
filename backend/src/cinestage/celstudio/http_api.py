@@ -138,7 +138,9 @@ def preview_director_plan(project_id: str, payload: DirectorPreviewRequest, requ
             expression_duration=payload.expression_duration,
         )
         result = compile_director_to_celstudio_script(payload.director_plan, base, mapping)
-        return {"script": result.script, "findings": list(result.findings), "saved": False}
+        native_diagnostics = adapter.validate(root, result.script)
+        return {"script": result.script, "findings": list(result.findings),
+                "native_validation": native_diagnostics, "native_valid": not native_diagnostics, "saved": False}
     except Exception as exc:
         raise _translate(exc) from exc
 
