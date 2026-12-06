@@ -34,7 +34,7 @@ def test_bible_requires_unique_assets_and_entities():
     with pytest.raises(ValidationError, match="asset_id values must be unique"):
         AssetBible(
             project_id="p1", bible_id="b1",
-            assets=(character(), character(entity_id="character-2", asset_id="asset-char-2")),
+            assets=(character(), character()),
         )
 
 
