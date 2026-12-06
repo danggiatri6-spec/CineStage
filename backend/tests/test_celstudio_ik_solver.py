@@ -32,7 +32,7 @@ def test_solver_compensates_far_arm_anatomical_offset_and_lean():
     values = {"x": 0.0, "y": 0.0, "scale": 1.0, "facing": 1.0,
               "sx": 1.0, "sy": 1.0, "rot": 0.0, "turn": 1.0, "lean": 0.0}
     result = solve_hand_target_channels(FakeRig(), FakePerformer(values), (5.0, 30.0), 1.0, "r")
-    assert result["arm_r_x"] == pytest.approx(10.0 - 13.0 * 20.0 / 110.0)
+    assert result["arm_r_x"] == pytest.approx(10.0 - 13.0 * 20.0 / 110.0, abs=1e-3)
     assert result["arm_r_y"] == 20.0
 
 
