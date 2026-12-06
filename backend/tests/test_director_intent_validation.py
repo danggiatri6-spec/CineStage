@@ -84,3 +84,35 @@ def test_public_parser_returns_typed_intent_after_validation():
     parsed = parse_director_intent(FIXTURE)
     assert isinstance(parsed, DirectorIntent)
     assert parsed.schema_version == "1.0"
+
+def test_nested_models_are_typed_not_unstructured_dicts():
+    from cinestage.director import parse_director_intent
+    from cinestage.director.models import Blocking, Performance, Interaction, Beat, Camera
+
+    parsed = parse_director_intent(FIXTURE)
+    assert all(isinstance(item, Blocking) for item in parsed.blocking)
+    assert all(isinstance(item, Performance) for item in parsed.performances)
+    assert all(isinstance(item, Interaction) for item in parsed.interactions)
+    assert all(isinstance(item, Beat) for item in parsed.beats)
+    assert isinstance(parsed.camera, Camera)
+    assert parsed.performances[0].right_hand.target.entity.entity_id == "man"
+
+
+def test_target_rejects_conflicting_target_forms():
+    from cinestage.director.models import Target
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Target(
+            entity={"entity_id": "woman"},
+            point={"x": 0, "y": 0, "z": 0},
+            frame="world",
+        )
+
+
+def test_quaternion_model_rejects_non_unit_rotation():
+    from cinestage.director.models import Quaternion
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Quaternion(x=0, y=0, z=0, w=0.2)
