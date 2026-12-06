@@ -1,16 +1,14 @@
-"""Local CelStudio project routes.
+"""Local CelStudio project and native frame-rendering routes.
 
 Project directories are resolved by trusted application configuration, never by
-paths supplied in HTTP request bodies. This prevents the API from becoming an
-arbitrary filesystem reader/writer.
+paths supplied by HTTP request bodies.
 """
 from __future__ import annotations
-
 from typing import Any
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict
 
-from .native import NativeCelStudioUnavailable
+from .native import NativeCelStudioUnavailable, NativeCelStudioRenderError
 
 router = APIRouter(prefix="/api/v1/celstudio/projects", tags=["celstudio"])
 
@@ -33,19 +31,12 @@ def _project(adapter, projects, project_id: str):
     root = projects.get(project_id)
     if root is None:
         raise HTTPException(status_code=404, detail="CelStudio project not found")
-    try:
-        return root
-    except (TypeError, ValueError) as exc:
-        raise HTTPException(status_code=500, detail="Invalid project registry entry") from exc
+    return root
 
 
 def _serialize(result):
-    data = {
-        "root": str(result.root),
-        "script": result.script,
-    }
-    film = getattr(result, "film", None)
-    film_path = getattr(result, "film_path", None)
+    data = {"root": str(result.root), "script": result.script}
+    film, film_path = getattr(result, "film", None), getattr(result, "film_path", None)
     if film is not None:
         data["film"] = film
     if film_path is not None:
@@ -56,19 +47,22 @@ def _serialize(result):
 def _translate(exc: Exception):
     if isinstance(exc, FileNotFoundError):
         return HTTPException(status_code=404, detail=str(exc))
-    if isinstance(exc, NativeCelStudioUnavailable):
+    if isinstance(exc, KeyError):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, (NativeCelStudioUnavailable,)):
         return HTTPException(status_code=503, detail=str(exc))
     if isinstance(exc, (TypeError, ValueError)):
         return HTTPException(status_code=422, detail=str(exc))
+    if isinstance(exc, NativeCelStudioRenderError):
+        return HTTPException(status_code=500, detail=str(exc))
     raise exc
 
 
 @router.get("/{project_id}")
 def load_project(project_id: str, request: Request):
     adapter, projects = _adapter(request)
-    root = _project(adapter, projects, project_id)
     try:
-        return _serialize(adapter.load(root))
+        return _serialize(adapter.load(_project(adapter, projects, project_id)))
     except Exception as exc:
         raise _translate(exc) from exc
 
@@ -76,9 +70,8 @@ def load_project(project_id: str, request: Request):
 @router.get("/{project_id}/raw")
 def load_raw_project(project_id: str, request: Request):
     adapter, projects = _adapter(request)
-    root = _project(adapter, projects, project_id)
     try:
-        return _serialize(adapter.load_raw(root))
+        return _serialize(adapter.load_raw(_project(adapter, projects, project_id)))
     except Exception as exc:
         raise _translate(exc) from exc
 
@@ -86,9 +79,9 @@ def load_raw_project(project_id: str, request: Request):
 @router.post("/{project_id}/validate")
 def validate_project(project_id: str, request: Request):
     adapter, projects = _adapter(request)
-    root = _project(adapter, projects, project_id)
     try:
-        return {"valid": not (errors := adapter.validate(root)), "errors": errors}
+        errors = adapter.validate(_project(adapter, projects, project_id))
+        return {"valid": not errors, "errors": errors}
     except Exception as exc:
         raise _translate(exc) from exc
 
@@ -96,9 +89,23 @@ def validate_project(project_id: str, request: Request):
 @router.post("/{project_id}/compile")
 def compile_project(project_id: str, request: Request):
     adapter, projects = _adapter(request)
-    root = _project(adapter, projects, project_id)
     try:
-        return _serialize(adapter.compile(root))
+        return _serialize(adapter.compile(_project(adapter, projects, project_id)))
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@router.get("/{project_id}/shots/{shot_id}/frame")
+def render_frame(project_id: str, shot_id: str, request: Request,
+                 t: float = 0.0, width: int | None = None):
+    """Return one PNG frame rendered by CelStudio's native Stage/Puppet compositor."""
+    adapter, projects = _adapter(request)
+    renderer = getattr(adapter, "render_frame", None)
+    if not callable(renderer):
+        raise HTTPException(status_code=503, detail="Configured CelStudio adapter has no frame renderer")
+    try:
+        png = renderer(_project(adapter, projects, project_id), shot_id, t, width)
+        return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
     except Exception as exc:
         raise _translate(exc) from exc
 
@@ -106,17 +113,12 @@ def compile_project(project_id: str, request: Request):
 @router.put("/{project_id}")
 def save_project(project_id: str, payload: SaveNativeProjectRequest, request: Request):
     adapter, projects = _adapter(request)
-    root = _project(adapter, projects, project_id)
     try:
         return _serialize(adapter.save(
-            root, payload.script, expected_revision=payload.expected_revision
+            _project(adapter, projects, project_id), payload.script,
+            expected_revision=payload.expected_revision
         ))
     except Exception as exc:
-        # Native ScriptError is deliberately not swallowed as a success; expose a
-        # client-safe validation/conflict response without leaking a traceback.
-        from .native import NativeCelStudioUnavailable
-        if isinstance(exc, NativeCelStudioUnavailable):
-            raise _translate(exc) from exc
         if exc.__class__.__name__ == "ScriptError":
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         raise _translate(exc) from exc
