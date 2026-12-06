@@ -65,3 +65,15 @@ def test_blocking_character_version_conflict_is_reported():
     item = shot("s1")
     item["blocking"][0]["character_version_id"] = "other-version"
     assert "continuity.character_version_conflict" in codes(validate_film_continuity([item]))
+
+def test_prop_omitted_from_next_shot_is_not_silently_dropped():
+    first = shot("s1", prop_events=[event(0), event(4)])
+    second = shot("s2")
+    assert "continuity.prop_initial_state_missing" in codes(validate_film_continuity([first, second]))
+
+
+def test_explicit_unassigned_state_allows_prop_to_leave_scene():
+    first = shot("s1", prop_events=[event(0), event(4)])
+    second = shot("s2", prop_events=[event(0, state="unassigned", actor=None)])
+    assert "continuity.prop_initial_state_missing" not in codes(validate_film_continuity([first, second]))
+    assert "continuity.prop_state_discontinuity" in codes(validate_film_continuity([first, second]))
