@@ -184,7 +184,8 @@ class JobStore:
             if auth["consumed_at"] is not None:
                 if (existing is not None and auth["consumed_job_id"] == existing["job_id"]
                     and existing["input_sha256"] == digest and existing["route"] == route
-                    and existing["provider_id"] == provider_id and existing["model_id"] == model_id):
+                    and existing["provider_id"] == provider_id and existing["model_id"] == model_id
+                    and existing["tenant_id"] == tenant_id and existing["project_id"] == project_id):
                     db.commit()
                     return self._load(existing["job_id"], db), False
                 db.rollback()
