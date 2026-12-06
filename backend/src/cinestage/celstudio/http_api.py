@@ -44,10 +44,12 @@ def _serialize(result):
         "root": str(result.root),
         "script": result.script,
     }
-    if result.film is not None:
-        data["film"] = result.film
-    if result.film_path is not None:
-        data["film_path"] = str(result.film_path)
+    film = getattr(result, "film", None)
+    film_path = getattr(result, "film_path", None)
+    if film is not None:
+        data["film"] = film
+    if film_path is not None:
+        data["film_path"] = str(film_path)
     return data
 
 
