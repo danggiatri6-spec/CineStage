@@ -113,12 +113,6 @@ def _references(intent: dict[str, Any], actor_ids: set[str]) -> list[ValidationF
                 "entity.unknown_reference", f"entity_id {entity_id!r} is neither a participant nor a declared prop.",
                 path=f"{path}.entity_id",
             ))
-        owner_id = node.get("owner_id")
-        if owner_id is not None and owner_id not in actor_ids and owner_id not in prop_ids:
-            findings.append(ValidationFinding(
-                "anchor.unknown_owner", f"owner_id {owner_id!r} is not a known actor or prop.",
-                path=f"{path}.owner_id",
-            ))
         actor = node.get("other_actor_id")
         if actor is not None and actor not in actor_ids:
             findings.append(ValidationFinding(
