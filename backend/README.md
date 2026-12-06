@@ -77,3 +77,12 @@ Worker cycles do not equal generation attempts. After submit, CineStage persists
 The `cinestage.execution.principal` module now defines an immutable `ExecutionPrincipal` carrying `user_id`, `tenant_id`, `project_id`, roles and explicit scopes. Identity is resolved only through a server-installed `ExecutionAuthenticator`; `require_execution_principal()` fails closed when no adapter is configured and rejects dictionaries or other client-shaped identity claims. `require_execution_scope()` provides deny-by-default scope checks.
 
 This is an authentication integration boundary, **not an implemented login system**. No OIDC/JWT issuer, signature validation, key rotation, audience/issuer policy or session lifecycle is configured yet. Do not expose execution endpoints until a production-grade authenticator is installed and job rows, receipts, reads, cancellation, retries and result access are all tenant/project scoped. The current service-level `user_id` arguments remain internal inputs and must not be populated directly from HTTP request bodies or query parameters.
+
+
+### Execution identity and tenant/project isolation
+
+The execution service now requires a server-established `ExecutionPrincipal` for authorization issuance, receipt consumption, cancellation, and user-facing job reads. The principal supplies `user_id`, `tenant_id`, and `project_id`; callers cannot pass those identity fields as independent service arguments. The service enforces `execution:create`, `execution:read`, and `execution:cancel` scopes.
+
+User-facing reads and cancellation must go through `ExecutionService.get_job`, `list_jobs`, and `cancel_job` with a trusted principal. The lower-level unscoped store methods remain internal/administrative and must never be exposed directly through HTTP handlers. Worker claim and lease operations remain system-side operations.
+
+Existing jobs and receipts migrated from databases predating tenant/project columns retain NULL scope and are quarantined from principal-scoped reads. Do not bulk-assign legacy rows to a default tenant. There is still no configured OIDC/JWT verifier or public Execution HTTP API; keep execution endpoints disabled until a production authenticator, issuer/audience/JWKS policy, tenant/project authorization, and deployment security controls are configured.
