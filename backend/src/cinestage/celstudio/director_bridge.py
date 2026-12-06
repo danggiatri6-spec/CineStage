@@ -1,0 +1,254 @@
+"""Conservative Director Plan -> CelStudio v2 screenplay bridge.
+
+Only translates fields with explicit, calibrated mappings. Unsupported spatial or
+contact semantics are surfaced as findings instead of being guessed.
+"""
+from __future__ import annotations
+from dataclasses import dataclass
+from typing import Any
+import math
+
+
+@dataclass(frozen=True, slots=True)
+class CelStudioProjection:
+    """Explicit 2D stage calibration for a DirectorIntent world coordinate system."""
+    pixels_per_meter: float
+    origin_x: float
+    ground_y: float
+    screen_right_axis: str = "x"
+    depth_axis: str = "z"
+
+    def __post_init__(self):
+        if not math.isfinite(self.pixels_per_meter) or self.pixels_per_meter <= 0:
+            raise ValueError("pixels_per_meter must be positive and finite")
+        if not math.isfinite(self.origin_x) or not math.isfinite(self.ground_y):
+            raise ValueError("projection origins must be finite")
+        if self.screen_right_axis not in ("x", "z") or self.depth_axis not in ("x", "z"):
+            raise ValueError("screen_right_axis and depth_axis must be x or z")
+        if self.screen_right_axis == self.depth_axis:
+            raise ValueError("screen_right_axis and depth_axis must differ")
+
+    def point(self, position: dict[str, Any]) -> tuple[float, float]:
+        horizontal = float(position[self.screen_right_axis])
+        vertical = float(position["y"])
+        return (
+            round(self.origin_x + horizontal * self.pixels_per_meter, 4),
+            round(self.ground_y - vertical * self.pixels_per_meter, 4),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class CelStudioDirectorMapping:
+    set_name: str
+    character_by_actor: dict[str, str]
+    projection: CelStudioProjection
+    default_scale: float = 1.0
+    look_duration: float = 0.18
+    expression_duration: float = 0.28
+
+    def __post_init__(self):
+        if not self.set_name:
+            raise ValueError("set_name is required")
+        if not math.isfinite(self.default_scale) or self.default_scale <= 0:
+            raise ValueError("default_scale must be positive and finite")
+
+
+@dataclass(frozen=True, slots=True)
+class DirectorBridgeResult:
+    script: dict[str, Any]
+    findings: tuple[dict[str, Any], ...]
+
+
+_SUPPORTED_EXPRESSIONS = {
+    "neutral", "soft", "happy", "joy", "surprise", "awe", "curious",
+    "worried", "oops", "smug", "focus", "still",
+}
+
+
+def _plain(value):
+    if hasattr(value, "model_dump"):
+        return value.model_dump(mode="json", exclude_none=True)
+    return value
+
+
+def _quat_yaw(rotation):
+    """Return yaw around DirectorIntent +Y; CelStudio's 2D facing uses its sign."""
+    x, y, z, w = (float(rotation[k]) for k in ("x", "y", "z", "w"))
+    return math.atan2(2 * (w * y + x * z), 1 - 2 * (y * y + z * z))
+
+
+def _blocking_index(plan):
+    return {item["actor_id"]: item for item in plan.get("blocking", [])}
+
+
+def compile_director_to_celstudio_script(
+    director_plan: Any,
+    base_script: dict[str, Any],
+    mapping: CelStudioDirectorMapping,
+) -> DirectorBridgeResult:
+    """Create a native CelStudio script from a compiled DirectorPlan.
+
+    This is a pure transformation: it does not write files, call providers or
+    mutate the supplied base script. Existing project assets/rigs/sets are retained.
+    """
+    plan = _plain(director_plan)
+    if not isinstance(plan, dict) or not isinstance(base_script, dict):
+        raise TypeError("director_plan and base_script must be objects")
+    script = __import__("copy").deepcopy(base_script)
+    findings: list[dict[str, Any]] = []
+
+    if not isinstance(script.get("shots"), list):
+        raise ValueError("base CelStudio script must contain a shots array")
+    if mapping.set_name not in script.get("sets", {}):
+        raise ValueError(f"CelStudio set is not present in base script: {mapping.set_name}")
+    characters = script.get("characters", {})
+    actors = plan.get("participants", [])
+    actor_ids = [p.get("actor_id") for p in actors]
+    if not actors or any(not actor_id for actor_id in actor_ids):
+        raise ValueError("DirectorPlan participants must contain actor_id values")
+    missing_map = [actor_id for actor_id in actor_ids if actor_id not in mapping.character_by_actor]
+    if missing_map:
+        raise ValueError("Missing explicit CelStudio character mapping for: " + ", ".join(missing_map))
+
+    for actor_id in actor_ids:
+        character = mapping.character_by_actor[actor_id]
+        if character not in characters:
+            raise ValueError(f"Mapped CelStudio character is not in base project: {character}")
+
+    shot_id = plan.get("shot_id") or plan.get("scene_id") or "director-shot"
+    if any(s.get("id") == shot_id for s in script["shots"] if isinstance(s, dict)):
+        raise ValueError(f"Shot already exists in base script: {shot_id}")
+    duration = float(plan["duration_seconds"])
+    fps = float(plan["fps"])
+    if duration <= 0 or fps <= 0:
+        raise ValueError("DirectorPlan duration_seconds and fps must be positive")
+
+    blocking = _blocking_index(plan)
+    actor_specs = []
+    actor_positions: dict[str, tuple[float, float, float]] = {}
+    for actor_id in actor_ids:
+        item = blocking.get(actor_id)
+        if item is None:
+            findings.append({
+                "code": "celstudio.blocking_missing", "severity": "requires_director_review",
+                "path": f"blocking.{actor_id}", "message": "No root transform; actor start position was not guessed."
+            })
+            continue
+        transform = item.get("root_transform", {})
+        position = transform.get("position", {})
+        rotation = transform.get("rotation", {})
+        if not all(k in position for k in ("x", "y", "z")) or not all(k in rotation for k in ("x", "y", "z", "w")):
+            findings.append({
+                "code": "celstudio.blocking_transform_invalid", "severity": "requires_director_review",
+                "path": f"blocking.{actor_id}.root_transform", "message": "Expected position and normalized quaternion."
+            })
+            continue
+        sx, sy = mapping.projection.point(position)
+        yaw = _quat_yaw(rotation)
+        # A 2D rig can express facing direction, not arbitrary 3D body orientation.
+        forward_x = math.sin(yaw)
+        if abs(forward_x) < 0.15:
+            findings.append({
+                "code": "celstudio.facing_projection_ambiguous", "severity": "requires_director_review",
+                "path": f"blocking.{actor_id}.root_transform.rotation",
+                "message": "Forward vector is nearly perpendicular to the configured 2D screen axis; facing was left at the rig default."
+            })
+            facing = None
+        else:
+            facing = 1.0 if forward_x > 0 else -1.0
+        start = {"x": sx, "y": sy, "scale": mapping.default_scale}
+        if facing is not None:
+            start["facing"] = facing
+        actor_specs.append({
+            "id": actor_id, "character": mapping.character_by_actor[actor_id], "start": start
+        })
+        actor_positions[actor_id] = (sx, sy, 1.0 if facing is None else facing)
+
+        for path_index, point in enumerate(item.get("path", [])):
+            t = float(point.get("time", 0))
+            p = point.get("transform", {}).get("position", {})
+            if not all(k in p for k in ("x", "y", "z")):
+                findings.append({
+                    "code": "celstudio.path_point_invalid", "severity": "requires_director_review",
+                    "path": f"blocking.{actor_id}.path[{path_index}]", "message": "Path point has no complete position."
+                })
+                continue
+            px, py = mapping.projection.point(p)
+            if 0 <= t <= duration:
+                script_action = {"on": actor_id, "do": "to", "t": t, "dur": 0.25, "x": px, "y": py}
+                actions.append(script_action) if False else None
+
+    shot = {
+        "id": shot_id, "duration": duration, "set": mapping.set_name,
+        "description": plan.get("scene_summary", "DirectorPlan generated shot"),
+        "actors": actor_specs, "props": [], "actions": []
+    }
+    actions = shot["actions"]
+
+    # Convert declared actor paths into native Take.to verbs.
+    for actor_id, item in blocking.items():
+        if actor_id not in actor_positions:
+            continue
+        for point in item.get("path", []):
+            t = float(point.get("time", 0))
+            p = point.get("transform", {}).get("position", {})
+            if 0 <= t <= duration and all(k in p for k in ("x", "y", "z")):
+                px, py = mapping.projection.point(p)
+                actions.append({"on": actor_id, "do": "to", "t": t, "dur": 0.25, "x": px, "y": py})
+
+    # Resolve actor-to-actor gaze through CelStudio's native Take.look_at helper.
+    for performance in plan.get("performances", []):
+        actor_id = performance.get("actor_id")
+        if actor_id not in actor_positions:
+            continue
+        gaze = performance.get("gaze_target")
+        if gaze and gaze.get("entity", {}).get("entity_id") in actor_positions:
+            target_id = gaze["entity"]["entity_id"]
+            target_x, target_y, _ = actor_positions[target_id]
+            actor_x, _actor_y, facing = actor_positions[actor_id]
+            actions.append({
+                "on": actor_id, "do": "look_at", "t": 0.0,
+                "target": [target_x, target_y], "x": actor_x, "facing": facing,
+                "dur": mapping.look_duration
+            })
+        elif gaze:
+            findings.append({
+                "code": "celstudio.gaze_target_unresolved", "severity": "requires_director_review",
+                "path": f"performances.{actor_id}.gaze_target",
+                "message": "Only gaze targets resolving to another blocked actor are currently translated."
+            })
+
+        emotion = performance.get("emotional_state")
+        if emotion:
+            if emotion not in _SUPPORTED_EXPRESSIONS:
+                findings.append({
+                    "code": "celstudio.expression_unmapped", "severity": "requires_director_review",
+                    "path": f"performances.{actor_id}.emotional_state",
+                    "message": f"No approved CelStudio expression mapping for '{emotion}'."
+                })
+            else:
+                actions.append({
+                    "on": actor_id, "do": "face", "t": 0.0, "name": emotion,
+                    "dur": mapping.expression_duration
+                })
+
+        for hand_name in ("left_hand", "right_hand"):
+            hand = performance.get(hand_name)
+            if hand and (hand.get("target") or hand.get("events")):
+                findings.append({
+                    "code": "celstudio.hand_ik_not_yet_mapped", "severity": "requires_director_review",
+                    "path": f"performances.{actor_id}.{hand_name}",
+                    "message": "Hand targets/contacts are retained in DirectorPlan but not approximated as arbitrary rig coordinates."
+                })
+
+    for interaction in plan.get("interactions", []):
+        if interaction.get("type") in ("touch", "hold", "support", "embrace", "handoff", "push", "pull", "reach_toward"):
+            findings.append({
+                "code": "celstudio.contact_solver_required", "severity": "requires_director_review",
+                "path": f"interactions.{interaction.get('interaction_id', 'unknown')}",
+                "message": f"Interaction '{interaction.get('type')}' requires calibrated body-part/contact solving; no fake contact animation was generated."
+            })
+
+    script["shots"].append(shot)
+    script["fps"] = fps
+    return DirectorBridgeResult(script=script, findings=tuple(findings))
