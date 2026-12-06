@@ -11,6 +11,7 @@ from .compiler_models import AssetSnapshot, CompilationRequest, DirectorExecutio
 from .models import DirectorIntent
 from .plan_compiler import DirectorPlanCompilationError, compile_director_plan
 from .validation import validate_director_intent
+from cinestage.execution.http_api import router as execution_router
 
 class CompileDirectorRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -36,6 +37,7 @@ def create_app() -> FastAPI:
                 payload.provider_capabilities, payload.compilation_request)
         except DirectorPlanCompilationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+    app.include_router(execution_router)
     return app
 
 app = create_app()
