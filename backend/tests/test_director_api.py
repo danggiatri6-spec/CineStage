@@ -40,6 +40,6 @@ def test_compile_endpoint_reports_missing_character_asset_as_blocking():
     data = payload()
     data["asset_snapshot"]["assets"] = [a for a in data["asset_snapshot"]["assets"] if a["entity_id"] != "woman"]
     response = TestClient(app).post("/api/v1/director/compile", json=data)
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     assert response.json()["compilation_blocked"] is True
     assert response.json()["requires_director_review"] is True
