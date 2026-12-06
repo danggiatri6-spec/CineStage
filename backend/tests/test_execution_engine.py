@@ -510,3 +510,29 @@ def test_scoped_cancel_rejects_cross_project_access(tmp_path):
         store.request_cancel_scoped(job.job_id, tenant_id="tenant-a", project_id="other")
     assert store.get_job_scoped(job.job_id, tenant_id="tenant-a", project_id="project-a").status == JobStatus.QUEUED
     assert store.request_cancel_scoped(job.job_id, tenant_id="tenant-a", project_id="project-a").cancel_requested is True
+
+
+def test_execution_service_enforces_principal_scopes_and_project_boundary(tmp_path):
+    from cinestage.execution import JobNotFoundError
+
+    store = JobStore(tmp_path / "service-principal-scope.sqlite")
+    service = ExecutionService(store, {"mock": MockGenerationProvider()})
+    job, _ = authorized_create(service, compiled_plan(), "scope-bound-job")
+
+    wrong_project = test_principal(project_id="another-project")
+    with pytest.raises(JobNotFoundError):
+        service.get_job(job.job_id, principal=wrong_project)
+    with pytest.raises(JobNotFoundError):
+        service.cancel_job(job.job_id, principal=wrong_project)
+
+    no_read = ExecutionPrincipal(user_id="reader", tenant_id="test-tenant",
+        project_id="test-project", scopes=frozenset())
+    with pytest.raises(AuthorizationError, match="execution:read"):
+        service.get_job(job.job_id, principal=no_read)
+    with pytest.raises(AuthorizationError, match="execution:read"):
+        service.list_jobs(principal=no_read)
+    with pytest.raises(AuthorizationError, match="execution:cancel"):
+        service.cancel_job(job.job_id, principal=no_read)
+
+    assert service.list_jobs(principal=test_principal()) == (job,)
+    assert service.get_job(job.job_id, principal=test_principal()).job_id == job.job_id
