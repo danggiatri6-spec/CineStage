@@ -333,3 +333,97 @@ def test_authorization_receipt_rejects_unapproved_revision_and_plan_tampering(tm
         service.create_authorized_job(tampered, revision_store=trusted,
             revision_id="rev-2", user_id="user-1", receipt=approval["receipt"],
             route="video", idempotency_key="tampered-plan")
+
+
+def _issue_test_receipt(store, *, estimated_cost=0.25, ttl_seconds=60):
+    from datetime import datetime, timedelta, timezone
+    return store.issue_authorization_receipt(
+        user_id="receipt-user", revision_id="receipt-revision",
+        revision_sha256="d" * 64, plan_sha256="e" * 64,
+        route="video", provider_id="mock", model_id="mock-v1",
+        estimated_cost=estimated_cost,
+        expires_at=datetime.now(timezone.utc) + timedelta(seconds=ttl_seconds))
+
+
+def _consume_test_receipt(store, receipt, *, idempotency_key="receipt-job", estimated_cost=0.25):
+    return store.create_job_with_receipt(
+        receipt=receipt, user_id="receipt-user", revision_id="receipt-revision",
+        revision_sha256="d" * 64, plan_sha256="e" * 64,
+        idempotency_key=idempotency_key, route="video", provider_id="mock",
+        model_id="mock-v1", input_snapshot={"prompt": "approved"},
+        estimated_cost=estimated_cost)
+
+
+def test_authorization_receipt_expiry_is_enforced_at_consumption(tmp_path):
+    store = JobStore(tmp_path / "expired-receipt.sqlite")
+    receipt = _issue_test_receipt(store)
+    with store._connect() as db:
+        db.execute("UPDATE authorization_receipts SET expires_at=? WHERE receipt_hash=?",
+            ("2000-01-01T00:00:00+00:00",
+             __import__("hashlib").sha256(receipt.encode("utf-8")).hexdigest()))
+    with pytest.raises(JobConflictError, match="expired"):
+        _consume_test_receipt(store, receipt)
+    assert store.list_jobs() == ()
+
+
+def test_authorization_receipt_concurrent_consumption_creates_only_one_job(tmp_path):
+    import threading
+    store = JobStore(tmp_path / "receipt-race.sqlite")
+    receipt = _issue_test_receipt(store)
+    barrier = threading.Barrier(2)
+    outcomes = []
+    lock = threading.Lock()
+
+    def consume(key):
+        barrier.wait()
+        try:
+            result = _consume_test_receipt(store, receipt, idempotency_key=key)
+            outcome = ("created", result[0].job_id)
+        except JobConflictError:
+            outcome = ("rejected", key)
+        with lock:
+            outcomes.append(outcome)
+
+    workers = [threading.Thread(target=consume, args=(f"race-{i}",)) for i in range(2)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=10)
+    assert all(not worker.is_alive() for worker in workers)
+    assert sum(kind == "created" for kind, _ in outcomes) == 1
+    assert sum(kind == "rejected" for kind, _ in outcomes) == 1
+    assert len(store.list_jobs()) == 1
+
+
+def test_authorization_receipt_job_insert_failure_rolls_back_consumption(tmp_path, monkeypatch):
+    store = JobStore(tmp_path / "receipt-rollback.sqlite")
+    receipt = _issue_test_receipt(store)
+    original_event = store._event
+
+    def fail_event(*args, **kwargs):
+        raise RuntimeError("simulated event insert failure")
+
+    monkeypatch.setattr(store, "_event", fail_event)
+    with pytest.raises(RuntimeError, match="simulated"):
+        _consume_test_receipt(store, receipt)
+    assert store.list_jobs() == ()
+    with store._connect() as db:
+        row = db.execute("SELECT consumed_at, consumed_job_id FROM authorization_receipts").fetchone()
+        assert row["consumed_at"] is None
+        assert row["consumed_job_id"] is None
+
+    monkeypatch.setattr(store, "_event", original_event)
+    job, created = _consume_test_receipt(store, receipt)
+    assert created is True
+    assert job.status == JobStatus.QUEUED
+
+
+@pytest.mark.parametrize("invalid_cost", [float("nan"), float("inf"), float("-inf"), -0.01])
+def test_execution_cost_estimates_reject_non_finite_or_negative_values(tmp_path, invalid_cost):
+    store = JobStore(tmp_path / "invalid-cost.sqlite")
+    with pytest.raises(ValueError, match="finite and non-negative"):
+        store.create_job(idempotency_key="invalid-cost", route="video",
+            provider_id="mock", model_id="mock-v1", input_snapshot={},
+            estimated_cost=invalid_cost)
+    with pytest.raises(ValueError, match="finite and non-negative"):
+        _issue_test_receipt(store, estimated_cost=invalid_cost)
