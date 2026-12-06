@@ -183,18 +183,19 @@ class JobStore:
                                 {"previous_worker": previous_owner, "attempt": attempt})
             else:
                 attempt = row["attempt_count"] + 1
-                if attempt > row["max_attempts"]:
-                    db.execute("UPDATE jobs SET status='failed',error='maximum attempts exhausted',updated_at=? WHERE job_id=?",
-                               (_iso(now), row["job_id"]))
-                    self._event(db, row["job_id"], "failed", {"reason": "maximum attempts exhausted"})
-                    db.commit()
-                    return None
-                # If a worker died before persisting the provider submission, close its attempt.
+                # If a worker died before persisting the provider submission, close its attempt,
+                # including the final attempt that exhausts the retry budget.
                 if row["status"] == "running" and row["attempt_count"]:
                     db.execute("""UPDATE job_attempts SET status='interrupted',finished_at=?,
                         error='worker lease expired before provider job id was persisted'
                         WHERE job_id=? AND attempt_number=? AND finished_at IS NULL""",
                         (_iso(now), row["job_id"], row["attempt_count"]))
+                if attempt > row["max_attempts"]:
+                    db.execute("UPDATE jobs SET status='failed',error='maximum attempts exhausted',updated_at=?,lease_owner=NULL,lease_expires_at=NULL WHERE job_id=?",
+                               (_iso(now), row["job_id"]))
+                    self._event(db, row["job_id"], "failed", {"reason": "maximum attempts exhausted"})
+                    db.commit()
+                    return None
             db.execute("""UPDATE jobs SET status='running',attempt_count=?,lease_owner=?,lease_expires_at=?,
                 updated_at=?,next_attempt_at=NULL,next_poll_at=NULL,error=NULL WHERE job_id=?""",
                 (attempt, worker_id, _iso(expiry), _iso(now), row["job_id"]))
