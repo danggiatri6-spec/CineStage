@@ -158,15 +158,6 @@ class JobStore:
             if auth is None:
                 db.rollback()
                 raise JobConflictError("authorization receipt is invalid")
-            existing = db.execute("SELECT * FROM jobs WHERE idempotency_key=?", (idempotency_key,)).fetchone()
-            if auth["consumed_at"] is not None:
-                if (existing is not None and auth["consumed_job_id"] == existing["job_id"]
-                    and existing["input_sha256"] == digest and existing["route"] == route
-                    and existing["provider_id"] == provider_id and existing["model_id"] == model_id):
-                    db.commit()
-                    return self._load(existing["job_id"], db), False
-                db.rollback()
-                raise JobConflictError("authorization receipt has already been consumed")
             if auth["user_id"] != user_id or auth["revision_id"] != revision_id or auth["revision_sha256"] != revision_sha256:
                 db.rollback()
                 raise JobConflictError("authorization receipt identity or revision binding mismatch")
@@ -176,6 +167,15 @@ class JobStore:
             if auth["estimated_cost"] != estimated_cost:
                 db.rollback()
                 raise JobConflictError("authorization receipt cost estimate mismatch")
+            existing = db.execute("SELECT * FROM jobs WHERE idempotency_key=?", (idempotency_key,)).fetchone()
+            if auth["consumed_at"] is not None:
+                if (existing is not None and auth["consumed_job_id"] == existing["job_id"]
+                    and existing["input_sha256"] == digest and existing["route"] == route
+                    and existing["provider_id"] == provider_id and existing["model_id"] == model_id):
+                    db.commit()
+                    return self._load(existing["job_id"], db), False
+                db.rollback()
+                raise JobConflictError("authorization receipt has already been consumed")
             if auth["expires_at"] <= _iso(now):
                 db.rollback()
                 raise JobConflictError("authorization receipt has expired")
