@@ -27,6 +27,8 @@ class AssetSnapshot(CompilerModel):
         ids = [a.entity_id for a in self.assets]
         if len(ids) != len(set(ids)):
             raise ValueError("asset snapshot entity_id values must be unique")
+        if self.environment_asset_id and self.environment_asset_id not in ids:
+            raise ValueError("environment_asset_id must resolve to an asset in this snapshot")
         return self
 
 class ProviderCapabilities(CompilerModel):
@@ -50,8 +52,10 @@ class ProviderCapabilities(CompilerModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     @model_validator(mode="after")
     def valid_duration_range(self):
-        if self.min_duration_seconds and self.max_duration_seconds and self.min_duration_seconds > self.max_duration_seconds:
+        if self.min_duration_seconds is not None and self.max_duration_seconds is not None and self.min_duration_seconds > self.max_duration_seconds:
             raise ValueError("min_duration_seconds cannot exceed max_duration_seconds")
+        if len(set(self.supported_modes)) != len(self.supported_modes):
+            raise ValueError("supported_modes must be unique")
         return self
 
 class CompilationRequest(CompilerModel):
@@ -105,6 +109,8 @@ class DirectorPlan(CompilerModel):
     blocking: tuple[dict[str, Any], ...]
     performances: tuple[dict[str, Any], ...]
     interactions: tuple[dict[str, Any], ...]
+    prop_state_events: tuple[dict[str, Any], ...]
+    scene_anchors: tuple[dict[str, Any], ...]
     camera: dict[str, Any]
     beats: tuple[dict[str, Any], ...]
     hard_constraints: tuple[dict[str, Any], ...]
