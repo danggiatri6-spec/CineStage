@@ -7,10 +7,10 @@ from cinestage.assets.bible import (
 )
 
 
-def character(version_id="char-v1", approved=True, locked=True):
+def character(version_id="char-v1", approved=True, locked=True, entity_id="character-1", asset_id="asset-char"):
     return AssetRecord(
-        asset_id="asset-char",
-        entity_id="character-1",
+        asset_id=asset_id,
+        entity_id=entity_id,
         kind=AssetKind.CHARACTER,
         canonical_name="Mina",
         locks=AssetLock(identity=True, continuity=True),
@@ -34,7 +34,7 @@ def test_bible_requires_unique_assets_and_entities():
     with pytest.raises(ValidationError, match="asset_id values must be unique"):
         AssetBible(
             project_id="p1", bible_id="b1",
-            assets=(character(), character()),
+            assets=(character(), character(entity_id="character-2", asset_id="asset-char-2")),
         )
 
 
@@ -95,6 +95,6 @@ def test_unapproved_version_is_not_generation_ready():
 def test_approved_active_assets_excludes_unapproved_versions():
     bible = AssetBible(
         project_id="p1", bible_id="b1",
-        assets=(character(), character(version_id="char-v2", approved=False)),
+        assets=(character(), character(version_id="char-v2", approved=False, entity_id="character-2", asset_id="asset-char-2")),
     )
     assert len(bible.approved_active_assets()) == 1
