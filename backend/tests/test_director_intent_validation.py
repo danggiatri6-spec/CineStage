@@ -116,3 +116,30 @@ def test_quaternion_model_rejects_non_unit_rotation():
 
     with pytest.raises(ValidationError):
         Quaternion(x=0, y=0, z=0, w=0.2)
+
+def test_handoff_has_explicit_initial_and_transfer_state_events():
+    from cinestage.director import parse_director_intent
+    from cinestage.director.models import PropStateEvent
+
+    parsed = parse_director_intent(FIXTURE)
+    assert all(isinstance(event, PropStateEvent) for event in parsed.prop_state_events)
+    assert parsed.prop_state_events[0].actor_id == "man"
+    assert parsed.prop_state_events[1].time == 3.8
+
+
+def test_handoff_without_initial_prop_owner_is_rejected():
+    data = copy.deepcopy(FIXTURE)
+    data["prop_state_events"] = [event for event in data["prop_state_events"] if event["time"] != 0]
+    assert "prop_state.missing_initial_state" in codes(data)
+
+
+def test_handoff_transfer_event_must_match_recipient_and_exact_time():
+    data = copy.deepcopy(FIXTURE)
+    data["prop_state_events"][1]["actor_id"] = "man"
+    assert "prop_state.missing_transfer_event" in codes(data)
+
+
+def test_prop_state_event_must_reference_known_actor():
+    data = copy.deepcopy(FIXTURE)
+    data["prop_state_events"][0]["actor_id"] = "unknown"
+    assert "prop_state.unknown_actor" in codes(data)
