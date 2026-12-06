@@ -301,12 +301,81 @@ def compile_director_to_celstudio_script(
                         "path": item["path"], "message": str(exc),
                     })
 
+    # Solve explicitly declared two-person hand contacts atomically. Both actors
+    # must reach the same midpoint; never emit a one-sided approximation.
+    hand_aliases = {
+        "left_hand": ("l", "hand_l"), "hand_l": ("l", "hand_l"),
+        "right_hand": ("r", "hand_r"), "hand_r": ("r", "hand_r"),
+    }
     for interaction in plan.get("interactions", []):
-        if interaction.get("type") in ("touch", "hold", "support", "embrace", "handoff", "push", "pull", "reach_toward"):
+        kind = interaction.get("type")
+        path = f"interactions.{interaction.get('interaction_id', 'unknown')}"
+        if kind in ("touch", "hold", "support"):
+            source = interaction.get("source") or {}
+            target = interaction.get("target") or {}
+            source_actor = source.get("entity_id")
+            target_actor = target.get("entity_id")
+            source_part = source.get("anchor") or source.get("body_part") or interaction.get("body_part")
+            target_part = target.get("anchor") or target.get("body_part") or interaction.get("target_body_part")
+            source_hand = hand_aliases.get(source_part)
+            target_hand = hand_aliases.get(target_part)
+            interval = interaction.get("interval") or {}
+            t0, t1 = float(interval.get("start", -1)), float(interval.get("end", -1))
+            if (source_actor not in actor_positions or target_actor not in actor_positions
+                    or source_actor == target_actor or source_hand is None or target_hand is None):
+                findings.append({
+                    "code": "celstudio.contact_spec_incomplete", "severity": "requires_director_review",
+                    "path": path,
+                    "message": "Two distinct blocked actors and explicit left/right hand anchors are required for hand contact."
+                })
+                continue
+            if t0 < 0 or t1 <= t0 or t1 > duration + 1e-6:
+                findings.append({
+                    "code": "celstudio.contact_time_invalid", "severity": "requires_director_review",
+                    "path": path, "message": "Contact interval must be within the shot."
+                })
+                continue
+            if native_adapter is None or project_root is None:
+                findings.append({
+                    "code": "celstudio.native_contact_runtime_unavailable", "severity": "requires_director_review",
+                    "path": path, "message": "Native CelStudio Stage/Puppet runtime is required to solve paired hand contact."
+                })
+                continue
+            try:
+                source_anchor = native_adapter.resolve_actor_anchor(
+                    project_root, script, shot_id, source_actor, source_hand[1], t0
+                )
+                target_anchor = native_adapter.resolve_actor_anchor(
+                    project_root, script, shot_id, target_actor, target_hand[1], t0
+                )
+                contact = (
+                    (float(source_anchor[0]) + float(target_anchor[0])) / 2.0,
+                    (float(source_anchor[1]) + float(target_anchor[1])) / 2.0,
+                )
+                source_channels = native_adapter.solve_hand_target(
+                    project_root, script, shot_id, source_actor, contact, t0, source_hand[0]
+                )
+                target_channels = native_adapter.solve_hand_target(
+                    project_root, script, shot_id, target_actor, contact, t0, target_hand[0]
+                )
+                # Commit neither side until both IK solutions are available.
+                paired_actions = [
+                    {"on": source_actor, "do": "to", "t": t0, "dur": t1 - t0,
+                     "ease": "inout", **source_channels},
+                    {"on": target_actor, "do": "to", "t": t0, "dur": t1 - t0,
+                     "ease": "inout", **target_channels},
+                ]
+                actions.extend(paired_actions)
+            except Exception as exc:
+                findings.append({
+                    "code": "celstudio.contact_ik_rejected", "severity": "requires_director_review",
+                    "path": path, "message": f"Paired contact rejected atomically: {exc}"
+                })
+        elif kind in ("embrace", "handoff", "push", "pull", "reach_toward"):
             findings.append({
                 "code": "celstudio.contact_solver_required", "severity": "requires_director_review",
-                "path": f"interactions.{interaction.get('interaction_id', 'unknown')}",
-                "message": f"Interaction '{interaction.get('type')}' requires calibrated body-part/contact solving; no fake contact animation was generated."
+                "path": path,
+                "message": f"Interaction '{kind}' requires a dedicated calibrated solver; no fake contact animation was generated."
             })
 
     script["shots"].append(shot)
