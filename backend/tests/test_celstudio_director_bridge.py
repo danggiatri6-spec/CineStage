@@ -92,7 +92,7 @@ def test_bridge_reports_unmapped_hand_contact_without_faking_ik():
     result = compile_director_to_celstudio_script(plan, base_script(), mapping())
     codes = {finding["code"] for finding in result.findings}
     assert "celstudio.native_ik_runtime_unavailable" in codes
-    assert "celstudio.contact_solver_required" in codes
+    assert "celstudio.contact_spec_incomplete" in codes
 
 
 def test_bridge_rejects_unknown_character_asset_mapping():
