@@ -76,7 +76,7 @@ def test_explicit_unassigned_state_allows_prop_to_leave_scene():
     first = shot("s1", prop_events=[event(0), event(4)])
     second = shot("s2", prop_events=[event(0, state="unassigned", actor=None)])
     assert "continuity.prop_initial_state_missing" not in codes(validate_film_continuity([first, second]))
-    assert "continuity.prop_state_discontinuity" in codes(validate_film_continuity([first, second]))
+    assert "continuity.prop_state_discontinuity" not in codes(validate_film_continuity([first, second]))
 
 
 def test_explicit_placed_prop_state_allows_prop_to_leave_actor_hand():
