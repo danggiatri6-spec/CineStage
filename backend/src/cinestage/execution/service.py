@@ -10,6 +10,7 @@ from .store import JobStore
 from .providers import GenerationProvider
 from .models import ExecutionJob
 from .leases import LeaseHeartbeat
+from .principal import ExecutionPrincipal
 
 
 class AuthorizationError(PermissionError):
@@ -50,10 +51,9 @@ class ExecutionService:
 
     def issue_authorization(self, execution_plan: dict[str, Any], *,
             revision_store, revision_id: str, user_id: str, route: str,
-            ttl_seconds: int = 300, tenant_id: str | None = None,
-            project_id: str | None = None) -> dict[str, Any]:
-        if not user_id.strip() or not 1 <= ttl_seconds <= 900:
-            raise ValueError("user_id and a receipt TTL between 1 and 900 seconds are required")
+            ttl_seconds: int = 300, principal: ExecutionPrincipal) -> dict[str, Any]:
+        if not 1 <= ttl_seconds <= 900:
+            raise ValueError("a receipt TTL between 1 and 900 seconds is required")
         revision = self._trusted_revision(revision_store, revision_id)
         plan = execution_plan.get("plan") or {}
         if plan.get("intent_revision_id") != revision.revision_id:
@@ -77,19 +77,18 @@ class ExecutionService:
         estimated_cost = package.get("estimated_cost")
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=ttl_seconds)
         receipt = self.store.issue_authorization_receipt(
-            user_id=user_id, revision_id=revision.revision_id,
+            user_id=principal.user_id, revision_id=revision.revision_id,
             revision_sha256=revision.content_sha256, plan_sha256=plan_hash,
             route=route, provider_id=provider_id, model_id=model_id,
             estimated_cost=estimated_cost, expires_at=expires_at,
-            tenant_id=tenant_id, project_id=project_id)
+            tenant_id=principal.tenant_id, project_id=principal.project_id)
         return {"receipt": receipt, "expires_at": expires_at.isoformat(),
                 "plan_sha256": plan_hash, "estimated_cost": estimated_cost,
                 "route": route, "provider_id": provider_id, "model_id": model_id}
 
     def create_authorized_job(self, execution_plan: dict[str, Any], *,
-            revision_store, revision_id: str, user_id: str, receipt: str,
-            route: str, idempotency_key: str, max_attempts: int = 3,
-            tenant_id: str | None = None, project_id: str | None = None):
+            revision_store, revision_id: str, principal: ExecutionPrincipal, receipt: str,
+            route: str, idempotency_key: str, max_attempts: int = 3):
         revision = self._trusted_revision(revision_store, revision_id)
         plan = execution_plan.get("plan") or {}
         if plan.get("intent_revision_id") != revision.revision_id or plan.get("intent_sha256") != revision.content_sha256:
@@ -111,16 +110,16 @@ class ExecutionService:
                     "prompt_package": package, "director_revision_id": revision.revision_id,
                     "director_revision_sha256": revision.content_sha256}
         return self.store.create_job_with_receipt(
-            receipt=receipt, user_id=user_id, revision_id=revision.revision_id,
+            receipt=receipt, user_id=principal.user_id, revision_id=revision.revision_id,
             revision_sha256=revision.content_sha256, plan_sha256=plan_hash,
             idempotency_key=idempotency_key, route=route, provider_id=provider_id,
             model_id=model_id, input_snapshot=snapshot, max_attempts=max_attempts,
-            estimated_cost=package.get("estimated_cost"), tenant_id=tenant_id,
-            project_id=project_id)
+            estimated_cost=package.get("estimated_cost"), tenant_id=principal.tenant_id,
+            project_id=principal.project_id)
 
-    def cancel_job(self, job_id: str, *, tenant_id: str | None = None, project_id: str | None = None) -> ExecutionJob:
-        job = (self.store.request_cancel(job_id) if tenant_id is None or project_id is None
-               else self.store.request_cancel_scoped(job_id, tenant_id=tenant_id, project_id=project_id))
+    def cancel_job(self, job_id: str, *, principal: ExecutionPrincipal) -> ExecutionJob:
+        job = self.store.request_cancel_scoped(
+            job_id, tenant_id=principal.tenant_id, project_id=principal.project_id)
         provider_cancel_error = None
         if job.provider_job_id:
             provider = self.providers.get(job.provider_id)
