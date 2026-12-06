@@ -166,3 +166,43 @@ def test_poll_transport_error_keeps_remote_job_and_attempt(tmp_path):
     assert done.status == JobStatus.SUCCEEDED
     assert done.attempt_count == 1
     assert len(done.attempts) == 1
+
+
+def test_worker_lease_heartbeat_extends_lease(tmp_path):
+    store = JobStore(tmp_path / "heartbeat.sqlite")
+    job, _ = store.create_job(idempotency_key="heartbeat", route="video",
+        provider_id="mock", model_id="mock-v1", input_snapshot={})
+    claimed = store.claim_next("worker-a", lease_seconds=1)
+    extended = store.heartbeat(job.job_id, "worker-a", lease_seconds=90)
+    assert extended.lease_expires_at > claimed.lease_expires_at
+    with pytest.raises(JobConflictError):
+        store.heartbeat(job.job_id, "worker-b", lease_seconds=90)
+
+
+def test_running_job_cancellation_calls_provider_and_closes_attempt(tmp_path):
+    store = JobStore(tmp_path / "cancel-running.sqlite")
+    provider = MockGenerationProvider()
+    service = ExecutionService(store, {"mock": provider})
+    job, _ = service.create_job(compiled_plan(), route="video",
+        idempotency_key="cancel-running", user_authorized=True)
+    claimed = store.claim_next("worker-a")
+    store.record_submission(job.job_id, "worker-a", "remote-job-1", 0.0)
+    cancelled = service.cancel_job(job.job_id)
+    assert cancelled.status == JobStatus.CANCELLED
+    assert cancelled.cancel_requested is True
+    assert "remote-job-1" in provider.cancelled
+    assert cancelled.attempts[0].status == "cancelled"
+    with pytest.raises(JobConflictError):
+        store.finish_attempt(job.job_id, "worker-a", success=True)
+
+
+def test_cancel_running_without_remote_submission_is_persisted(tmp_path):
+    store = JobStore(tmp_path / "cancel-before-submit.sqlite")
+    job, _ = store.create_job(idempotency_key="cancel-before-submit", route="video",
+        provider_id="mock", model_id="mock-v1", input_snapshot={})
+    store.claim_next("worker-a")
+    cancelled = store.request_cancel(job.job_id)
+    assert cancelled.cancel_requested is True
+    done = store.finalize_cancel(job.job_id)
+    assert done.status == JobStatus.CANCELLED
+    assert done.attempts[0].status == "cancelled"
