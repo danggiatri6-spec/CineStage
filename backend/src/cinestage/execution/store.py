@@ -281,6 +281,21 @@ class JobStore:
                 raise JobNotFoundError(job_id)
         return self.request_cancel(job_id)
 
+    def list_job_events_scoped(self, job_id: str, *, tenant_id: str, project_id: str) -> tuple[dict[str, Any], ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute("""SELECT e.event_id, e.occurred_at, e.event_type, e.details
+                FROM job_events e JOIN jobs j ON j.job_id=e.job_id
+                WHERE e.job_id=? AND j.tenant_id=? AND j.project_id=?
+                ORDER BY e.event_id""", (job_id, tenant_id, project_id)).fetchall()
+            if not rows:
+                exists = db.execute("SELECT 1 FROM jobs WHERE job_id=? AND tenant_id=? AND project_id=?",
+                                    (job_id, tenant_id, project_id)).fetchone()
+                if exists is None:
+                    raise JobNotFoundError(job_id)
+            return tuple({"event_id": row["event_id"], "occurred_at": row["occurred_at"],
+                          "event_type": row["event_type"], "details": json.loads(row["details"])}
+                         for row in rows)
+
     def claim_next(self, worker_id: str, lease_seconds: int = 120) -> ExecutionJob | None:
         if not worker_id.strip() or lease_seconds < 1:
             raise ValueError("worker_id and positive lease_seconds are required")
