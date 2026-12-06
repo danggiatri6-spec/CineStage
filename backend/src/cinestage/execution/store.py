@@ -5,6 +5,7 @@ import hashlib
 import json
 import sqlite3
 import uuid
+import secrets
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -62,6 +63,14 @@ class JobStore:
               lease_owner TEXT, lease_expires_at TEXT, provider_job_id TEXT,
               output TEXT, error TEXT, estimated_cost REAL, actual_cost REAL
             );
+            CREATE TABLE IF NOT EXISTS authorization_receipts (
+              receipt_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL,
+              revision_id TEXT NOT NULL, revision_sha256 TEXT NOT NULL,
+              plan_sha256 TEXT NOT NULL, route TEXT NOT NULL,
+              provider_id TEXT NOT NULL, model_id TEXT NOT NULL,
+              estimated_cost REAL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL,
+              consumed_at TEXT, consumed_job_id TEXT
+            );
             CREATE TABLE IF NOT EXISTS job_attempts (
               job_id TEXT NOT NULL REFERENCES jobs(job_id) ON DELETE CASCADE,
               attempt_number INTEGER NOT NULL, started_at TEXT NOT NULL, finished_at TEXT,
@@ -110,6 +119,81 @@ class JobStore:
                 (job_id, idempotency_key, route, provider_id, model_id, JobStatus.QUEUED.value,
                  digest, canonical, _iso(now), _iso(now), max_attempts, estimated_cost))
             self._event(db, job_id, "queued", {"input_sha256": digest})
+            db.commit()
+            return self._load(job_id), True
+
+
+    def issue_authorization_receipt(self, *, user_id: str, revision_id: str,
+            revision_sha256: str, plan_sha256: str, route: str,
+            provider_id: str, model_id: str, estimated_cost: float | None,
+            expires_at: datetime) -> str:
+        if not user_id.strip() or not revision_id.strip() or not route.strip():
+            raise ValueError("user, revision and route are required")
+        if estimated_cost is not None and estimated_cost < 0:
+            raise ValueError("estimated_cost cannot be negative")
+        now = _now()
+        if expires_at.tzinfo is None or expires_at <= now:
+            raise ValueError("receipt expiry must be a future timezone-aware datetime")
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        with closing(self._connect()) as db:
+            db.execute("INSERT INTO authorization_receipts(receipt_hash,user_id,revision_id,revision_sha256,plan_sha256,route,provider_id,model_id,estimated_cost,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (token_hash,user_id,revision_id,revision_sha256,plan_sha256,route,provider_id,model_id,estimated_cost,_iso(expires_at),_iso(now)))
+        return token
+
+    def create_job_with_receipt(self, *, receipt: str, user_id: str,
+            revision_id: str, revision_sha256: str, plan_sha256: str,
+            idempotency_key: str, route: str, provider_id: str, model_id: str,
+            input_snapshot: dict[str, Any], max_attempts: int = 3,
+            estimated_cost: float | None = None) -> tuple[ExecutionJob, bool]:
+        if not idempotency_key.strip() or max_attempts < 1:
+            raise ValueError("valid idempotency_key and max_attempts are required")
+        canonical = _json(input_snapshot)
+        digest = hashlib.sha256(canonical.encode()).hexdigest()
+        receipt_hash = hashlib.sha256(receipt.encode("utf-8")).hexdigest()
+        now = _now()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            auth = db.execute("SELECT * FROM authorization_receipts WHERE receipt_hash=?", (receipt_hash,)).fetchone()
+            if auth is None:
+                db.rollback()
+                raise JobConflictError("authorization receipt is invalid")
+            existing = db.execute("SELECT * FROM jobs WHERE idempotency_key=?", (idempotency_key,)).fetchone()
+            if auth["consumed_at"] is not None:
+                if (existing is not None and auth["consumed_job_id"] == existing["job_id"]
+                    and existing["input_sha256"] == digest and existing["route"] == route
+                    and existing["provider_id"] == provider_id and existing["model_id"] == model_id):
+                    db.commit()
+                    return self._load(existing["job_id"], db), False
+                db.rollback()
+                raise JobConflictError("authorization receipt has already been consumed")
+            if auth["user_id"] != user_id or auth["revision_id"] != revision_id or auth["revision_sha256"] != revision_sha256:
+                db.rollback()
+                raise JobConflictError("authorization receipt identity or revision binding mismatch")
+            if auth["plan_sha256"] != plan_sha256 or auth["route"] != route or auth["provider_id"] != provider_id or auth["model_id"] != model_id:
+                db.rollback()
+                raise JobConflictError("authorization receipt does not match the execution plan")
+            if auth["estimated_cost"] != estimated_cost:
+                db.rollback()
+                raise JobConflictError("authorization receipt cost estimate mismatch")
+            if auth["expires_at"] <= _iso(now):
+                db.rollback()
+                raise JobConflictError("authorization receipt has expired")
+            if existing is not None:
+                db.rollback()
+                raise JobConflictError("idempotency key already exists without this receipt's job")
+            job_id = str(uuid.uuid4())
+            db.execute("""INSERT INTO jobs(job_id,idempotency_key,route,provider_id,model_id,status,
+                input_sha256,input_snapshot,created_at,updated_at,max_attempts,estimated_cost)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (job_id,idempotency_key,route,provider_id,model_id,JobStatus.QUEUED.value,
+                 digest,canonical,_iso(now),_iso(now),max_attempts,estimated_cost))
+            self._event(db,job_id,"queued",{"input_sha256":digest,"authorization_revision_id":revision_id})
+            db.execute("UPDATE authorization_receipts SET consumed_at=?,consumed_job_id=? WHERE receipt_hash=? AND consumed_at IS NULL",
+                       (_iso(now),job_id,receipt_hash))
+            if db.execute("SELECT changes()").fetchone()[0] != 1:
+                db.rollback()
+                raise JobConflictError("authorization receipt could not be consumed")
             db.commit()
             return self._load(job_id), True
 
