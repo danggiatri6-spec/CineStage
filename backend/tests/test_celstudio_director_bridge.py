@@ -271,3 +271,41 @@ def test_bridge_rejects_handoff_without_registered_prop_asset():
     )
     assert result.script["shots"][0]["props"] == []
     assert any(f["code"] == "celstudio.handoff_spec_incomplete" for f in result.findings)
+
+
+def test_bridge_maps_prop_state_events_to_native_hand_anchors():
+    plan = director_plan()
+    plan["prop_state_events"] = [
+        {"event_id": "picked-up", "prop_id": "cup", "time": 0.0,
+         "state": "owned_by_actor", "actor_id": "alice", "hand": "right"},
+        {"event_id": "transferred", "prop_id": "cup", "time": 1.5,
+         "state": "owned_by_actor", "actor_id": "bob", "hand": "left"},
+    ]
+    result = compile_director_to_celstudio_script(
+        plan, handoff_base_script(), mapping()
+    )
+    props = result.script["shots"][0]["props"]
+    assert len(props) == 2
+    assert props[0]["spec"]["anchor"] == {"actor": "alice", "point": "hand_r"}
+    assert props[1]["spec"]["anchor"] == {"actor": "bob", "point": "hand_l"}
+    assert props[0]["spec"]["channels"]["opacity"] == [
+        [0.0, 1.0, "step"], [1.5, 0.0, "step"]
+    ]
+    assert props[1]["spec"]["channels"]["opacity"] == [[1.5, 1.0, "step"]]
+    assert not result.findings
+
+
+def test_bridge_does_not_guess_surface_or_two_hand_prop_placement():
+    plan = director_plan()
+    plan["prop_state_events"] = [
+        {"event_id": "placed", "prop_id": "cup", "time": 1.0, "state": "placed_at"},
+        {"event_id": "two-handed", "prop_id": "cup", "time": 2.0,
+         "state": "owned_by_actor", "actor_id": "alice", "hand": "both"},
+    ]
+    result = compile_director_to_celstudio_script(
+        plan, handoff_base_script(), mapping()
+    )
+    assert result.script["shots"][0]["props"] == []
+    codes = {f["code"] for f in result.findings}
+    assert "celstudio.prop_surface_anchor_unsupported" in codes
+    assert "celstudio.prop_owner_anchor_incomplete" in codes
