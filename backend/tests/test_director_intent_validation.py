@@ -58,3 +58,20 @@ def test_schema_rejects_unknown_top_level_fields():
     data["unexpected"] = True
     with pytest.raises(DirectorIntentSchemaError):
         validate_director_intent(data)
+
+def test_entity_reference_inside_performance_must_exist():
+    data = copy.deepcopy(FIXTURE)
+    data["performances"][0]["gaze_target"]["entity"]["entity_id"] = "ghost"
+    assert "entity.unknown_reference" in codes(data)
+
+
+def test_sequential_handoffs_must_follow_current_owner():
+    data = copy.deepcopy(FIXTURE)
+    second = copy.deepcopy(data["interactions"][1])
+    second["interaction_id"] = "handoff-2"
+    second["interval"] = {"start": 4.1, "end": 5.0}
+    second["transfer_complete_at"] = 4.8
+    second["source"]["entity_id"] = "man"
+    second["target"]["entity_id"] = "man"
+    data["interactions"].append(second)
+    assert "handoff.owner_chain_discontinuity" in codes(data)
