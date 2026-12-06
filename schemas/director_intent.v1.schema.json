@@ -135,6 +135,12 @@
     },
     "validation": {
       "$ref": "#/$defs/validationReport"
+    },
+    "prop_state_events": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/propStateEvent"
+      }
     }
   },
   "$defs": {
@@ -1040,6 +1046,64 @@
               }
             }
           }
+        }
+      }
+    },
+    "propStateEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "prop_id",
+        "time",
+        "state"
+      ],
+      "properties": {
+        "event_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prop_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "time": {
+          "$ref": "#/$defs/time"
+        },
+        "state": {
+          "enum": [
+            "unassigned",
+            "owned_by_actor",
+            "supported_by_actor",
+            "placed_at",
+            "in_transit"
+          ]
+        },
+        "actor_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hand": {
+          "enum": [
+            "left",
+            "right",
+            "both"
+          ]
+        },
+        "body_part": {
+          "type": "string"
+        },
+        "anchor_id": {
+          "type": "string"
+        },
+        "from_actor_id": {
+          "type": "string"
+        },
+        "to_actor_id": {
+          "type": "string"
+        },
+        "interaction_id": {
+          "type": "string"
         }
       }
     }
