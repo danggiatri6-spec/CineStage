@@ -1,0 +1,49 @@
+# Native CelStudio Puppet Hand IK
+
+CineStage now contains a calibrated hand-target solver that uses the actual
+CelStudio v2 Puppet rig rather than treating a DirectorIntent 3D point as an
+arbitrary arm channel.
+
+## Solver path
+
+1. Compile the proposed screenplay in memory with the pinned
+   `celstudio.v2.project.compile_script(script, project_root)` API.
+2. Instantiate the native `celstudio.v2.stage.Stage` from that film.
+3. Retrieve the shot's native `Performer` and its `Rig`.
+4. Evaluate the performer at the requested event time and obtain the rig's
+   actual `shoulder_l` / `shoulder_r` pose anchors.
+5. Invert the actor root transform (position, scale, facing, squash/stretch
+   and rotation) from the target Stage-space point.
+6. Compensate for Puppet lean and the native far/right-arm anatomical offset.
+7. Emit `arm_l_x/y` or `arm_r_x/y` as a native `Take.to` action. CelStudio's
+   own Puppet `ik()` then computes elbow and hand placement and draws the
+   limb curve.
+
+This keeps the native rig responsible for the two-bone IK and art-specific
+rendering. The solver rejects targets beyond the rig's documented stretch
+limit rather than silently clamping a required contact into a false touch.
+
+## Director targets currently supported
+
+- A target with `point` and `frame: "world"`, projected using the explicit
+  Director-to-CelStudio stage calibration.
+- An entity target referencing another actor in the same shot, with an
+  explicit Puppet anchor/body part. `left_hand` and `right_hand` map to
+  native `hand_l` and `hand_r` anchors.
+
+A hand's top-level target is treated as a start-of-shot pose. Timed hand events
+use their interval start and declared transition duration (or 0.25 seconds).
+
+Actor-local, camera, screen and object-local targets are not guessed. Neither
+are unanchored entity body parts, finger articulation, grip states, collision
+avoidance, two-hand constraints or physical contact forces. These require
+additional coordinate-frame/asset metadata and are returned as review findings.
+
+## Runtime and verification
+
+This solver requires the real CelStudio Stage/Puppet runtime and its rendering
+dependencies. The pure math tests use controlled fake rig/performer objects to
+verify transform inversion, shoulder-relative offsets, far-arm compensation,
+reach rejection and bridge integration. They do not claim a real production
+character render has passed. A pinned upstream character asset integration
+fixture is still required for visual acceptance.
