@@ -56,8 +56,8 @@ The SQLite store enables WAL for file-backed databases and migrates existing dat
 
 ## Lease heartbeat and coordinated cancellation
 
-Long-running worker/provider operations can extend their lease with \`JobStore.heartbeat\`. Heartbeats are accepted only from the current lease owner and are rejected after cancellation has been requested.
+`ExecutionService.run_one` now starts a background `LeaseHeartbeat` around synchronous provider `submit` and `poll` calls. It renews the current lease every one-third of the configured lease duration, so a slow provider response does not allow another worker to reclaim the same job while the first worker is still active. The heartbeat uses independent store transactions and stops when the provider call returns. A renewal error is retained by the guard; the store remains authoritative and rejects stale-owner state transitions. Heartbeats are accepted only from the current lease owner and are rejected after cancellation has been requested.
 
-Cancellation is a two-phase operation: persist \`cancel_requested\` first, call the provider's cancellation adapter when a remote provider job exists, then finalize the local job as cancelled and close the active attempt. A concurrent worker completion is rejected after the cancellation request wins the database transaction. Provider cancellation errors are retained on the terminal job for operator visibility; local cancellation does not claim that a provider successfully stopped when its adapter returned an error.
+Cancellation is a two-phase operation: persist `cancel_requested` first, call the provider's cancellation adapter when a remote provider job exists, then finalize the local job as cancelled and close the active attempt. A concurrent worker completion is rejected after the cancellation request wins the database transaction. Provider cancellation errors are retained on the terminal job for operator visibility; local cancellation does not claim that a provider successfully stopped when its adapter returned an error.
 
-The queue schema migrates \`next_poll_at\` and \`cancel_requested\` before creating the claim index, so older SQLite databases can be upgraded safely.
+The queue schema migrates `next_poll_at` and `cancel_requested` before creating the claim index, so older SQLite databases can be upgraded safely.
