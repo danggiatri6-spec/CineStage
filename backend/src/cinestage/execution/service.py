@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 from typing import Any
+import hashlib
+import json
+from datetime import datetime, timedelta, timezone
 
 from .store import JobStore
 from .providers import GenerationProvider
@@ -49,6 +52,87 @@ class ExecutionService:
             model_id=model_id, input_snapshot=snapshot, max_attempts=max_attempts,
             estimated_cost=estimated_cost)
 
+
+
+    @staticmethod
+    def _canonical_hash(value: dict[str, Any]) -> str:
+        encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _trusted_revision(revision_store, revision_id: str):
+        record = revision_store.get_revision(revision_id)
+        if record.status not in {"approved", "locked"}:
+            raise ExecutionRejectedError("only approved or locked Director revisions may be executed")
+        if not revision_store.verify_integrity(revision_id):
+            raise ExecutionRejectedError("Director revision content hash verification failed")
+        return record
+
+    def issue_authorization(self, execution_plan: dict[str, Any], *,
+            revision_store, revision_id: str, user_id: str, route: str,
+            ttl_seconds: int = 300) -> dict[str, Any]:
+        if not user_id.strip() or not 1 <= ttl_seconds <= 900:
+            raise ValueError("user_id and a receipt TTL between 1 and 900 seconds are required")
+        revision = self._trusted_revision(revision_store, revision_id)
+        plan = execution_plan.get("plan") or {}
+        if plan.get("intent_revision_id") != revision.revision_id:
+            raise ExecutionRejectedError("execution plan is not compiled from the requested Director revision")
+        if plan.get("intent_sha256") != revision.content_sha256:
+            raise ExecutionRejectedError("execution plan Director revision hash does not match trusted storage")
+        if execution_plan.get("compilation_blocked") or execution_plan.get("requires_director_review"):
+            raise ExecutionRejectedError("execution plan is blocked or requires additional Director review")
+        routes = execution_plan.get("routes") or []
+        selected = next((r for r in routes if r.get("route") == route), None)
+        if selected is None or not selected.get("enabled") or not selected.get("prompt_package"):
+            raise ExecutionRejectedError(f"route {route!r} is not enabled with a prompt package")
+        package = selected["prompt_package"]
+        provider_id, model_id = package.get("provider_id"), package.get("model_id")
+        provider = self.providers.get(provider_id)
+        if not provider_id or not model_id or provider is None or provider.model_id != model_id:
+            raise ExecutionRejectedError("registered provider/model does not match the compiled prompt package")
+        if package.get("intent_revision_id") != revision.revision_id or package.get("intent_sha256") != revision.content_sha256:
+            raise ExecutionRejectedError("prompt package revision binding does not match trusted Director storage")
+        plan_hash = self._canonical_hash(execution_plan)
+        estimated_cost = package.get("estimated_cost")
+        expires_at = datetime.now(timezone.utc) + timedelta(seconds=ttl_seconds)
+        receipt = self.store.issue_authorization_receipt(
+            user_id=user_id, revision_id=revision.revision_id,
+            revision_sha256=revision.content_sha256, plan_sha256=plan_hash,
+            route=route, provider_id=provider_id, model_id=model_id,
+            estimated_cost=estimated_cost, expires_at=expires_at)
+        return {"receipt": receipt, "expires_at": expires_at.isoformat(),
+                "plan_sha256": plan_hash, "estimated_cost": estimated_cost,
+                "route": route, "provider_id": provider_id, "model_id": model_id}
+
+    def create_authorized_job(self, execution_plan: dict[str, Any], *,
+            revision_store, revision_id: str, user_id: str, receipt: str,
+            route: str, idempotency_key: str, max_attempts: int = 3):
+        revision = self._trusted_revision(revision_store, revision_id)
+        plan = execution_plan.get("plan") or {}
+        if plan.get("intent_revision_id") != revision.revision_id or plan.get("intent_sha256") != revision.content_sha256:
+            raise ExecutionRejectedError("execution plan no longer matches the trusted Director revision")
+        if execution_plan.get("compilation_blocked") or execution_plan.get("requires_director_review"):
+            raise ExecutionRejectedError("execution plan is blocked or requires additional Director review")
+        selected = next((r for r in (execution_plan.get("routes") or []) if r.get("route") == route), None)
+        if selected is None or not selected.get("enabled") or not selected.get("prompt_package"):
+            raise ExecutionRejectedError(f"route {route!r} is not enabled with a prompt package")
+        package = selected["prompt_package"]
+        provider_id, model_id = package.get("provider_id"), package.get("model_id")
+        provider = self.providers.get(provider_id)
+        if provider is None or provider.model_id != model_id:
+            raise ExecutionRejectedError("registered provider/model does not match the compiled prompt package")
+        if package.get("intent_revision_id") != revision.revision_id or package.get("intent_sha256") != revision.content_sha256:
+            raise ExecutionRejectedError("prompt package revision binding does not match trusted Director storage")
+        plan_hash = self._canonical_hash(execution_plan)
+        snapshot = {"execution_plan": execution_plan, "route": route,
+                    "prompt_package": package, "director_revision_id": revision.revision_id,
+                    "director_revision_sha256": revision.content_sha256}
+        return self.store.create_job_with_receipt(
+            receipt=receipt, user_id=user_id, revision_id=revision.revision_id,
+            revision_sha256=revision.content_sha256, plan_sha256=plan_hash,
+            idempotency_key=idempotency_key, route=route, provider_id=provider_id,
+            model_id=model_id, input_snapshot=snapshot, max_attempts=max_attempts,
+            estimated_cost=package.get("estimated_cost"))
 
     def cancel_job(self, job_id: str) -> ExecutionJob:
         job = self.store.request_cancel(job_id)
