@@ -3,6 +3,7 @@ from .models import ExecutionJob, JobAttempt, JobAttemptStatus, JobStatus
 from .store import JobStore, JobConflictError, JobNotFoundError
 from .providers import GenerationProvider, ProviderSubmission, ProviderStatus, MockGenerationProvider
 from .service import ExecutionService, AuthorizationError, ExecutionRejectedError
+from .leases import LeaseHeartbeat
 from .scorpio_ai import (
     ScorpioAIConfig, ScorpioAIProvider, ScorpioAIConfigurationError,
     ScorpioAIIntegrationPending,
@@ -11,7 +12,7 @@ from .scorpio_ai import (
 __all__ = [
     "ExecutionJob", "JobAttempt", "JobAttemptStatus", "JobStatus", "JobStore", "JobConflictError",
     "JobNotFoundError", "GenerationProvider", "ProviderSubmission", "ProviderStatus",
-    "MockGenerationProvider", "ExecutionService", "AuthorizationError",
+    "MockGenerationProvider", "ExecutionService", "AuthorizationError", "LeaseHeartbeat",
     "ExecutionRejectedError", "ScorpioAIConfig", "ScorpioAIProvider",
     "ScorpioAIConfigurationError", "ScorpioAIIntegrationPending",
 ]
