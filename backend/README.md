@@ -57,7 +57,7 @@ The development server binds to `127.0.0.1:8000`.
 - `POST /api/v1/director/compile`: validate and compile a DirectorIntent.
 - `GET /docs`: interactive OpenAPI documentation.
 
-The compile endpoint is preview-only. The execution engine is currently a backend service/library, not exposed as a public job-creation endpoint. Before adding HTTP job creation, CineStage must resolve the approved/locked revision from the trusted RevisionStore and bind the authorization confirmation to the exact plan hash, user, route and cost estimate. A client-supplied `status` field is never proof of approval.
+The compile endpoint is preview-only. Principal-scoped execution routes are mounted under `/api/v1/execution`: authorization issuance, job creation, list/detail, event history and cancellation. They fail closed with HTTP 401 until a server-side authenticator is installed, and with HTTP 503 until the execution service and trusted RevisionStore are injected into application state. A client-supplied `status` field is never proof of approval.
 
 Run tests with `pytest` from `backend/`.
 
@@ -76,7 +76,7 @@ Worker cycles do not equal generation attempts. After submit, CineStage persists
 
 The `cinestage.execution.principal` module now defines an immutable `ExecutionPrincipal` carrying `user_id`, `tenant_id`, `project_id`, roles and explicit scopes. Identity is resolved only through a server-installed `ExecutionAuthenticator`; `require_execution_principal()` fails closed when no adapter is configured and rejects dictionaries or other client-shaped identity claims. `require_execution_scope()` provides deny-by-default scope checks.
 
-This is an authentication integration boundary, **not an implemented login system**. No OIDC/JWT issuer, signature validation, key rotation, audience/issuer policy or session lifecycle is configured yet. Do not expose execution endpoints until a production-grade authenticator is installed and job rows, receipts, reads, cancellation, retries and result access are all tenant/project scoped. Legacy lower-level store APIs that accept identity fields are internal persistence interfaces and must never be exposed directly to HTTP callers.
+This is an authentication integration boundary, **not an implemented login system**. An OIDC/JWT adapter now performs signature and issuer/audience validation through JWKS, but no production issuer, tenant/project membership policy, or session lifecycle is configured by default. Do not expose execution endpoints until a production-grade authenticator is installed and job rows, receipts, reads, cancellation, retries and result access are all tenant/project scoped. Legacy lower-level store APIs that accept identity fields are internal persistence interfaces and must never be exposed directly to HTTP callers.
 
 
 ### Execution identity and tenant/project isolation
@@ -85,4 +85,41 @@ The execution service now requires a server-established `ExecutionPrincipal` for
 
 User-facing reads and cancellation must go through `ExecutionService.get_job`, `list_jobs`, and `cancel_job` with a trusted principal. The lower-level unscoped store methods remain internal/administrative and must never be exposed directly through HTTP handlers. Worker claim and lease operations remain system-side operations.
 
-Existing jobs and receipts migrated from databases predating tenant/project columns retain NULL scope and are quarantined from principal-scoped reads. Do not bulk-assign legacy rows to a default tenant. There is still no configured OIDC/JWT verifier or public Execution HTTP API; keep execution endpoints disabled until a production authenticator, issuer/audience/JWKS policy, tenant/project authorization, and deployment security controls are configured.
+Existing jobs and receipts migrated from databases predating tenant/project columns retain NULL scope and are quarantined from principal-scoped reads. Do not bulk-assign legacy rows to a default tenant. The Execution HTTP API is mounted but fails closed until a production authenticator and execution services are installed. Configure issuer/audience/JWKS, authoritative tenant/project membership, and deployment security controls before public exposure.
+
+
+### OIDC/JWT execution authentication
+
+Install the optional cryptographic dependency:
+
+```bash
+python -m pip install -e ".[dev,oidc]"
+```
+
+The `OIDCJWTAuthenticator` validates bearer tokens with PyJWT and a cached JWKS resolver. It requires `exp`, `iat`, `iss`, `aud`, and `sub`; validates issuer and audience; permits only explicitly configured asymmetric algorithms; enforces HTTPS for JWKS; and maps trusted tenant/project, scopes and roles claims into an immutable `ExecutionPrincipal`.
+
+Example application wiring (the deployment must provide its real issuer, audience, JWKS URL and trusted stores):
+
+```python
+from cinestage.execution import OIDCConfig, OIDCJWTAuthenticator
+
+app.state.execution_authenticator = OIDCJWTAuthenticator(OIDCConfig(
+    issuer="https://identity.example.com/",
+    audience="cinestage-api",
+    jwks_url="https://identity.example.com/.well-known/jwks.json",
+    algorithms=("RS256",),
+))
+app.state.execution_service = execution_service
+app.state.revision_store = revision_store
+```
+
+The sample domain is illustrative and is not a working identity provider. The authenticator trusts tenant/project claims only because they are signed by the configured issuer; production deployments must ensure the issuer derives those claims from an authoritative membership/authorization source. If the identity provider does not provide trustworthy project membership claims, install a custom `ExecutionAuthenticator` that performs that lookup before returning a principal. Do not accept tenant/project values from request bodies or unsigned headers.
+
+Execution HTTP routes:
+- `POST /api/v1/execution/authorizations`: issue a short-lived one-time authorization receipt for a compiled plan.
+- `POST /api/v1/execution/jobs`: consume the receipt and atomically create the job.
+- `GET /api/v1/execution/jobs` and `GET /api/v1/execution/jobs/{job_id}`: list and read jobs within the principal's project.
+- `GET /api/v1/execution/jobs/{job_id}/events`: read scoped audit history.
+- `POST /api/v1/execution/jobs/{job_id}/cancel`: request scoped cancellation.
+
+The HTTP surface does not accept caller-supplied identity fields. All reads and mutations use the authenticated principal and service-level scope checks. This is an integration-ready OIDC adapter and API boundary, not a complete production identity deployment: provider configuration, tenant/project membership policy, secret management, TLS termination, rate limits, operational monitoring and deployment-specific security review remain required before exposing it publicly.
