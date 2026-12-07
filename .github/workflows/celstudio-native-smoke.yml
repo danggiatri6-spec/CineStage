@@ -50,6 +50,11 @@ jobs:
             backend/pyproject.toml
             .runtime/CartoonAI/requirements.txt
 
+      - name: Install native renderer system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1
+
       - name: Install CelStudio renderer requirements
         run: python -m pip install -r .runtime/CartoonAI/requirements.txt
 
