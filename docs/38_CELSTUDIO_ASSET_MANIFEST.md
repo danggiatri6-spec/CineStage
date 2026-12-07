@@ -20,7 +20,8 @@ Authenticated endpoints:
   accepts a Bible ID and explicit `asset_id` / `target_id` mappings.
 - `POST /api/v1/celstudio/projects/{project_id}/asset-manifest/verify`
   checks the submitted manifest against the currently authorized Bible and
-  trusted CelStudio project files.
+  trusted CelStudio project files, then re-runs native compatibility checks so
+  a fabricated or stale pin cannot bypass Puppet Rig validation.
 
 The server derives tenant and project identity from the authenticated execution
 principal. Client-supplied filesystem paths are never accepted. Only approved
