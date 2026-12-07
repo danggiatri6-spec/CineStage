@@ -26,9 +26,7 @@ def make_bible():
         assets=(AssetRecord(
             asset_id="asset-1", entity_id="character-1",
             kind=AssetKind.CHARACTER, canonical_name="Mina",
-            versions=(AssetVersion(
-                version_id="character-v1", version_number=1,
-            ),),
+            versions=(AssetVersion(version_id="character-v1", version_number=1),),
             active_version_id="character-v1",
         ),),
     )
@@ -37,13 +35,9 @@ def make_bible():
 def configured_client(tmp_path):
     app = create_app()
     repository = LocalJsonAssetBibleRepository(tmp_path / "bibles")
-    repository.save(
-        make_bible(), tenant_id="tenant-1", project_id="project-1",
-        expected_revision=0,
-    )
+    repository.save(make_bible(), tenant_id="tenant-1", project_id="project-1", expected_revision=0)
     configure_asset_services(
-        app, repository=repository,
-        media_store=LocalAssetMediaStore(tmp_path / "media"),
+        app, repository=repository, media_store=LocalAssetMediaStore(tmp_path / "media"),
     )
     app.state.execution_authenticator = TestAuthenticator()
     return TestClient(app), repository
@@ -60,10 +54,7 @@ def test_asset_api_upload_review_and_read_flow(tmp_path):
     assert uploaded["bible_revision"] == 2
     assert uploaded["reference"]["approved"] is False
     reference_id = uploaded["reference"]["reference_id"]
-
-    # Unapproved media is not readable through the preview endpoint.
-    preview = client.get(f"/api/v1/assets/bibles/bible-1/media/{reference_id}")
-    assert preview.status_code == 404
+    assert client.get(f"/api/v1/assets/bibles/bible-1/media/{reference_id}").status_code == 404
 
     review = client.post(
         f"/api/v1/assets/bibles/bible-1/assets/asset-1/versions/character-v1/references/{reference_id}/review",
@@ -76,10 +67,7 @@ def test_asset_api_upload_review_and_read_flow(tmp_path):
     assert preview.status_code == 200
     assert preview.content == PNG
     assert preview.headers["content-type"] == "image/png"
-
-    saved = repository.get(
-        tenant_id="tenant-1", project_id="project-1", bible_id="bible-1",
-    )
+    saved = repository.get(tenant_id="tenant-1", project_id="project-1", bible_id="bible-1")
     assert saved.revision == 3
     assert saved.assets[0].versions[0].reference_images[0].approved is True
 
@@ -87,8 +75,7 @@ def test_asset_api_upload_review_and_read_flow(tmp_path):
 def test_asset_api_requires_trusted_identity_and_scope(tmp_path):
     app = create_app()
     client = TestClient(app)
-    response = client.get("/api/v1/assets/bibles/bible-1")
-    assert response.status_code == 401
+    assert client.get("/api/v1/assets/bibles/bible-1").status_code == 401
 
     class ReadOnlyAuthenticator:
         def authenticate(self, request):
@@ -99,8 +86,7 @@ def test_asset_api_requires_trusted_identity_and_scope(tmp_path):
 
     app.state.execution_authenticator = ReadOnlyAuthenticator()
     configure_asset_services(
-        app,
-        repository=LocalJsonAssetBibleRepository(tmp_path / "bibles"),
+        app, repository=LocalJsonAssetBibleRepository(tmp_path / "bibles"),
         media_store=LocalAssetMediaStore(tmp_path / "media"),
     )
     response = client.post(
@@ -117,3 +103,10 @@ def test_asset_api_rejects_unsupported_mime_and_oversized_body(tmp_path):
         content=b"not an image", headers={"content-type": "text/plain"},
     )
     assert response.status_code == 415
+
+    oversized = PNG + b"x" * (20 * 1024 * 1024)
+    response = client.post(
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions/character-v1/references?role=front",
+        content=oversized, headers={"content-type": "image/png"},
+    )
+    assert response.status_code == 413
