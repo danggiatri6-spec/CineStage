@@ -699,6 +699,8 @@ def test_asset_reference_rejects_non_https_provider_media(tmp_path):
         {"mock": MockGenerationProvider()}, media_resolver=Resolver())
     job, _ = authorized_create(service, plan, "unsafe-media-job")
     failed = service.run_one("unsafe-worker")
-    assert failed.status == JobStatus.FAILED
+    # Transient submit failures are retried; no provider job is created.
+    assert failed.status == JobStatus.QUEUED
     assert "HTTPS URL" in failed.error
+    assert provider.submissions == {}
     assert job.input_snapshot["prompt_package"].get("resolved_media") is None
