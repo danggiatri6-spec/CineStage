@@ -66,7 +66,7 @@ def test_manifest_detects_asset_bible_version_drift(tmp_path):
         _bible(), tmp_path, script, [CelStudioAssetMapping("asset-1", target)]
     )
     findings = verify_celstudio_asset_manifest(manifest, _bible("v2", revision=2), tmp_path, script)
-    assert [item.code for item in findings] == ["celstudio.manifest_version_drift"]
+    assert [item.code for item in findings] == ["celstudio.manifest_bible_revision_drift"]
 
 
 def test_manifest_detects_native_character_file_drift(tmp_path):
@@ -169,3 +169,24 @@ def test_manifest_detects_revoked_continuity_version_lock(tmp_path):
         manifest, _bible(locked=False), tmp_path, script
     )
     assert [item.code for item in findings] == ["celstudio.manifest_lock_revoked"]
+
+
+def test_manifest_detects_unrelated_asset_bible_revision_change(tmp_path):
+    script, target = _project(tmp_path)
+    manifest = build_celstudio_asset_manifest(
+        _bible(), tmp_path, script, [CelStudioAssetMapping("asset-1", target)]
+    )
+    changed = _bible(revision=2)
+    findings = verify_celstudio_asset_manifest(manifest, changed, tmp_path, script)
+    assert [item.code for item in findings] == ["celstudio.manifest_bible_revision_drift"]
+
+
+def test_manifest_detects_celstudio_script_configuration_drift(tmp_path):
+    script, target = _project(tmp_path)
+    bible = _bible()
+    manifest = build_celstudio_asset_manifest(
+        bible, tmp_path, script, [CelStudioAssetMapping("asset-1", target)]
+    )
+    changed_script = {**script, "fps": 30}
+    findings = verify_celstudio_asset_manifest(manifest, bible, tmp_path, changed_script)
+    assert [item.code for item in findings] == ["celstudio.manifest_script_drift"]
