@@ -23,5 +23,5 @@ class ProviderMediaReference:
 class ProviderMediaResolver(Protocol):
     def resolve(
         self, *, reference_id: str, tenant_id: str, project_id: str,
-        asset_snapshot_id: str, asset_snapshot_version: str,
+        asset_snapshot_id: str, asset_snapshot_version: str, asset_snapshot_sha256: str,
     ) -> ProviderMediaReference: ...
