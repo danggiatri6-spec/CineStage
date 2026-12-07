@@ -1,0 +1,169 @@
+"""Authenticated project-scoped Asset Bible and reference media routes."""
+from __future__ import annotations
+
+from enum import Enum
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict
+
+from .bible import ReferenceRole
+from .repository import AssetBibleConflictError, AssetBibleNotFoundError
+from .service import AssetMediaService
+from cinestage.execution.principal import ExecutionPrincipal, require_execution_principal
+
+router = APIRouter(prefix="/api/v1/assets", tags=["assets"])
+_MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+
+
+class ReferenceReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    approved: bool
+
+
+def _services(request: Request):
+    repository = getattr(request.app.state, "asset_bible_repository", None)
+    media = getattr(request.app.state, "asset_media_service", None)
+    if repository is None or media is None:
+        raise HTTPException(status_code=503, detail="asset services are not configured")
+    return repository, media
+
+
+def _scope(principal: ExecutionPrincipal, required: str) -> None:
+    if required not in principal.scopes:
+        raise HTTPException(status_code=403, detail=f"missing required asset scope: {required}")
+
+
+def _bible(repository, principal: ExecutionPrincipal, bible_id: str):
+    try:
+        return repository.get(
+            tenant_id=principal.tenant_id,
+            project_id=principal.project_id,
+            bible_id=bible_id,
+        )
+    except AssetBibleNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Asset Bible not found") from exc
+
+
+@router.get("/bibles/{bible_id}")
+def get_asset_bible(
+    bible_id: str, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    _scope(principal, "assets:read")
+    repository, _ = _services(request)
+    return _bible(repository, principal, bible_id).model_dump(mode="json")
+
+
+@router.post("/bibles/{bible_id}/assets/{asset_id}/versions/{version_id}/references", status_code=201)
+async def upload_reference_image(
+    bible_id: str, asset_id: str, version_id: str, request: Request,
+    role: ReferenceRole,
+    view: str | None = None,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    _scope(principal, "assets:write")
+    repository, media_service = _services(request)
+    mime_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if mime_type not in {"image/jpeg", "image/png", "image/webp"}:
+        raise HTTPException(status_code=415, detail="supported image types are JPEG, PNG, and WebP")
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > _MAX_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="image exceeds 20 MiB upload limit")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="invalid Content-Length") from exc
+    chunks = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > _MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="image exceeds 20 MiB upload limit")
+        chunks.append(chunk)
+    data = b"".join(chunks)
+    bible = _bible(repository, principal, bible_id)
+    try:
+        result = media_service.add_reference_image(
+            bible, asset_id=asset_id, version_id=version_id, data=data,
+            mime_type=mime_type, role=role, view=view,
+        )
+        if result.bible is not bible:
+            repository.save(
+                result.bible, tenant_id=principal.tenant_id,
+                project_id=principal.project_id, expected_revision=bible.revision,
+            )
+        return {
+            "bible_revision": result.bible.revision,
+            "reference": result.reference.model_dump(mode="json"),
+            "media": {
+                "reference_id": result.media.reference_id,
+                "content_sha256": result.media.content_sha256,
+                "mime_type": result.media.mime_type,
+                "size_bytes": result.media.size_bytes,
+            },
+        }
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except AssetBibleConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/bibles/{bible_id}/assets/{asset_id}/versions/{version_id}/references/{reference_id}/review")
+def review_reference_image(
+    bible_id: str, asset_id: str, version_id: str, reference_id: str,
+    payload: ReferenceReviewRequest, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    _scope(principal, "assets:review")
+    repository, media_service = _services(request)
+    bible = _bible(repository, principal, bible_id)
+    try:
+        updated = media_service.review_reference(
+            bible, asset_id=asset_id, version_id=version_id,
+            reference_id=reference_id, approved=payload.approved,
+        )
+        if updated is not bible:
+            repository.save(
+                updated, tenant_id=principal.tenant_id,
+                project_id=principal.project_id, expected_revision=bible.revision,
+            )
+        return {
+            "bible_revision": updated.revision,
+            "reference_id": reference_id,
+            "approved": payload.approved,
+        }
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except AssetBibleConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/bibles/{bible_id}/media/{reference_id}")
+def read_reference_media(
+    bible_id: str, reference_id: str, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    _scope(principal, "assets:read")
+    repository, media_service = _services(request)
+    bible = _bible(repository, principal, bible_id)
+    reference = next((
+        ref for asset in bible.assets for version in asset.versions
+        for ref in version.reference_images if ref.reference_id == reference_id
+    ), None)
+    if reference is None or not reference.approved:
+        raise HTTPException(status_code=404, detail="approved reference media not found")
+    try:
+        data = media_service.store.read(reference_id)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise HTTPException(status_code=404, detail="reference media is unavailable") from exc
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        mime_type = "image/png"
+    elif data.startswith(b"\xff\xd8\xff"):
+        mime_type = "image/jpeg"
+    elif len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        mime_type = "image/webp"
+    else:
+        raise HTTPException(status_code=415, detail="stored reference is not a supported image")
+    return Response(content=data, media_type=mime_type, headers={"Cache-Control": "private, no-store"})
