@@ -33,6 +33,7 @@ class CelStudioAssetManifest:
     project_id: str
     bible_id: str
     bible_revision: int
+    celstudio_script_sha256: str
     pins: tuple[CelStudioAssetPin, ...]
 
     def __post_init__(self) -> None:
@@ -40,6 +41,10 @@ class CelStudioAssetManifest:
             raise ValueError("unsupported CelStudio asset manifest schema")
         if not self.project_id or not self.bible_id or self.bible_revision < 1:
             raise ValueError("manifest identity and revision are required")
+        if len(self.celstudio_script_sha256) != 64 or any(
+            c not in "0123456789abcdef" for c in self.celstudio_script_sha256
+        ):
+            raise ValueError("manifest celstudio_script_sha256 must be a lowercase SHA-256 digest")
         asset_ids = [pin.asset_id for pin in self.pins]
         if len(asset_ids) != len(set(asset_ids)):
             raise ValueError("manifest asset pins must be unique")
@@ -55,6 +60,7 @@ class CelStudioAssetManifest:
             "project_id": self.project_id,
             "bible_id": self.bible_id,
             "bible_revision": self.bible_revision,
+            "celstudio_script_sha256": self.celstudio_script_sha256,
             "pins": [
                 {
                     "asset_id": p.asset_id,
@@ -72,7 +78,7 @@ class CelStudioAssetManifest:
     def from_dict(cls, value: dict[str, Any]) -> "CelStudioAssetManifest":
         if not isinstance(value, dict) or not isinstance(value.get("pins"), list):
             raise ValueError("manifest must be an object containing a pins array")
-        allowed = {"schema_version", "project_id", "bible_id", "bible_revision", "pins"}
+        allowed = {"schema_version", "project_id", "bible_id", "bible_revision", "celstudio_script_sha256", "pins"}
         if set(value) - allowed:
             raise ValueError("manifest contains unknown top-level fields")
         pins = []
@@ -85,6 +91,7 @@ class CelStudioAssetManifest:
             project_id=value.get("project_id"),
             bible_id=value.get("bible_id"),
             bible_revision=value.get("bible_revision"),
+            celstudio_script_sha256=value.get("celstudio_script_sha256"),
             pins=tuple(pins),
         )
 
@@ -147,6 +154,9 @@ def build_celstudio_asset_manifest(
         project_id=bible.project_id,
         bible_id=bible.bible_id,
         bible_revision=bible.revision,
+        celstudio_script_sha256=hashlib.sha256(
+            json.dumps(script, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest(),
         pins=tuple(pins),
     )
 
@@ -163,6 +173,19 @@ def verify_celstudio_asset_manifest(
         return (CelStudioAssetFinding(
             "celstudio.manifest_identity_mismatch", "error", None, None,
             "Manifest project or Asset Bible identity does not match the supplied Asset Bible.",
+        ),)
+    if manifest.bible_revision != bible.revision:
+        return (CelStudioAssetFinding(
+            "celstudio.manifest_bible_revision_drift", "error", None, None,
+            "Asset Bible revision differs from the revision captured by the manifest.",
+        ),)
+    current_script_hash = hashlib.sha256(
+        json.dumps(script, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    if current_script_hash != manifest.celstudio_script_sha256:
+        return (CelStudioAssetFinding(
+            "celstudio.manifest_script_drift", "error", None, None,
+            "CelStudio script configuration differs from the manifest snapshot.",
         ),)
     assets = {asset.asset_id: asset for asset in bible.assets}
     root = Path(project_root).expanduser().resolve()
