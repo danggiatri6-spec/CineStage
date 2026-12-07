@@ -88,7 +88,7 @@ class LocalJsonCelStudioAssetManifestRepository:
                     f"CelStudio asset manifest revision {revision or 'current'} not found"
                 ) from exc
         manifest = stored.manifest
-        if manifest.project_id != project_id or manifest.project_id != project_id:
+        if manifest.project_id != project_id:
             raise IOError("stored manifest project identity does not match repository scope")
         return stored
 
