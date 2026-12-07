@@ -80,3 +80,25 @@ pin guarantees.
   locally accessible to the API process.
 - The caller must rebuild and explicitly adopt a new manifest after an approved
   Asset Bible version or native CelStudio asset changes.
+
+
+## Verified Director preview and generation-route consistency
+
+The verified Director preview no longer accepts a client-authored manifest
+object. It requires `asset_manifest_revision` and loads that immutable revision
+from the server-side repository using the authenticated tenant, project and
+CelStudio project scope. The supplied `bible_id` must match the stored manifest.
+
+When an execution request opts into a manifest revision, the API also checks
+every compiled generation route that contains a prompt package. Its
+`asset_snapshot_id` must equal `{bible_id}:r{bible_revision}`, and its snapshot
+version must equal the pinned Bible revision. Character, environment and prop
+bindings in the package must each resolve to a manifest pin with the same asset
+ID, version ID and kind. This check covers keyframe and video routes in a
+hybrid plan, preventing the two routes from silently using different asset
+versions.
+
+Manifest pinning remains optional at execution time. A keyframe-only request
+can use the keyframe route, and a video-only request can use the video route,
+without requiring the other route or an adopted CelStudio manifest. If a
+manifest is supplied, all included generation routes must match it.
