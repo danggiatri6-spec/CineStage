@@ -202,3 +202,38 @@ def verify_celstudio_asset_manifest(
                 f"Unable to resolve pinned CelStudio asset: {exc}",
             ))
     return tuple(findings)
+
+
+def validate_director_targets_against_manifest(
+    manifest: CelStudioAssetManifest,
+    *,
+    set_name: str,
+    character_by_actor: dict[str, str],
+) -> tuple[CelStudioAssetFinding, ...]:
+    """Require every Director-selected native character and set to be explicitly pinned."""
+    findings: list[CelStudioAssetFinding] = []
+    pinned_characters = {
+        pin.target_id for pin in manifest.pins if pin.asset_kind == "character"
+    }
+    pinned_sets = {
+        pin.target_id for pin in manifest.pins if pin.asset_kind == "environment"
+    }
+    if set_name not in pinned_sets:
+        findings.append(CelStudioAssetFinding(
+            "celstudio.manifest_unpinned_environment", "error", None, set_name,
+            "Director preview selected a CelStudio set that is not pinned by the Asset Bible manifest.",
+        ))
+    if not isinstance(character_by_actor, dict) or not character_by_actor:
+        findings.append(CelStudioAssetFinding(
+            "celstudio.manifest_character_mapping_empty", "error", None, None,
+            "Director preview must map at least one actor to a pinned native character.",
+        ))
+    else:
+        for actor_id, target_id in character_by_actor.items():
+            if not isinstance(target_id, str) or target_id not in pinned_characters:
+                findings.append(CelStudioAssetFinding(
+                    "celstudio.manifest_unpinned_character", "error", None,
+                    target_id if isinstance(target_id, str) else None,
+                    f"Director actor '{actor_id}' maps to a CelStudio character not pinned by the Asset Bible manifest.",
+                ))
+    return tuple(findings)
