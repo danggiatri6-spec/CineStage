@@ -177,6 +177,12 @@ def verify_celstudio_asset_manifest(
                 "Asset Bible active version differs from the pinned version.",
             ))
             continue
+        if not version.approved:
+            findings.append(CelStudioAssetFinding(
+                "celstudio.manifest_approval_revoked", "error", pin.asset_id, pin.target_id,
+                "The pinned Asset Bible version is no longer approved.",
+            ))
+            continue
         if asset.kind.value != pin.asset_kind:
             findings.append(CelStudioAssetFinding(
                 "celstudio.manifest_kind_mismatch", "error", pin.asset_id, pin.target_id,
