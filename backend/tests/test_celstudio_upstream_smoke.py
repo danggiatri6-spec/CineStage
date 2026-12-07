@@ -170,7 +170,7 @@ def test_pinned_upstream_episode_timeline_compiles_effective_script(tmp_path, re
     assert timeline["film"]["schema_version"] == 2
 
 
-def test_pinned_upstream_episode_library_inheritance_and_local_override():
+def test_pinned_upstream_episode_library_inheritance_and_local_override(real_celstudio_project):
     from celstudio.v2 import project
 
     series = {
@@ -181,7 +181,8 @@ def test_pinned_upstream_episode_library_inheritance_and_local_override():
         },
         "references": [{"id": "ref-series", "label": "Series reference"}],
         "fps": 24,
-        "size": [1920, 1080],
+        "width": 1920,
+        "height": 1080,
         "style": {"look": "cinematic"},
     }
     stored = {
@@ -199,7 +200,8 @@ def test_pinned_upstream_episode_library_inheritance_and_local_override():
     assert effective["props"]["phone"]["sheet"] == "series/props/phone.png"
     assert [ref["id"] for ref in effective["references"]] == ["ref-series", "ref-local"]
     assert effective["fps"] == 24
-    assert effective["size"] == [1920, 1080]
+    assert effective["width"] == 1920
+    assert effective["height"] == 1080
     assert effective["style"] == {"look": "cinematic"}
 
     stripped = project._strip(series, effective, stored)
@@ -207,4 +209,5 @@ def test_pinned_upstream_episode_library_inheritance_and_local_override():
     assert "sets" not in stripped
     assert "props" not in stripped
     assert [ref["id"] for ref in stripped["references"]] == ["ref-local"]
-    assert "fps" not in stripped and "size" not in stripped and "style" not in stripped
+    assert "fps" not in stripped and "width" not in stripped and "height" not in stripped
+    assert "style" not in stripped
