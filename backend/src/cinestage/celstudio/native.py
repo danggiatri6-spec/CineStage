@@ -149,7 +149,7 @@ class NativeCelStudioAdapter:
 
     def _episode_root(self, root, episode_id):
         series_root = self._series_root(root)
-        if not isinstance(episode_id, str) or not episode_id or episode_id in (".", "..") or "/" in episode_id or "\\\\" in episode_id:
+        if not isinstance(episode_id, str) or not episode_id or episode_id in (".", "..") or "/" in episode_id or "\\" in episode_id:
             raise ValueError("Invalid Episode id")
         ids_fn = getattr(self._project, "episode_ids", None)
         if not callable(ids_fn):
