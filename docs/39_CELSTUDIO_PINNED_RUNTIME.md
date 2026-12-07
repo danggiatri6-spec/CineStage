@@ -52,6 +52,19 @@ Writes through `PUT /api/v1/celstudio/projects/{project_id}` require `expected_r
 The real upstream smoke suite additionally verifies that an unknown CineStage extension object survives a native save round-trip and that a stale write is rejected. Series/Episode-specific authoring routes remain the next part of P0-2; the native runtime's `effective` / `_strip` / `create_episode` behavior has been source-audited, but is not yet exposed as a dedicated CineStage authoring API.
 
 
+## Native Episode timeline editing
+
+`PATCH /api/v1/celstudio/series/{series_id}/episodes/{episode_id}/timeline` applies a bounded operation list to the effective CelStudio Script. The request requires `expected_revision` and `scripts:write` authorization. Supported operations in this first increment are:
+
+- `{"type":"set_shot_duration","shot_id":"s01","duration":2.5}` — updates the native `shots[].duration` field (0.05–3600 seconds).
+- `{"type":"reorder_shots","shot_ids":["s02","s01"]}` — reorders the native `shots` array and must include every existing shot ID exactly once.
+
+The adapter validates the complete effective Script with CelStudio `check()`, compiles it with `compile_script()`, and only then writes through native `save(..., expect_revision=...)`. The native optimistic lock is the final guard against concurrent edits. Unknown Script fields, action tracks, scene data, and other shot content are retained. A stale write returns HTTP 409; invalid operations or native validation errors return HTTP 422. Compiled Film is returned for read/preview, never used as the writable source of truth.
+
+Role/action and camera editing will be added as separate, schema-verified operations after the current duration/order foundation is validated against the pinned runtime.
+
+
+
 ## Native Series and Episode adapter
 
 The pinned upstream source audit confirms that Series is stored independently in `series.json`; `save_series(root, series, expect_revision=...)` increments its revision and preserves `series.previous.json`. Episode discovery and metadata are delegated to `episode_ids(root)` and `episode_info(root)`, while creation is delegated to `create_episode(root, id, title)`.
