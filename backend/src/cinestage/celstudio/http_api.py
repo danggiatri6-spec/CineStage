@@ -66,6 +66,116 @@ class AssetManifestSaveRequest(AssetManifestVerifyRequest):
     expected_revision: int = Field(ge=0)
 
 
+
+class SaveNativeSeriesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    series: dict[str, Any]
+    expected_revision: int = Field(ge=0)
+
+
+class CreateNativeEpisodeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    episode_id: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+    title: str = Field(default="", max_length=240)
+
+
+class SaveNativeEpisodeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    script: dict[str, Any]
+    expected_revision: int = Field(ge=0)
+
+
+def _series(request: Request, series_id: str, principal: ExecutionPrincipal, *, write=False):
+    if principal.project_id != series_id:
+        raise HTTPException(status_code=403, detail="CelStudio Series is outside the authenticated project scope")
+    scope = "scripts:write" if write else "scripts:read"
+    if scope not in principal.scopes:
+        raise HTTPException(status_code=403, detail=f"missing required scope: {scope}")
+    adapter = getattr(request.app.state, "celstudio_adapter", None)
+    series_map = getattr(request.app.state, "celstudio_series", None)
+    if adapter is None or not isinstance(series_map, dict):
+        raise HTTPException(status_code=503, detail="CelStudio Series runtime is not configured")
+    root = series_map.get(series_id)
+    if root is None:
+        raise HTTPException(status_code=404, detail="CelStudio Series not found")
+    return adapter, root
+
+
+@series_router.get("/{series_id}")
+def load_series(series_id: str, request: Request,
+                principal: ExecutionPrincipal = Depends(require_execution_principal)):
+    adapter, root = _series(request, series_id, principal)
+    try:
+        result = adapter.load_series(root)
+        return {"series": result["series"], "revision": result["revision"]}
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@series_router.put("/{series_id}")
+def save_series(series_id: str, payload: SaveNativeSeriesRequest, request: Request,
+                principal: ExecutionPrincipal = Depends(require_execution_principal)):
+    adapter, root = _series(request, series_id, principal, write=True)
+    try:
+        result = adapter.save_series(root, payload.series, expected_revision=payload.expected_revision)
+        return {"series": result["series"], "revision": result["revision"]}
+    except Exception as exc:
+        if exc.__class__.__name__ == "ScriptError":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise _translate(exc) from exc
+
+
+@series_router.get("/{series_id}/episodes")
+def list_series_episodes(series_id: str, request: Request,
+                         principal: ExecutionPrincipal = Depends(require_execution_principal)):
+    adapter, root = _series(request, series_id, principal)
+    try:
+        return {"episodes": adapter.list_episodes(root)}
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@series_router.post("/{series_id}/episodes", status_code=201)
+def create_series_episode(series_id: str, payload: CreateNativeEpisodeRequest, request: Request,
+                          principal: ExecutionPrincipal = Depends(require_execution_principal)):
+    adapter, root = _series(request, series_id, principal, write=True)
+    try:
+        result = adapter.create_episode(root, payload.episode_id, payload.title)
+        return {"script": result["script"], "stored_script": result["stored_script"],
+                "revision": result["revision"]}
+    except Exception as exc:
+        if exc.__class__.__name__ == "ScriptError":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise _translate(exc) from exc
+
+
+@series_router.get("/{series_id}/episodes/{episode_id}")
+def load_series_episode(series_id: str, episode_id: str, request: Request,
+                        principal: ExecutionPrincipal = Depends(require_execution_principal)):
+    adapter, root = _series(request, series_id, principal)
+    try:
+        result = adapter.load_episode(root, episode_id)
+        return {"script": result["script"], "stored_script": result["stored_script"],
+                "revision": result["revision"]}
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@series_router.put("/{series_id}/episodes/{episode_id}")
+def save_series_episode(series_id: str, episode_id: str, payload: SaveNativeEpisodeRequest,
+                        request: Request,
+                        principal: ExecutionPrincipal = Depends(require_execution_principal)):
+    adapter, root = _series(request, series_id, principal, write=True)
+    try:
+        result = adapter.save_episode(root, episode_id, payload.script,
+                                      expected_revision=payload.expected_revision)
+        return _serialize(result)
+    except Exception as exc:
+        if exc.__class__.__name__ == "ScriptError":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise _translate(exc) from exc
+
+
 def _adapter(request: Request):
     adapter = getattr(request.app.state, "celstudio_adapter", None)
     projects = getattr(request.app.state, "celstudio_projects", None)
