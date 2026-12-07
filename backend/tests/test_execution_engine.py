@@ -693,6 +693,7 @@ def test_asset_reference_rejects_non_https_provider_media(tmp_path):
     plan = compiled_plan()
     plan["routes"][0]["prompt_package"].update({
         "asset_snapshot_id": "bible:r1", "asset_snapshot_version": "1",
+        "asset_snapshot_sha256": "a" * 64,
         "asset_bindings": [{"entity_id": "hero", "reference_images": ["ref-unsafe"]}],
     })
     provider = MockGenerationProvider()
