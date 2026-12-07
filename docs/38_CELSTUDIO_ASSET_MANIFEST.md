@@ -8,7 +8,7 @@ character Puppet rigs, set JSON and inline prop definitions.
 
 The manifest binds an Asset Bible asset/version to an existing CelStudio native
 target. It records the native target kind, project-relative path where applicable,
-and SHA-256 digest of the native content. Character and environment file digests
+and SHA-256 digest of the native content. It also fingerprints the CelStudio character, set and prop indexes so remapped IDs and library entries cannot silently drift. Character and environment file digests
 are calculated from their exact stored bytes; inline prop definitions are hashed
 from canonical JSON.
 
