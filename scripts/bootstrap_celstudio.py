@@ -15,7 +15,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "backend" / "cinestage-runtime" / "celstudio.lock.json"
-DEFAULT_DIR = ROOT / ".cache" / "celstudio"
+DEFAULT_DIR = Path.home() / ".cache" / "cinestage" / "celstudio"
 
 
 def run(command: list[str], *, cwd: Path | None = None) -> str:
@@ -43,6 +43,9 @@ def main() -> int:
         origin = run(["git", "remote", "get-url", "origin"], cwd=checkout)
         if origin.rstrip("/").removesuffix(".git") != repository.rstrip("/").removesuffix(".git"):
             raise SystemExit(f"Checkout origin mismatch: {origin}")
+        dirty = run(["git", "status", "--porcelain"], cwd=checkout)
+        if dirty:
+            raise SystemExit(f"Refusing to overwrite a dirty CelStudio checkout: {checkout}")
     else:
         checkout.parent.mkdir(parents=True, exist_ok=True)
         run(["git", "clone", "--no-checkout", repository, str(checkout)])
