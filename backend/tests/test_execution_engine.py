@@ -695,8 +695,9 @@ def test_asset_reference_rejects_non_https_provider_media(tmp_path):
         "asset_snapshot_id": "bible:r1", "asset_snapshot_version": "1",
         "asset_bindings": [{"entity_id": "hero", "reference_images": ["ref-unsafe"]}],
     })
+    provider = MockGenerationProvider()
     service = ExecutionService(JobStore(tmp_path / "unsafe-media.sqlite"),
-        {"mock": MockGenerationProvider()}, media_resolver=Resolver())
+        {"mock": provider}, media_resolver=Resolver())
     job, _ = authorized_create(service, plan, "unsafe-media-job")
     failed = service.run_one("unsafe-worker")
     # Transient submit failures are retried; no provider job is created.
