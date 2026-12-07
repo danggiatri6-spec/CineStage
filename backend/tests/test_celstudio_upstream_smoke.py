@@ -80,7 +80,7 @@ def test_native_save_preserves_unknown_fields_and_rejects_stale_revision(real_ce
 
 
 
-def test_pinned_upstream_series_episode_round_trip(tmp_path):
+def test_pinned_upstream_series_episode_round_trip(tmp_path, real_celstudio_project):
     from celstudio.v2 import project
     from cinestage.celstudio.native import NativeCelStudioAdapter
 
