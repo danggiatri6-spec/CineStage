@@ -133,7 +133,7 @@ def _manifest_client(tmp_path, *, project_id="demo", scopes=frozenset({"assets:r
 
     class Repository:
         def get(self, *, tenant_id, project_id, bible_id):
-            assert tenant_id == "tenant-1" and project_id == project_id
+            assert tenant_id == "tenant-1" and project_id == bible.project_id
             assert bible_id == "bible-1"
             return bible
 
