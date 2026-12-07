@@ -50,3 +50,14 @@ The native project API returns both the effective `script` and the persisted `st
 Writes through `PUT /api/v1/celstudio/projects/{project_id}` require `expected_revision`. A missing precondition is rejected by request validation; a stale revision is rejected as HTTP 409 by CelStudio's native `save(..., expect_revision=...)`. Successful saves increment the native revision and retain CelStudio's `script.previous.json` backup. CineStage does not rewrite or flatten the CelStudio schema itself.
 
 The real upstream smoke suite additionally verifies that an unknown CineStage extension object survives a native save round-trip and that a stale write is rejected. Series/Episode-specific authoring routes remain the next part of P0-2; the native runtime's `effective` / `_strip` / `create_episode` behavior has been source-audited, but is not yet exposed as a dedicated CineStage authoring API.
+
+
+## Native Series and Episode adapter
+
+The pinned upstream source audit confirms that Series is stored independently in `series.json`; `save_series(root, series, expect_revision=...)` increments its revision and preserves `series.previous.json`. Episode discovery and metadata are delegated to `episode_ids(root)` and `episode_info(root)`, while creation is delegated to `create_episode(root, id, title)`.
+
+The CineStage native adapter now exposes `load_series`, `save_series`, `list_episodes`, `create_episode`, `load_episode`, and `save_episode`. Every write requires an explicit non-negative `expected_revision`. Episode IDs are checked against the native Series episode list before a path is resolved, and the resolved Episode must remain directly inside the Series `episodes` directory.
+
+Episode reads return both CelStudio's effective merged script and its persisted `stored_script`. Episode writes go through the upstream `save(..., expect_revision=...)`, which applies CelStudio's inverse `_strip` operation so Series Library assets and inherited defaults are not flattened into the Episode file. The real-runtime smoke suite covers Series and Episode revision increments, previous-file backups, inherited defaults, unknown extension preservation, stale-write rejection, and traversal rejection.
+
+These are adapter-level operations at this stage; dedicated HTTP authoring routes and authorization policy are still pending. Do not treat the Series/Episode workflow as UI/API complete until those routes and their authorization tests are implemented.
