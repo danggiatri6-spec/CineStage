@@ -92,15 +92,65 @@ def test_worker_resolves_snapshot_media_and_provider_can_fetch_gateway(tmp_path)
         "asset_snapshot_version": "1",
         "asset_snapshot_sha256": _snapshot_sha256(bible),
     }
-    job, created = execution.store.create_job(
-        idempotency_key="worker-media-e2e",
-        route="video",
-        provider_id="mock",
-        model_id="mock-v1",
-        input_snapshot={
-            "prompt_package": prompt_package,
-            "asset_context": {"tenant_id": "tenant-1", "project_id": "project-1"},
+    from types import SimpleNamespace
+    from cinestage.execution import ExecutionPrincipal
+
+    revision = SimpleNamespace(
+        revision_id="director-revision-1",
+        status="approved",
+        content_sha256="c" * 64,
+        content={},
+    )
+
+    class RevisionStore:
+        def get_revision(self, revision_id):
+            assert revision_id == revision.revision_id
+            return revision
+
+        def verify_integrity(self, revision_id):
+            return True
+
+    revision_store = RevisionStore()
+    principal = ExecutionPrincipal(
+        user_id="worker-test-user",
+        tenant_id="tenant-1",
+        project_id="project-1",
+        scopes=frozenset({"execution:create"}),
+    )
+    plan = {
+        "plan": {
+            "intent_revision_id": revision.revision_id,
+            "intent_sha256": revision.content_sha256,
         },
+        "compilation_blocked": False,
+        "requires_director_review": False,
+        "routes": [{
+            "route": "video",
+            "enabled": True,
+            "prompt_package": {
+                **prompt_package,
+                "provider_id": "mock",
+                "model_id": "mock-v1",
+                "intent_revision_id": revision.revision_id,
+                "intent_sha256": revision.content_sha256,
+            },
+        }],
+    }
+    approval = execution.issue_authorization(
+        plan,
+        revision_store=revision_store,
+        revision_id=revision.revision_id,
+        principal=principal,
+        route="video",
+    )
+    job, created = execution.create_authorized_job(
+        plan,
+        revision_store=revision_store,
+        revision_id=revision.revision_id,
+        principal=principal,
+        receipt=approval["receipt"],
+        route="video",
+        idempotency_key="worker-media-e2e",
     )
     assert created is True
 
