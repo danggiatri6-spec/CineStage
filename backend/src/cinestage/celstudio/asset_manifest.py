@@ -208,8 +208,14 @@ def verify_celstudio_asset_manifest(
             "celstudio.manifest_script_drift", "error", None, None,
             "CelStudio native asset library index differs from the manifest snapshot.",
         ),)
-    assets = {asset.asset_id: asset for asset in bible.assets}
     root = Path(project_root).expanduser().resolve()
+    mappings = tuple(
+        CelStudioAssetMapping(asset_id=pin.asset_id, target_id=pin.target_id)
+        for pin in manifest.pins
+    )
+    audit = audit_celstudio_asset_mappings(bible, root, script, mappings)
+    findings.extend(audit.findings)
+    assets = {asset.asset_id: asset for asset in bible.assets}
     for pin in manifest.pins:
         asset = assets.get(pin.asset_id)
         if asset is None:
