@@ -200,3 +200,39 @@ def test_manifest_ignores_unrelated_film_timing_changes(tmp_path):
     )
     changed_script = {**script, "fps": 30, "shots": [{"id": "new-shot"}]}
     assert verify_celstudio_asset_manifest(manifest, bible, tmp_path, changed_script) == ()
+
+
+def test_manifest_rejects_duplicate_native_target_pins(tmp_path):
+    from cinestage.celstudio.asset_manifest import CelStudioAssetPin
+
+    script, target = _project(tmp_path)
+    manifest = build_celstudio_asset_manifest(
+        _bible(), tmp_path, script, [CelStudioAssetMapping("asset-1", target)]
+    )
+    original = manifest.pins[0]
+    duplicate = CelStudioAssetPin(
+        asset_id="asset-2", asset_version_id="v1", asset_kind="character",
+        target_id=original.target_id, native_path=original.native_path,
+        native_sha256=original.native_sha256,
+    )
+    with pytest.raises(ValueError, match="native target may be pinned only once"):
+        CelStudioAssetManifest(
+            schema_version=1, project_id=manifest.project_id,
+            bible_id=manifest.bible_id, bible_revision=manifest.bible_revision,
+            celstudio_asset_index_sha256=manifest.celstudio_asset_index_sha256,
+            pins=(original, duplicate),
+        )
+
+
+def test_manifest_rejects_reference_image_only_asset_kinds():
+    from cinestage.celstudio.asset_manifest import CelStudioAssetPin
+
+    with pytest.raises(ValueError, match="kind is not supported"):
+        CelStudioAssetManifest(
+            schema_version=1, project_id="project-1", bible_id="bible-1",
+            bible_revision=1, celstudio_asset_index_sha256="a" * 64,
+            pins=(CelStudioAssetPin(
+                asset_id="wardrobe", asset_version_id="v1", asset_kind="wardrobe",
+                target_id="wardrobe-1", native_path=None, native_sha256="b" * 64,
+            ),),
+        )
