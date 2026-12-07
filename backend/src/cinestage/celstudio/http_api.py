@@ -176,6 +176,62 @@ def save_series_episode(series_id: str, episode_id: str, payload: SaveNativeEpis
         raise _translate(exc) from exc
 
 
+@series_router.get("/{series_id}/library")
+def catalogue_series_library(
+    series_id: str, request: Request, q: str = "", kind: str | None = None,
+    used: bool | None = None, episode: str | None = None,
+    limit: int = 200, offset: int = 0,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    adapter, root = _series(request, series_id, principal)
+    try:
+        return adapter.series_library_catalogue(
+            root, q=q, kind=kind, used=used, episode=episode, limit=limit, offset=offset
+        )
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@series_router.get("/{series_id}/library/usage")
+def get_series_library_usage(
+    series_id: str, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    adapter, root = _series(request, series_id, principal)
+    try:
+        return {"usage": adapter.series_library_usage(root)}
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@series_router.get("/{series_id}/library/validate")
+def validate_series_library(
+    series_id: str, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    adapter, root = _series(request, series_id, principal)
+    try:
+        errors = adapter.validate_series_library(root)
+        return {"valid": not errors, "errors": [
+            {"path": getattr(error, "path", ""), "message": str(error)} for error in errors
+        ]}
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@series_router.get("/{series_id}/library/{kind}/{asset_id}/usage")
+def get_series_asset_usage(
+    series_id: str, kind: str, asset_id: str, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    adapter, root = _series(request, series_id, principal)
+    try:
+        return {"kind": kind, "asset_id": asset_id,
+                "usage": adapter.series_asset_usage(root, kind, asset_id)}
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
 def _adapter(request: Request):
     adapter = getattr(request.app.state, "celstudio_adapter", None)
     projects = getattr(request.app.state, "celstudio_projects", None)
