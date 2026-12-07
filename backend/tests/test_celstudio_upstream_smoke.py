@@ -127,7 +127,7 @@ def test_pinned_upstream_series_episode_round_trip(tmp_path, real_celstudio_proj
         adapter.load_episode(series_root, "../outside")
 
 
-def test_pinned_upstream_series_library_catalogue_and_usage(tmp_path):
+def test_pinned_upstream_series_library_catalogue_and_usage(tmp_path, real_celstudio_project):
     from celstudio.v2 import project
     from cinestage.celstudio.native import NativeCelStudioAdapter
 
