@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 from cinestage.assets.bible import AssetBible, AssetKind, AssetRecord, AssetVersion
 from cinestage.execution.principal import ExecutionPrincipal
 from cinestage.celstudio.http_api import router
+from cinestage.celstudio.asset_sync import CelStudioAssetMapping
+from cinestage.celstudio.asset_manifest import build_celstudio_asset_manifest
 
 
 class FakeAdapter:
@@ -184,3 +186,36 @@ def test_asset_manifest_api_requires_asset_read_scope(tmp_path):
         "bible_id": "bible-1", "mappings": []
     })
     assert response.status_code == 403
+
+
+
+def test_verified_director_preview_blocks_native_asset_drift(tmp_path):
+    client, bible = _manifest_client(tmp_path)
+    script = {
+        "characters": {"mina": "characters/mina.json"}, "sets": {}, "props": {},
+    }
+    manifest = build_celstudio_asset_manifest(
+        bible, tmp_path, script, [CelStudioAssetMapping("asset-1", "mina")]
+    )
+    (tmp_path / "characters" / "mina.json").write_text(
+        '{"parts":{"head":{}},"rig":{"arms":{}}}', encoding="utf-8"
+    )
+    payload = {
+        "bible_id": "bible-1",
+        "asset_manifest": manifest.to_dict(),
+        "director_plan": {},
+        "set_name": "room",
+        "character_by_actor": {},
+        "projection": {
+            "pixels_per_meter": 100, "origin_x": 640, "ground_y": 600,
+            "screen_right_axis": "x", "depth_axis": "z",
+        },
+    }
+    response = client.post(
+        "/api/v1/celstudio/projects/demo/director-preview-verified", json=payload
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["preview_blocked"] is True
+    assert body["saved"] is False
+    assert body["findings"][0]["code"] == "celstudio.manifest_native_drift"
