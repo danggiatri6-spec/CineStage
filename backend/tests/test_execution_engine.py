@@ -616,3 +616,89 @@ def test_receipt_store_rejects_partial_scope_and_invalid_cost(tmp_path):
     with pytest.raises(ValueError, match="finite and non-negative"):
         store.issue_authorization_receipt(**(base | {"estimated_cost": float("nan")}),
             tenant_id="tenant", project_id="project")
+
+
+def test_asset_reference_media_is_resolved_only_at_provider_submission(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from cinestage.execution.media_resolver import ProviderMediaReference
+
+    class Resolver:
+        def __init__(self):
+            self.calls = []
+        def resolve(self, **kwargs):
+            self.calls.append(kwargs)
+            return ProviderMediaReference(
+                reference_id=kwargs["reference_id"],
+                uri="https://media.example.test/short-lived/object?token=temporary",
+                mime_type="image/png", content_sha256="a" * 64,
+                expires_at=datetime.now(timezone.utc) + timedelta(minutes=5))
+
+    plan = compiled_plan()
+    package = plan["routes"][0]["prompt_package"]
+    package.update({
+        "asset_snapshot_id": "bible:r7", "asset_snapshot_version": "7",
+        "asset_snapshot_sha256": "f" * 64,
+        "asset_bindings": [{"entity_id": "hero", "reference_images": ["ref-123"]}],
+    })
+    resolver = Resolver()
+    provider = MockGenerationProvider()
+    store = JobStore(tmp_path / "asset-media.sqlite")
+    service = ExecutionService(store, {"mock": provider}, media_resolver=resolver)
+    job, created = authorized_create(service, plan, "asset-media-job")
+    assert created
+    assert job.input_snapshot["asset_context"] == {
+        "tenant_id": "test-tenant", "project_id": "test-project"}
+    assert "resolved_media" not in job.input_snapshot["prompt_package"]
+
+    done = service.run_one("media-worker")
+    assert done.status == JobStatus.SUCCEEDED
+    submitted = provider.submissions["asset-media-job"]["prompt_package"]
+    assert submitted["resolved_media"][0]["reference_id"] == "ref-123"
+    assert submitted["resolved_media"][0]["uri"].startswith("https://")
+    assert resolver.calls[0]["tenant_id"] == "test-tenant"
+    assert resolver.calls[0]["project_id"] == "test-project"
+    assert resolver.calls[0]["asset_snapshot_id"] == "bible:r7"
+
+
+def test_asset_reference_requires_resolver_before_authorization(tmp_path):
+    plan = compiled_plan()
+    plan["routes"][0]["prompt_package"]["asset_bindings"] = [
+        {"entity_id": "hero", "reference_images": ["ref-123"]}]
+    service = ExecutionService(JobStore(tmp_path / "missing-resolver.sqlite"),
+                               {"mock": MockGenerationProvider()})
+    from types import SimpleNamespace
+
+    class ApprovedRevisionStore:
+        record = SimpleNamespace(revision_id="test-approved-revision", status="approved",
+            content_sha256="c" * 64, content={})
+        def get_revision(self, revision_id): return self.record
+        def verify_integrity(self, revision_id): return True
+
+    with pytest.raises(ExecutionRejectedError, match="media resolver"):
+        service.issue_authorization(plan, revision_store=ApprovedRevisionStore(),
+            revision_id="test-approved-revision", principal=test_principal(), route="video")
+
+
+def test_asset_reference_rejects_non_https_provider_media(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from cinestage.execution.media_resolver import ProviderMediaReference
+
+    class Resolver:
+        def resolve(self, **kwargs):
+            return ProviderMediaReference(
+                reference_id=kwargs["reference_id"], uri="http://unsafe.example.test/image",
+                mime_type="image/png", content_sha256="a" * 64,
+                expires_at=datetime.now(timezone.utc) + timedelta(minutes=5))
+
+    plan = compiled_plan()
+    plan["routes"][0]["prompt_package"].update({
+        "asset_snapshot_id": "bible:r1", "asset_snapshot_version": "1",
+        "asset_bindings": [{"entity_id": "hero", "reference_images": ["ref-unsafe"]}],
+    })
+    service = ExecutionService(JobStore(tmp_path / "unsafe-media.sqlite"),
+        {"mock": MockGenerationProvider()}, media_resolver=Resolver())
+    job, _ = authorized_create(service, plan, "unsafe-media-job")
+    failed = service.run_one("unsafe-worker")
+    assert failed.status == JobStatus.FAILED
+    assert "HTTPS URL" in failed.error
+    assert job.input_snapshot["prompt_package"].get("resolved_media") is None
