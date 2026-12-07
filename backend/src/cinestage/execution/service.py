@@ -184,6 +184,7 @@ class ExecutionService:
         snapshot = {"execution_plan": execution_plan, "route": route,
                     "prompt_package": package, "director_revision_id": revision.revision_id,
                     "director_revision_sha256": revision.content_sha256,
+                    "celstudio_asset_manifest": execution_plan.get("_cinestage_asset_manifest"),
                     "asset_context": {"tenant_id": principal.tenant_id,
                                       "project_id": principal.project_id}}
         return self.store.create_job_with_receipt(
