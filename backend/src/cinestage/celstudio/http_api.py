@@ -34,6 +34,11 @@ class DirectorPreviewRequest(BaseModel):
     expression_duration: float = 0.28
 
 
+class VerifiedDirectorPreviewRequest(DirectorPreviewRequest):
+    bible_id: str = Field(min_length=1)
+    asset_manifest: dict[str, Any]
+
+
 class SaveNativeProjectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     script: dict[str, Any]
@@ -235,6 +240,57 @@ def preview_director_plan(project_id: str, payload: DirectorPreviewRequest, requ
         native_diagnostics = adapter.validate(root, result.script)
         return {"script": result.script, "findings": list(result.findings),
                 "native_validation": native_diagnostics, "native_valid": not native_diagnostics, "saved": False}
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+
+@router.post("/{project_id}/director-preview-verified")
+def preview_director_plan_with_asset_pins(
+    project_id: str, payload: VerifiedDirectorPreviewRequest, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Refuse native preview unless Asset Bible and CelStudio asset pins still match."""
+    adapter, projects = _adapter(request)
+    bible = _authorized_asset_bible(request, project_id, payload.bible_id, principal)
+    try:
+        root = _project(adapter, projects, project_id)
+        base = adapter.load(root).script
+        manifest = CelStudioAssetManifest.from_dict(payload.asset_manifest)
+        findings = verify_celstudio_asset_manifest(manifest, bible, root, base)
+        native_diagnostics = adapter.validate(root, base)
+        if native_diagnostics:
+            from .asset_sync import CelStudioAssetFinding
+            findings = findings + (CelStudioAssetFinding(
+                "celstudio.native_project_validation_failed", "error", None, None,
+                f"Native CelStudio compiler reported {len(native_diagnostics)} project diagnostic(s).",
+            ),)
+        if findings:
+            return {
+                "saved": False, "preview_blocked": True,
+                "findings": [
+                    {"code": f.code, "severity": f.severity, "asset_id": f.asset_id,
+                     "target_id": f.target_id, "message": f.message}
+                    for f in findings
+                ],
+            }
+        mapping = CelStudioDirectorMapping(
+            set_name=payload.set_name,
+            character_by_actor=payload.character_by_actor,
+            projection=CelStudioProjection(**payload.projection),
+            default_scale=payload.default_scale,
+            look_duration=payload.look_duration,
+            expression_duration=payload.expression_duration,
+        )
+        result = compile_director_to_celstudio_script(
+            payload.director_plan, base, mapping, native_adapter=adapter, project_root=root
+        )
+        diagnostics = adapter.validate(root, result.script)
+        return {
+            "script": result.script, "findings": list(result.findings),
+            "native_validation": diagnostics, "native_valid": not diagnostics,
+            "saved": False, "preview_blocked": False,
+        }
     except Exception as exc:
         raise _translate(exc) from exc
 
