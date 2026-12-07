@@ -43,6 +43,9 @@ def configure_celstudio_projects(app: FastAPI, projects: Mapping[str, str | Path
 
 def configure_asset_services(
     app: FastAPI, *, repository: AssetBibleRepository, media_store: AssetMediaStore,
+    provider_media_public_base_url: str | None = None,
+    provider_media_signing_secret: bytes | None = None,
+    provider_media_ttl_seconds: int = 300,
 ) -> None:
     """Install trusted asset persistence and media adapters during server bootstrap.
 
@@ -50,8 +53,19 @@ def configure_asset_services(
     require a trusted ExecutionPrincipal and explicit asset scopes.
     """
     from cinestage.assets.service import AssetMediaService
+    from cinestage.assets.signed_media import SignedAssetMediaResolver
+    if (provider_media_public_base_url is None) != (provider_media_signing_secret is None):
+        raise ValueError("provider media public URL and signing secret must be configured together")
     app.state.asset_bible_repository = repository
     app.state.asset_media_service = AssetMediaService(media_store)
+    app.state.provider_media_resolver = (
+        SignedAssetMediaResolver(
+            repository=repository, media_store=media_store,
+            public_base_url=provider_media_public_base_url,
+            signing_secret=provider_media_signing_secret,
+            ttl_seconds=provider_media_ttl_seconds,
+        ) if provider_media_public_base_url is not None else None
+    )
 
 
 def create_app() -> FastAPI:
@@ -60,6 +74,7 @@ def create_app() -> FastAPI:
     app.state.celstudio_adapter = None
     app.state.asset_bible_repository = None
     app.state.asset_media_service = None
+    app.state.provider_media_resolver = None
     app.state.execution_authenticator = None
 
     @app.get("/health")
