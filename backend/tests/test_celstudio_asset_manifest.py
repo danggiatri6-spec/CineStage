@@ -90,7 +90,7 @@ def test_manifest_detects_inline_prop_definition_drift(tmp_path):
     )
     script["props"]["cup"]["parts"].append({"name": "base"})
     findings = verify_celstudio_asset_manifest(manifest, bible, tmp_path, script)
-    assert [item.code for item in findings] == ["celstudio.manifest_native_drift"]
+    assert [item.code for item in findings] == ["celstudio.manifest_script_drift"]
 
 
 def test_manifest_rejects_incompatible_mapping_before_pinning(tmp_path):
