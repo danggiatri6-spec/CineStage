@@ -17,7 +17,7 @@ from .asset_manifest import (
     validate_director_targets_against_manifest,
 )
 from .asset_sync import CelStudioAssetMapping
-
+from .manifest_repository import (\n    CelStudioAssetManifestConflictError, CelStudioAssetManifestNotFoundError,\n)\n
 from .director_bridge import CelStudioDirectorMapping, CelStudioProjection, compile_director_to_celstudio_script
 from .native import NativeCelStudioUnavailable, NativeCelStudioRenderError
 
@@ -167,6 +167,74 @@ def verify_asset_manifest(
         }
     except Exception as exc:
         raise _translate(exc) from exc
+
+@router.post("/{project_id}/asset-manifest/save")
+def save_asset_manifest(
+    project_id: str, payload: AssetManifestSaveRequest, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Persist a verified manifest as a new immutable repository revision."""
+    adapter, projects = _adapter(request)
+    if principal.project_id != project_id:
+        raise HTTPException(status_code=403, detail="CelStudio project is outside the authenticated project scope")
+    if "assets:write" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required asset scope: assets:write")
+    repository = getattr(request.app.state, "celstudio_asset_manifest_repository", None)
+    if repository is None:
+        raise HTTPException(status_code=503, detail="CelStudio asset manifest repository is not configured")
+    bible = _authorized_asset_bible(request, project_id, payload.bible_id, principal)
+    try:
+        root = _project(adapter, projects, project_id)
+        script = adapter.load(root).script
+        manifest = CelStudioAssetManifest.from_dict(payload.manifest)
+        findings = verify_celstudio_asset_manifest(manifest, bible, root, script)
+        diagnostics = adapter.validate(root, script)
+        if diagnostics:
+            from .asset_sync import CelStudioAssetFinding
+            findings = findings + (CelStudioAssetFinding(
+                "celstudio.native_project_validation_failed", "error", None, None,
+                f"Native CelStudio compiler reported {len(diagnostics)} project diagnostic(s).",
+            ),)
+        if findings:
+            return {"saved": False, "valid": False, "findings": [
+                {"code": f.code, "severity": f.severity, "asset_id": f.asset_id,
+                 "target_id": f.target_id, "message": f.message} for f in findings
+            ]}
+        stored = repository.save(
+            manifest, tenant_id=principal.tenant_id, project_id=principal.project_id,
+            celstudio_project_id=project_id, expected_revision=payload.expected_revision,
+        )
+        return {"saved": True, "repository_revision": stored.repository_revision,
+                "manifest": stored.manifest.to_dict()}
+    except CelStudioAssetManifestConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@router.get("/{project_id}/asset-manifest")
+def get_asset_manifest(
+    project_id: str, request: Request, revision: int | None = None,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Load current or historical manifest within the authenticated project scope."""
+    if principal.project_id != project_id:
+        raise HTTPException(status_code=403, detail="CelStudio project is outside the authenticated project scope")
+    if "assets:read" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required asset scope: assets:read")
+    repository = getattr(request.app.state, "celstudio_asset_manifest_repository", None)
+    if repository is None:
+        raise HTTPException(status_code=503, detail="CelStudio asset manifest repository is not configured")
+    try:
+        stored = repository.get(
+            tenant_id=principal.tenant_id, project_id=principal.project_id,
+            celstudio_project_id=project_id, revision=revision,
+        )
+        return {"repository_revision": stored.repository_revision,
+                "manifest": stored.manifest.to_dict()}
+    except CelStudioAssetManifestNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="CelStudio asset manifest revision not found") from exc
+
 
 @router.get("/{project_id}")
 def load_project(project_id: str, request: Request):
