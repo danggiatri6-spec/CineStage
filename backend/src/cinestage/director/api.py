@@ -66,6 +66,12 @@ def configure_asset_services(
             ttl_seconds=provider_media_ttl_seconds,
         ) if provider_media_public_base_url is not None else None
     )
+    # If execution services were installed first, wire the exact same resolver
+    # into the worker-facing service. A worker process must configure its own
+    # resolver with the same repository, media store, public origin, and secret.
+    execution_service = getattr(app.state, "execution_service", None)
+    if execution_service is not None:
+        execution_service.media_resolver = app.state.provider_media_resolver
 
 
 def create_app() -> FastAPI:
