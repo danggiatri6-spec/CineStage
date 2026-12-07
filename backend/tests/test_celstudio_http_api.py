@@ -219,3 +219,34 @@ def test_verified_director_preview_blocks_native_asset_drift(tmp_path):
     assert body["preview_blocked"] is True
     assert body["saved"] is False
     assert body["findings"][0]["code"] == "celstudio.manifest_native_drift"
+
+
+
+def test_verified_director_preview_rejects_unpinned_set_and_character(tmp_path):
+    client, bible = _manifest_client(tmp_path)
+    script = {"characters": {"mina": "characters/mina.json"}, "sets": {}, "props": {}}
+    manifest = build_celstudio_asset_manifest(
+        bible, tmp_path, script, [CelStudioAssetMapping("asset-1", "mina")]
+    )
+    payload = {
+        "bible_id": "bible-1",
+        "asset_manifest": manifest.to_dict(),
+        "director_plan": {},
+        "set_name": "unmapped-room",
+        "character_by_actor": {"alice": "unmapped-rig"},
+        "projection": {
+            "pixels_per_meter": 100, "origin_x": 640, "ground_y": 600,
+            "screen_right_axis": "x", "depth_axis": "z",
+        },
+    }
+    response = client.post(
+        "/api/v1/celstudio/projects/demo/director-preview-verified", json=payload
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["preview_blocked"] is True
+    assert body["saved"] is False
+    assert {item["code"] for item in body["findings"]} >= {
+        "celstudio.manifest_unpinned_environment",
+        "celstudio.manifest_unpinned_character",
+    }
