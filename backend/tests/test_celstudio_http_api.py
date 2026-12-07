@@ -339,6 +339,11 @@ class FakeSeriesAdapter(FakeAdapter):
         return {"script": {"id": episode_id, "title": title}, "stored_script": {"id": episode_id, "title": title}, "revision": 1}
     def load_episode(self, root, episode_id):
         return {"script": {"id": episode_id, "fps": 24}, "stored_script": {"id": episode_id}, "revision": 2}
+    def compile_episode_timeline(self, root, episode_id):
+        return {"episode_id": episode_id, "revision": 3, "fps": 24, "width": 1920,
+                "height": 1080, "duration": 6.0,
+                "shots": [{"id": "shot-1", "duration": 6.0, "actors": [], "camera": {}}],
+                "film": {"schema_version": 2, "shots": [{"id": "shot-1", "duration": 6.0}]}}
     def validate_series_library(self, root):
         return []
     def series_library_catalogue(self, root, **kwargs):
@@ -447,3 +452,21 @@ def test_series_library_routes_require_read_scope(tmp_path):
     base = "/api/v1/celstudio/series/demo/library"
     assert client.get(base).status_code == 403
     assert client.get(base + "/usage").status_code == 403
+
+
+def test_series_episode_native_timeline_endpoint(tmp_path):
+    client = make_series_client(tmp_path)
+    response = client.get("/api/v1/celstudio/series/demo/episodes/ep-01/timeline")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["episode_id"] == "ep-01"
+    assert payload["revision"] == 3
+    assert payload["fps"] == 24
+    assert payload["shots"][0]["id"] == "shot-1"
+    assert payload["film"]["schema_version"] == 2
+
+
+def test_series_episode_timeline_requires_read_scope(tmp_path):
+    client = make_series_client(tmp_path, scopes=frozenset())
+    response = client.get("/api/v1/celstudio/series/demo/episodes/ep-01/timeline")
+    assert response.status_code == 403
