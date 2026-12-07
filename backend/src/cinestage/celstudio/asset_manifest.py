@@ -48,9 +48,22 @@ class CelStudioAssetManifest:
         asset_ids = [pin.asset_id for pin in self.pins]
         if len(asset_ids) != len(set(asset_ids)):
             raise ValueError("manifest asset pins must be unique")
+        native_targets = [(pin.asset_kind, pin.target_id) for pin in self.pins]
+        if len(native_targets) != len(set(native_targets)):
+            raise ValueError("a CelStudio native target may be pinned only once per asset kind")
         for pin in self.pins:
-            if not pin.asset_version_id or not pin.target_id:
-                raise ValueError("asset pin version and target are required")
+            if not all(isinstance(value, str) and value.strip() for value in (
+                pin.asset_id, pin.asset_version_id, pin.target_id, pin.asset_kind
+            )):
+                raise ValueError("asset pin identity, version, kind and target are required")
+            if pin.asset_kind not in {"character", "environment", "prop"}:
+                raise ValueError("asset pin kind is not supported by native CelStudio")
+            if pin.asset_kind in {"character", "environment"} and (
+                not isinstance(pin.native_path, str) or not pin.native_path.strip()
+            ):
+                raise ValueError("file-backed native asset pins require a relative path")
+            if pin.asset_kind == "prop" and pin.native_path is not None:
+                raise ValueError("inline prop pins must not contain a filesystem path")
             if len(pin.native_sha256) != 64 or any(c not in "0123456789abcdef" for c in pin.native_sha256):
                 raise ValueError("asset pin native_sha256 must be a lowercase SHA-256 digest")
 
