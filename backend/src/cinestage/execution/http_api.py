@@ -22,6 +22,7 @@ class AuthorizationRequest(BaseModel):
     revision_id: str = Field(min_length=1)
     route: str = Field(min_length=1)
     ttl_seconds: int = Field(default=300, ge=1, le=900)
+    asset_manifest_revision: int | None = Field(default=None, ge=1)
 
 
 class CreateJobRequest(BaseModel):
@@ -32,6 +33,7 @@ class CreateJobRequest(BaseModel):
     route: str = Field(min_length=1)
     idempotency_key: str = Field(min_length=1)
     max_attempts: int = Field(default=3, ge=1, le=10)
+    asset_manifest_revision: int | None = Field(default=None, ge=1)
 
 
 def _dependencies(request: Request):
@@ -45,6 +47,26 @@ def _dependencies(request: Request):
         service.media_resolver = media_resolver
     return service, revisions
 
+
+
+def _bind_asset_manifest(request: Request, plan: dict[str, Any], principal: ExecutionPrincipal, revision: int | None):
+    if revision is None:
+        return plan
+    repository = getattr(request.app.state, "celstudio_asset_manifest_repository", None)
+    if repository is None:
+        raise HTTPException(status_code=503, detail="CelStudio asset manifest repository is not configured")
+    if "assets:read" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required asset scope: assets:read")
+    from cinestage.celstudio.manifest_repository import CelStudioAssetManifestNotFoundError
+    try:
+        stored = repository.get(tenant_id=principal.tenant_id, project_id=principal.project_id,
+            celstudio_project_id=principal.project_id, revision=revision)
+    except CelStudioAssetManifestNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="CelStudio asset manifest revision not found") from exc
+    bound = dict(plan)
+    bound["_cinestage_asset_manifest"] = {"repository_revision": stored.repository_revision,
+        "manifest": stored.manifest.to_dict()}
+    return bound
 
 def _translate(exc: Exception) -> HTTPException:
     if isinstance(exc, AuthorizationError):
@@ -63,7 +85,8 @@ def issue_authorization(payload: AuthorizationRequest, request: Request,
         principal: ExecutionPrincipal = Depends(require_execution_principal)):
     service, revisions = _dependencies(request)
     try:
-        return service.issue_authorization(payload.execution_plan,
+        execution_plan = _bind_asset_manifest(request, payload.execution_plan, principal, payload.asset_manifest_revision)
+        return service.issue_authorization(execution_plan,
             revision_store=revisions, revision_id=payload.revision_id,
             route=payload.route, ttl_seconds=payload.ttl_seconds, principal=principal)
     except (AuthorizationError, ExecutionRejectedError, JobConflictError, JobNotFoundError) as exc:
@@ -75,7 +98,8 @@ def create_job(payload: CreateJobRequest, request: Request,
         principal: ExecutionPrincipal = Depends(require_execution_principal)):
     service, revisions = _dependencies(request)
     try:
-        job, created = service.create_authorized_job(payload.execution_plan,
+        execution_plan = _bind_asset_manifest(request, payload.execution_plan, principal, payload.asset_manifest_revision)
+        job, created = service.create_authorized_job(execution_plan,
             revision_store=revisions, revision_id=payload.revision_id,
             principal=principal, receipt=payload.receipt, route=payload.route,
             idempotency_key=payload.idempotency_key, max_attempts=payload.max_attempts)
