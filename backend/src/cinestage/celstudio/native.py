@@ -219,6 +219,21 @@ class NativeCelStudioAdapter:
             raise FileNotFoundError(f"Invalid CelStudio Episode directory: {episode_id}")
         return episode
 
+    def compile_episode_timeline(self, root, episode_id):
+        """Compile the effective Episode script through CelStudio for native Stage timeline inspection."""
+        path = self._episode_root(root, episode_id)
+        loaded = self.load_episode(root, episode_id)
+        compiler = getattr(self._project, "compile_script", None)
+        if not callable(compiler):
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no compile_script API")
+        film = compiler(loaded["script"], path)
+        if not isinstance(film, dict) or not isinstance(film.get("shots"), list):
+            raise TypeError("CelStudio compile_script() returned an invalid timeline film")
+        return {"episode_id": episode_id, "revision": loaded["revision"], "fps": film.get("fps"),
+                "width": film.get("width"), "height": film.get("height"),
+                "duration": sum(float(s.get("duration", 0)) for s in film["shots"] if isinstance(s, dict)),
+                "shots": film["shots"], "film": film}
+
     def load_episode(self, root, episode_id):
         path = self._episode_root(root, episode_id)
         result = self.load(path)
