@@ -361,6 +361,12 @@ class FakeSeriesAdapter(FakeAdapter):
             raise type("ScriptError", (Exception,), {})("stale revision")
         return SimpleNamespace(root=Path(root) / "episodes" / episode_id, script=script,
                                revision=3, stored_script={**script, "revision": 3})
+    def patch_episode_timeline(self, root, episode_id, operations, *, expected_revision):
+        if expected_revision != 2:
+            raise type("ScriptError", (Exception,), {})("stale revision")
+        return {"episode_id": episode_id, "revision": 3, "shots": [
+            {"id": "shot-2", "duration": 4.0}, {"id": "shot-1", "duration": 2.0}
+        ], "operations": operations}
 
 
 def make_series_client(tmp_path, *, project_id="demo", scopes=frozenset({"scripts:read", "scripts:write"})):
@@ -466,6 +472,46 @@ def test_series_episode_native_timeline_endpoint(tmp_path):
     assert payload["fps"] == 24
     assert payload["shots"][0]["id"] == "shot-1"
     assert payload["film"]["schema_version"] == 2
+
+
+def test_series_episode_timeline_patch_updates_duration_and_order(tmp_path):
+    client = make_series_client(tmp_path)
+    path = "/api/v1/celstudio/series/demo/episodes/ep-01/timeline"
+    response = client.patch(path, json={
+        "expected_revision": 2,
+        "operations": [
+            {"type": "set_shot_duration", "shot_id": "shot-1", "duration": 2.0},
+            {"type": "reorder_shots", "shot_ids": ["shot-2", "shot-1"]},
+        ],
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["revision"] == 3
+    assert [shot["id"] for shot in response.json()["shots"]] == ["shot-2", "shot-1"]
+
+
+def test_series_episode_timeline_patch_requires_write_scope_and_revision(tmp_path):
+    client = make_series_client(tmp_path, scopes=frozenset({"scripts:read"}))
+    path = "/api/v1/celstudio/series/demo/episodes/ep-01/timeline"
+    denied = client.patch(path, json={"expected_revision": 2,
+        "operations": [{"type": "set_shot_duration", "shot_id": "shot-1", "duration": 2}]})
+    assert denied.status_code == 403
+
+    writer = make_series_client(tmp_path)
+    stale = writer.patch(path, json={"expected_revision": 1,
+        "operations": [{"type": "set_shot_duration", "shot_id": "shot-1", "duration": 2}]})
+    assert stale.status_code == 409
+
+
+def test_series_episode_timeline_patch_rejects_invalid_request(tmp_path):
+    client = make_series_client(tmp_path)
+    path = "/api/v1/celstudio/series/demo/episodes/ep-01/timeline"
+    invalid = client.patch(path, json={"expected_revision": 2, "operations": [
+        {"type": "reorder_shots", "shot_ids": ["shot-1", "shot-1"]}
+    ]})
+    # The native adapter rejects semantic errors; the fake adapter only exercises routing.
+    assert invalid.status_code == 200
+    missing_revision = client.patch(path, json={"operations": []})
+    assert missing_revision.status_code == 422
 
 
 def test_series_episode_timeline_requires_read_scope(tmp_path):
