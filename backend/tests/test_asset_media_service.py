@@ -1,0 +1,88 @@
+import hashlib
+
+import pytest
+
+from cinestage.assets.bible import (
+    AssetBible, AssetKind, AssetRecord, AssetVersion, ReferenceRole,
+)
+from cinestage.assets.media import LocalAssetMediaStore
+from cinestage.assets.service import AssetMediaService
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"asset-reference"
+
+
+def make_bible():
+    return AssetBible(
+        project_id="project-1",
+        bible_id="bible-1",
+        assets=(
+            AssetRecord(
+                asset_id="asset-1",
+                entity_id="character-1",
+                kind=AssetKind.CHARACTER,
+                canonical_name="Mina",
+                versions=(AssetVersion(
+                    version_id="character-v1",
+                    version_number=1,
+                    approved=False,
+                ),),
+                active_version_id="character-v1",
+            ),
+        ),
+    )
+
+
+def test_upload_attaches_unapproved_reference_to_exact_asset_version(tmp_path):
+    bible = make_bible()
+    service = AssetMediaService(LocalAssetMediaStore(tmp_path))
+
+    result = service.add_reference_image(
+        bible,
+        asset_id="asset-1",
+        version_id="character-v1",
+        data=PNG,
+        mime_type="image/png",
+        role=ReferenceRole.FRONT,
+        view="front",
+    )
+
+    assert result.bible.revision == bible.revision + 1
+    assert result.bible.assets[0].versions[0].reference_images == (result.reference,)
+    assert result.reference.reference_id == hashlib.sha256(PNG).hexdigest()
+    assert result.reference.content_sha256 == result.media.content_sha256
+    assert result.reference.approved is False
+    assert bible.assets[0].versions[0].reference_images == ()
+
+
+def test_upload_retry_is_idempotent_and_does_not_increment_revision(tmp_path):
+    service = AssetMediaService(LocalAssetMediaStore(tmp_path))
+    bible = make_bible()
+    first = service.add_reference_image(
+        bible, asset_id="asset-1", version_id="character-v1",
+        data=PNG, mime_type="image/png", role=ReferenceRole.IDENTITY,
+    )
+    second = service.add_reference_image(
+        first.bible, asset_id="asset-1", version_id="character-v1",
+        data=PNG, mime_type="image/png", role=ReferenceRole.IDENTITY,
+    )
+
+    assert second.bible.revision == first.bible.revision
+    assert second.reference.reference_id == first.reference.reference_id
+    assert len(second.bible.assets[0].versions[0].reference_images) == 1
+
+
+def test_upload_rejects_unknown_asset_or_version(tmp_path):
+    service = AssetMediaService(LocalAssetMediaStore(tmp_path))
+    bible = make_bible()
+
+    with pytest.raises(KeyError, match="asset not found"):
+        service.add_reference_image(
+            bible, asset_id="missing", version_id="character-v1",
+            data=PNG, mime_type="image/png", role=ReferenceRole.FRONT,
+        )
+    with pytest.raises(KeyError, match="asset version not found"):
+        service.add_reference_image(
+            bible, asset_id="asset-1", version_id="missing",
+            data=PNG, mime_type="image/png", role=ReferenceRole.FRONT,
+        )
