@@ -50,8 +50,11 @@ def _dependencies(request: Request):
 
 
 def _bind_asset_manifest(request: Request, plan: dict[str, Any], principal: ExecutionPrincipal, revision: int | None):
+    bound = dict(plan)
+    # Never trust a client-supplied reserved field, even when pinning is omitted.
+    bound.pop("_cinestage_asset_manifest", None)
     if revision is None:
-        return plan
+        return bound
     repository = getattr(request.app.state, "celstudio_asset_manifest_repository", None)
     if repository is None:
         raise HTTPException(status_code=503, detail="CelStudio asset manifest repository is not configured")
@@ -63,7 +66,6 @@ def _bind_asset_manifest(request: Request, plan: dict[str, Any], principal: Exec
             celstudio_project_id=principal.project_id, revision=revision)
     except CelStudioAssetManifestNotFoundError as exc:
         raise HTTPException(status_code=404, detail="CelStudio asset manifest revision not found") from exc
-    bound = dict(plan)
     bound["_cinestage_asset_manifest"] = {"repository_revision": stored.repository_revision,
         "manifest": stored.manifest.to_dict()}
     return bound
