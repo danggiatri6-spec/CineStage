@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/scorpile/CartoonAI.git",
+  "commit": "ebda4deae5753768e5b42136981799b6fcdbf466",
+  "license": "MIT",
+  "license_notice": "Copyright (c) 2026 Cel Studio contributors",
+  "runtime_requirements": "requirements.txt",
+  "python_package": false
+}
