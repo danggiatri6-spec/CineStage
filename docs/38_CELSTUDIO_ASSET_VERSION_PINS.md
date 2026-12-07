@@ -45,3 +45,22 @@ project-scoped repository and require successful verification before native
 stage preview or generation. The existing local JSON Asset Bible repository
 remains single-process development storage; production multi-worker use needs
 a transactional repository.
+
+
+## Authenticated API
+
+The CelStudio project router exposes two optional integration endpoints:
+
+- `POST /api/v1/celstudio/projects/{project_id}/asset-manifest`
+  accepts `bible_id` and explicit `[{asset_id,target_id}]` mappings, then
+  returns a portable manifest. It does not persist or modify either asset
+  system.
+- `POST /api/v1/celstudio/projects/{project_id}/asset-manifest/verify`
+  accepts `bible_id` and a submitted manifest, then checks pins and native
+  CelStudio compiler diagnostics.
+
+Both endpoints require the configured trusted execution authenticator,
+`assets:read`, and exact equality between the authenticated project ID and
+the configured CelStudio project ID. The Asset Bible is loaded from the
+tenant/project-scoped repository; request bodies cannot provide filesystem
+paths. Missing repository/runtime configuration fails closed.
