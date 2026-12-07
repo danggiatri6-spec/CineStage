@@ -258,6 +258,10 @@ def preview_director_plan_with_asset_pins(
         base = adapter.load(root).script
         manifest = CelStudioAssetManifest.from_dict(payload.asset_manifest)
         findings = verify_celstudio_asset_manifest(manifest, bible, root, base)
+        findings = findings + validate_director_targets_against_manifest(
+            manifest, set_name=payload.set_name,
+            character_by_actor=payload.character_by_actor,
+        )
         native_diagnostics = adapter.validate(root, base)
         if native_diagnostics:
             from .asset_sync import CelStudioAssetFinding
