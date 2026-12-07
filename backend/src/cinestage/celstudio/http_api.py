@@ -85,6 +85,12 @@ class SaveNativeEpisodeRequest(BaseModel):
     expected_revision: int = Field(ge=0)
 
 
+class PatchNativeEpisodeTimelineRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=0)
+    operations: list[dict[str, Any]] = Field(min_length=1, max_length=200)
+
+
 def _series(request: Request, series_id: str, principal: ExecutionPrincipal, *, write=False):
     if principal.project_id != series_id:
         raise HTTPException(status_code=403, detail="CelStudio Series is outside the authenticated project scope")
@@ -187,6 +193,23 @@ def load_series_episode_timeline(
     try:
         return adapter.compile_episode_timeline(root, episode_id)
     except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@series_router.patch("/{series_id}/episodes/{episode_id}/timeline")
+def patch_series_episode_timeline(
+    series_id: str, episode_id: str, payload: PatchNativeEpisodeTimelineRequest,
+    request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    adapter, root = _series(request, series_id, principal, write=True)
+    try:
+        return adapter.patch_episode_timeline(
+            root, episode_id, payload.operations, expected_revision=payload.expected_revision
+        )
+    except Exception as exc:
+        if exc.__class__.__name__ == "ScriptError":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         raise _translate(exc) from exc
 
 
