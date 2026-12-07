@@ -123,5 +123,5 @@ def test_pinned_upstream_series_episode_round_trip(tmp_path, real_celstudio_proj
         adapter.save_series(series_root, edited_series, expected_revision=1)
     with pytest.raises(project.ScriptError):
         adapter.save_episode(series_root, "episode-01", edited_episode, expected_revision=1)
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(ValueError, match="Invalid Episode id"):
         adapter.load_episode(series_root, "../outside")
