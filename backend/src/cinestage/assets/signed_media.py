@@ -9,7 +9,6 @@ import base64
 import hashlib
 import hmac
 import json
-import re
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
@@ -107,7 +106,8 @@ class SignedAssetMediaResolver:
         return reference
 
     def resolve(self, *, reference_id: str, tenant_id: str, project_id: str,
-                asset_snapshot_id: str, asset_snapshot_version: str) -> ProviderMediaReference:
+                asset_snapshot_id: str, asset_snapshot_version: str,
+                asset_snapshot_sha256: str) -> ProviderMediaReference:
         if ":r" not in asset_snapshot_id:
             raise ValueError("AssetSnapshot ID is malformed")
         bible_id, revision_text = asset_snapshot_id.rsplit(":r", 1)
@@ -118,6 +118,21 @@ class SignedAssetMediaResolver:
             tenant_id=tenant_id, project_id=project_id, bible_id=bible_id)
         if bible.revision != revision:
             raise ValueError("Asset Bible changed after the immutable AssetSnapshot was compiled")
+        from cinestage.director.compiler_models import AssetSnapshot
+        snapshot = AssetSnapshot.from_asset_bible(bible)
+        canonical_snapshot = json.dumps(
+            snapshot.model_dump(mode="json", exclude_none=True),
+            sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        )
+        actual_snapshot_hash = hashlib.sha256(canonical_snapshot.encode("utf-8")).hexdigest()
+        if not hmac.compare_digest(actual_snapshot_hash, asset_snapshot_sha256):
+            raise ValueError("AssetSnapshot SHA-256 does not match the authoritative Asset Bible")
+        snapshot_bindings = [
+            binding for binding in snapshot.assets
+            if reference_id in binding.reference_images
+        ]
+        if len(snapshot_bindings) != 1:
+            raise ValueError("reference image is not uniquely included in the immutable AssetSnapshot")
         matches = []
         for asset in bible.assets:
             version = asset.active_version
@@ -128,6 +143,9 @@ class SignedAssetMediaResolver:
         if len(matches) != 1:
             raise ValueError("reference image is not uniquely bound to an active snapshot asset")
         asset, version = matches[0]
+        binding = snapshot_bindings[0]
+        if binding.asset_id != asset.asset_id or binding.version_id != version.version_id:
+            raise ValueError("reference image asset/version does not match the immutable AssetSnapshot")
         reference = self._approved_reference(
             tenant_id=tenant_id, project_id=project_id, bible_id=bible_id,
             revision=revision, asset_id=asset.asset_id, version_id=version.version_id,
