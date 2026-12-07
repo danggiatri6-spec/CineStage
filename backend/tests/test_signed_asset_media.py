@@ -115,7 +115,7 @@ def test_signed_resolver_rejects_unapproved_or_wrong_snapshot(tmp_path):
         resolver.resolve(
             reference_id=stored.reference_id, tenant_id="tenant-1",
             project_id="project-1", asset_snapshot_id="bible-1:r1",
-            asset_snapshot_version="2",
+            asset_snapshot_version="2", asset_snapshot_sha256=snapshot_hash(bible),
         )
 
 
