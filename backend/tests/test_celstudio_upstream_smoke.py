@@ -77,3 +77,51 @@ def test_native_save_preserves_unknown_fields_and_rejects_stale_revision(real_ce
 
     with pytest.raises(project.ScriptError):
         project.save(root, edited, expect_revision=revision)
+
+
+
+def test_pinned_upstream_series_episode_round_trip(tmp_path):
+    from celstudio.v2 import project
+    from cinestage.celstudio.native import NativeCelStudioAdapter
+
+    series_root = project.create_series(tmp_path, "series-fixture", "Series Fixture")
+    adapter = NativeCelStudioAdapter(project)
+    loaded = adapter.load_series(series_root)
+    assert loaded["series"]["kind"] == "series"
+    assert loaded["revision"] == 1
+
+    edited_series = dict(loaded["series"])
+    edited_series["cinestage_extension"] = {"director": {"notes": ["preserve"]}}
+    saved_series = adapter.save_series(
+        series_root, edited_series, expected_revision=loaded["revision"]
+    )
+    assert saved_series["revision"] == 2
+    assert project.load_series(series_root)["cinestage_extension"] == edited_series["cinestage_extension"]
+    assert (series_root / "series.previous.json").is_file()
+
+    episode = adapter.create_episode(series_root, "episode-01", "Episode One")
+    assert episode["script"]["id"] == "episode-01"
+    assert episode["revision"] == 1
+    # Series defaults are inherited in the effective view, not flattened into script.json.
+    assert episode["script"]["fps"] == project.load_series(series_root)["fps"]
+    assert "fps" not in episode["stored_script"]
+    assert episode["stored_script"]["title"] == "Episode One"
+
+    episodes = adapter.list_episodes(series_root)
+    assert [item["id"] for item in episodes] == ["episode-01"]
+    edited_episode = dict(episode["script"])
+    edited_episode["cinestage_extension"] = {"episode": {"opaque": True}}
+    saved_episode = adapter.save_episode(
+        series_root, "episode-01", edited_episode, expected_revision=episode["revision"]
+    )
+    assert saved_episode.revision == 2
+    reloaded = adapter.load_episode(series_root, "episode-01")
+    assert reloaded["stored_script"]["cinestage_extension"] == {"episode": {"opaque": True}}
+    assert (series_root / "episodes" / "episode-01" / "script.previous.json").is_file()
+
+    with pytest.raises(project.ScriptError):
+        adapter.save_series(series_root, edited_series, expected_revision=1)
+    with pytest.raises(project.ScriptError):
+        adapter.save_episode(series_root, "episode-01", edited_episode, expected_revision=1)
+    with pytest.raises(FileNotFoundError):
+        adapter.load_episode(series_root, "../outside")
