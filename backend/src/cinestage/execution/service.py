@@ -171,6 +171,7 @@ class ExecutionService:
         if selected is None or not selected.get("enabled") or not selected.get("prompt_package"):
             raise ExecutionRejectedError(f"route {route!r} is not enabled with a prompt package")
         package = selected["prompt_package"]
+        self._require_media_resolver(package)
         provider_id, model_id = package.get("provider_id"), package.get("model_id")
         provider = self.providers.get(provider_id)
         if provider is None or provider.model_id != model_id:
