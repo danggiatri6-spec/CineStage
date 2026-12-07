@@ -31,7 +31,7 @@ def test_reference_image_only_character_is_not_native_rig(tmp_path):
         json.dumps({"reference_image": "mina.png"}), encoding="utf-8")
     audit = audit_celstudio_asset_mappings(_bible(), tmp_path, script,
         [CelStudioAssetMapping("asset-1", "mina")])
-    assert not audit.valid and "Puppet rig" in audit.findings[0].message
+    assert not audit.valid and "native character JSON" in audit.findings[0].message
 
 def test_environment_and_prop_mappings_use_native_libraries(tmp_path):
     script = _project(tmp_path)
