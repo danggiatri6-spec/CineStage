@@ -247,9 +247,8 @@ class NativeCelStudioAdapter:
         if not isinstance(operations, list) or not operations:
             raise ValueError("operations must be a non-empty list")
         loaded = self.load_episode(root, episode_id)
-        if expected_revision != loaded["revision"]:
-            # Native save remains the final race-safe check; fail early for a clear conflict.
-            raise ValueError("expected_revision does not match the current Episode revision")
+        if not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 0:
+            raise ValueError("expected_revision must be a non-negative integer")
         script = copy.deepcopy(loaded["script"])
         shots = script.get("shots")
         if not isinstance(shots, list):
