@@ -40,6 +40,19 @@ Persistence is scoped by authenticated tenant, project and configured CelStudio 
 
 The local JSON repository is a development/single-node adapter. Its lock is process-local; multi-worker or multi-node production deployments must provide a transactional implementation of CelStudioAssetManifestRepository.
 
+## Execution snapshot binding
+
+Execution authorization and job creation accept an optional `asset_manifest_revision`.
+When supplied, the API loads that exact persisted revision under the authenticated
+tenant/project scope and injects its immutable manifest plus repository revision
+into the execution plan before computing the authorization hash. The create-job
+request must name the same revision, so a different manifest cannot be substituted
+between approval and submission. The resulting job stores the pin in
+`input_snapshot.celstudio_asset_manifest`; later manifest edits do not rewrite
+queued or running jobs. This is an explicit opt-in until a project has adopted a
+persisted manifest. The caller must include `assets:read` in addition to
+`execution:create`.
+
 ## Director preview enforcement
 
 `POST /api/v1/celstudio/projects/{project_id}/director-preview-verified`
