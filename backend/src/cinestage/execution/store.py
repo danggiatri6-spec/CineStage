@@ -233,7 +233,8 @@ class JobStore:
             attempts = conn.execute("SELECT * FROM job_attempts WHERE job_id=? ORDER BY attempt_number",
                                     (job_id,)).fetchall()
             return ExecutionJob(
-                job_id=row["job_id"], idempotency_key=row["idempotency_key"], route=row["route"],
+                job_id=row["job_id"], tenant_id=row["tenant_id"], project_id=row["project_id"],
+                idempotency_key=row["idempotency_key"], route=row["route"],
                 provider_id=row["provider_id"], model_id=row["model_id"], status=row["status"],
                 input_sha256=row["input_sha256"], input_snapshot=json.loads(row["input_snapshot"]),
                 created_at=row["created_at"], updated_at=row["updated_at"], attempt_count=row["attempt_count"],
