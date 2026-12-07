@@ -11,15 +11,15 @@ from cinestage.celstudio.asset_manifest import (
 )
 
 
-def _bible(version="v1", revision=1, kind=AssetKind.CHARACTER):
+def _bible(version="v1", revision=1, kind=AssetKind.CHARACTER, approved=True):
     return AssetBible(
         project_id="project-1", bible_id="bible-1", revision=revision,
         assets=(AssetRecord(
             asset_id="asset-1", entity_id="entity-1", kind=kind, canonical_name="Mina",
             versions=(
-                AssetVersion(version_id="v1", version_number=1, approved=True, locked=True),
+                AssetVersion(version_id="v1", version_number=1, approved=approved, locked=True),
                 *(() if version == "v1" else (
-                    AssetVersion(version_id=version, version_number=2, approved=True, locked=True),
+                    AssetVersion(version_id=version, version_number=2, approved=approved, locked=True),
                 )),
             ),
             active_version_id=version,
@@ -112,3 +112,14 @@ def test_manifest_identity_mismatch_is_blocking(tmp_path):
     other = AssetBible(project_id="another-project", bible_id="bible-1")
     findings = verify_celstudio_asset_manifest(manifest, other, tmp_path, script)
     assert findings[0].code == "celstudio.manifest_identity_mismatch"
+
+
+def test_manifest_detects_revoked_asset_version_approval(tmp_path):
+    script, target = _project(tmp_path)
+    manifest = build_celstudio_asset_manifest(
+        _bible(), tmp_path, script, [CelStudioAssetMapping("asset-1", target)]
+    )
+    findings = verify_celstudio_asset_manifest(
+        manifest, _bible(approved=False), tmp_path, script
+    )
+    assert [item.code for item in findings] == ["celstudio.manifest_approval_revoked"]
