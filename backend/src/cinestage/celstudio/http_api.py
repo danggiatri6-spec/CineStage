@@ -5,8 +5,17 @@ paths supplied by HTTP request bodies.
 """
 from __future__ import annotations
 from typing import Any
-from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from cinestage.execution.principal import ExecutionPrincipal, require_execution_principal
+from cinestage.assets.repository import AssetBibleNotFoundError
+from .asset_manifest import (
+    CelStudioAssetManifest,
+    build_celstudio_asset_manifest,
+    verify_celstudio_asset_manifest,
+)
+from .asset_sync import CelStudioAssetMapping
 
 from .director_bridge import CelStudioDirectorMapping, CelStudioProjection, compile_director_to_celstudio_script
 from .native import NativeCelStudioUnavailable, NativeCelStudioRenderError
@@ -29,6 +38,18 @@ class SaveNativeProjectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     script: dict[str, Any]
     expected_revision: int | None = None
+
+
+class AssetManifestBuildRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    bible_id: str = Field(min_length=1)
+    mappings: list[dict[str, str]] = Field(default_factory=list)
+
+
+class AssetManifestVerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    bible_id: str = Field(min_length=1)
+    manifest: dict[str, Any]
 
 
 def _adapter(request: Request):
@@ -69,6 +90,77 @@ def _translate(exc: Exception):
         return HTTPException(status_code=500, detail=str(exc))
     raise exc
 
+
+
+def _authorized_asset_bible(request: Request, project_id: str, bible_id: str,
+                            principal: ExecutionPrincipal):
+    if principal.project_id != project_id:
+        raise HTTPException(status_code=403, detail="CelStudio project is outside the authenticated project scope")
+    if "assets:read" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required asset scope: assets:read")
+    repository = getattr(request.app.state, "asset_bible_repository", None)
+    if repository is None:
+        raise HTTPException(status_code=503, detail="Asset Bible repository is not configured")
+    try:
+        return repository.get(
+            tenant_id=principal.tenant_id,
+            project_id=principal.project_id,
+            bible_id=bible_id,
+        )
+    except AssetBibleNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Asset Bible not found") from exc
+
+
+@router.post("/{project_id}/asset-manifest")
+def build_asset_manifest(
+    project_id: str, payload: AssetManifestBuildRequest, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Build a portable pin manifest from trusted project files and an authorized Asset Bible."""
+    adapter, projects = _adapter(request)
+    bible = _authorized_asset_bible(request, project_id, payload.bible_id, principal)
+    try:
+        root = _project(adapter, projects, project_id)
+        script = adapter.load(root).script
+        mappings = [CelStudioAssetMapping(**item) for item in payload.mappings]
+        manifest = build_celstudio_asset_manifest(
+            bible, root, script, mappings, native_adapter=adapter
+        )
+        return {"valid": True, "manifest": manifest.to_dict(), "findings": []}
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@router.post("/{project_id}/asset-manifest/verify")
+def verify_asset_manifest(
+    project_id: str, payload: AssetManifestVerifyRequest, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Verify submitted pins against the authenticated Bible and trusted native project."""
+    adapter, projects = _adapter(request)
+    bible = _authorized_asset_bible(request, project_id, payload.bible_id, principal)
+    try:
+        root = _project(adapter, projects, project_id)
+        script = adapter.load(root).script
+        manifest = CelStudioAssetManifest.from_dict(payload.manifest)
+        findings = verify_celstudio_asset_manifest(manifest, bible, root, script)
+        native_diagnostics = adapter.validate(root, script)
+        if native_diagnostics:
+            from .asset_sync import CelStudioAssetFinding
+            findings = findings + (CelStudioAssetFinding(
+                "celstudio.native_project_validation_failed", "error", None, None,
+                f"Native CelStudio compiler reported {len(native_diagnostics)} project diagnostic(s).",
+            ),)
+        return {
+            "valid": not findings,
+            "findings": [
+                {"code": f.code, "severity": f.severity, "asset_id": f.asset_id,
+                 "target_id": f.target_id, "message": f.message}
+                for f in findings
+            ],
+        }
+    except Exception as exc:
+        raise _translate(exc) from exc
 
 @router.get("/{project_id}")
 def load_project(project_id: str, request: Request):
