@@ -21,18 +21,18 @@ from cinestage.execution.worker_media import (
 PNG = b"\x89PNG\r\n\x1a\nsigned-worker-integration-image"
 
 
-def _approved_bible(digest):
+def _approved_bible(digest, *, approved=True, revision=1):
     reference = AssetReferenceImage(
         reference_id=digest,
         asset_version_id="character-v1",
         role=ReferenceRole.IDENTITY,
         content_sha256=digest,
-        approved=True,
+        approved=approved,
     )
     return AssetBible(
         project_id="project-1",
         bible_id="bible-1",
-        revision=1,
+        revision=revision,
         assets=(AssetRecord(
             asset_id="asset-1",
             entity_id="character-1",
@@ -182,3 +182,11 @@ def test_worker_resolves_snapshot_media_and_provider_can_fetch_gateway(tmp_path)
     assert response.content == PNG
     assert response.headers["content-type"] == "image/png"
     assert response.headers["cache-control"] == "private, no-store, max-age=0"
+
+    # Revoking approval in a later Asset Bible revision invalidates the URL.
+    revoked_bible = _approved_bible(stored.reference_id, approved=False, revision=2)
+    repository.save(
+        revoked_bible, tenant_id="tenant-1", project_id="project-1", expected_revision=1,
+    )
+    revoked_response = TestClient(app).get(f"/api/v1/assets/provider-media/{token}")
+    assert revoked_response.status_code == 404
