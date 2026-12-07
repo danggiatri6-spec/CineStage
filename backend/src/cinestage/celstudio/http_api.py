@@ -61,6 +61,10 @@ class AssetManifestVerifyRequest(BaseModel):
     manifest: dict[str, Any]
 
 
+class AssetManifestSaveRequest(AssetManifestVerifyRequest):
+    expected_revision: int = Field(ge=0)
+
+
 def _adapter(request: Request):
     adapter = getattr(request.app.state, "celstudio_adapter", None)
     projects = getattr(request.app.state, "celstudio_projects", None)
