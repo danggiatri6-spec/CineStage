@@ -36,6 +36,8 @@ class JobAttempt(ExecutionModel):
 
 class ExecutionJob(ExecutionModel):
     job_id: str
+    tenant_id: str | None = None
+    project_id: str | None = None
     idempotency_key: str
     route: str
     provider_id: str
