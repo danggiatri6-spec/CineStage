@@ -1,5 +1,5 @@
 import hashlib
-from datetime import datetime, timedelta, timezone
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,6 +10,7 @@ from cinestage.assets.bible import (
 from cinestage.assets.media import LocalAssetMediaStore
 from cinestage.assets.repository import LocalJsonAssetBibleRepository
 from cinestage.assets.signed_media import SignedAssetMediaResolver
+from cinestage.director.compiler_models import AssetSnapshot
 from cinestage.director.api import configure_asset_services, create_app
 
 
@@ -36,6 +37,13 @@ def approved_bible(data=PNG, revision=1, approved=True):
     )
 
 
+def snapshot_hash(bible):
+    snapshot = AssetSnapshot.from_asset_bible(bible)
+    canonical = json.dumps(snapshot.model_dump(mode="json", exclude_none=True),
+        sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def setup_signed_media(tmp_path, *, approved=True):
     repository = LocalJsonAssetBibleRepository(tmp_path / "bibles")
     media_store = LocalAssetMediaStore(tmp_path / "media")
@@ -55,11 +63,17 @@ def test_signed_resolver_issues_https_url_and_gateway_serves_bytes(tmp_path):
     resolved = resolver.resolve(
         reference_id=stored.reference_id, tenant_id="tenant-1",
         project_id="project-1", asset_snapshot_id="bible-1:r1",
-        asset_snapshot_version="1",
+        asset_snapshot_version="1", asset_snapshot_sha256=snapshot_hash(bible),
     )
     assert resolved.uri.startswith("https://cinestage.example/api/v1/assets/provider-media/")
     assert resolved.mime_type == "image/png"
     assert resolved.content_sha256 == stored.content_sha256
+    with pytest.raises(ValueError, match="SHA-256"):
+        resolver.resolve(
+            reference_id=stored.reference_id, tenant_id="tenant-1",
+            project_id="project-1", asset_snapshot_id="bible-1:r1",
+            asset_snapshot_version="1", asset_snapshot_sha256="0" * 64,
+        )
     token = resolved.uri.rsplit("/", 1)[1]
 
     app = create_app()
@@ -80,7 +94,7 @@ def test_signed_media_url_stops_working_after_reference_revocation(tmp_path):
     resolved = resolver.resolve(
         reference_id=stored.reference_id, tenant_id="tenant-1",
         project_id="project-1", asset_snapshot_id="bible-1:r1",
-        asset_snapshot_version="1",
+        asset_snapshot_version="1", asset_snapshot_sha256=snapshot_hash(bible),
     )
     token = resolved.uri.rsplit("/", 1)[1]
     revoked = approved_bible(revision=2, approved=False)
@@ -91,11 +105,11 @@ def test_signed_media_url_stops_working_after_reference_revocation(tmp_path):
 
 def test_signed_resolver_rejects_unapproved_or_wrong_snapshot(tmp_path):
     repository, media_store, resolver, stored, bible = setup_signed_media(tmp_path, approved=False)
-    with pytest.raises(ValueError, match="not approved"):
+    with pytest.raises(ValueError, match="AssetSnapshot"):
         resolver.resolve(
             reference_id=stored.reference_id, tenant_id="tenant-1",
             project_id="project-1", asset_snapshot_id="bible-1:r1",
-            asset_snapshot_version="1",
+            asset_snapshot_version="1", asset_snapshot_sha256=snapshot_hash(bible),
         )
     with pytest.raises(ValueError, match="identity/version"):
         resolver.resolve(
