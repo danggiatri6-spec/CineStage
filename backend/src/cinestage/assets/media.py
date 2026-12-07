@@ -1,0 +1,109 @@
+"""Content-addressed media storage for approved asset reference images.
+
+The storage layer is deliberately independent from Asset Bible metadata and
+from any particular cloud vendor. AssetReferenceImage stores logical IDs;
+this module stores bytes and returns stable, content-derived identifiers.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import mimetypes
+import os
+from pathlib import Path
+import re
+import tempfile
+from typing import Protocol
+
+
+_ALLOWED_MIME_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+@dataclass(frozen=True)
+class StoredMedia:
+    reference_id: str
+    content_sha256: str
+    mime_type: str
+    size_bytes: int
+
+
+class AssetMediaStore(Protocol):
+    def put_image(self, data: bytes, *, mime_type: str) -> StoredMedia: ...
+    def read(self, reference_id: str) -> bytes: ...
+    def exists(self, reference_id: str) -> bool: ...
+
+
+class LocalAssetMediaStore:
+    """Local content-addressed image store.
+
+    Files are named only by their SHA-256 digest, never by user-provided paths
+    or filenames. Writes use a temporary file and atomic replacement.
+    """
+
+    def __init__(self, root: str | Path, *, max_bytes: int = 20 * 1024 * 1024):
+        self.root = Path(root).expanduser().resolve()
+        if max_bytes < 1:
+            raise ValueError("max_bytes must be positive")
+        self.max_bytes = max_bytes
+
+    def _path_for(self, reference_id: str) -> Path:
+        if not _SHA256_RE.fullmatch(reference_id):
+            raise ValueError("invalid media reference_id")
+        path = self.root / reference_id[:2] / reference_id[2:4] / reference_id
+        # The digest-only path is contained under root even if implementation changes.
+        if self.root not in path.resolve().parents:
+            raise ValueError("media path escapes storage root")
+        return path
+
+    def put_image(self, data: bytes, *, mime_type: str) -> StoredMedia:
+        if not isinstance(data, bytes) or not data:
+            raise ValueError("image data must be non-empty bytes")
+        if len(data) > self.max_bytes:
+            raise ValueError(f"image exceeds max_bytes ({self.max_bytes})")
+        if mime_type not in _ALLOWED_MIME_TYPES:
+            raise ValueError("unsupported image MIME type")
+        if not _matches_image_signature(data, mime_type):
+            raise ValueError("image bytes do not match declared MIME type")
+
+        digest = hashlib.sha256(data).hexdigest()
+        destination = self._path_for(digest)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if not destination.exists():
+            fd, temporary_name = tempfile.mkstemp(prefix=".upload-", dir=destination.parent)
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temporary_name, destination)
+            finally:
+                if os.path.exists(temporary_name):
+                    os.unlink(temporary_name)
+        return StoredMedia(
+            reference_id=digest,
+            content_sha256=digest,
+            mime_type=mime_type,
+            size_bytes=len(data),
+        )
+
+    def read(self, reference_id: str) -> bytes:
+        path = self._path_for(reference_id)
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != reference_id:
+            raise IOError("stored media content hash mismatch")
+        return data
+
+    def exists(self, reference_id: str) -> bool:
+        path = self._path_for(reference_id)
+        return path.is_file()
+
+
+def _matches_image_signature(data: bytes, mime_type: str) -> bool:
+    if mime_type == "image/png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if mime_type == "image/jpeg":
+        return data.startswith(b"\xff\xd8\xff")
+    if mime_type == "image/webp":
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    return False
