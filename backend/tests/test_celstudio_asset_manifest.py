@@ -187,6 +187,16 @@ def test_manifest_detects_celstudio_asset_index_drift(tmp_path):
     manifest = build_celstudio_asset_manifest(
         bible, tmp_path, script, [CelStudioAssetMapping("asset-1", target)]
     )
-    changed_script = {**script, "fps": 30}
+    changed_script = {**script, "characters": {**script["characters"], "extra": "characters/extra.json"}}
     findings = verify_celstudio_asset_manifest(manifest, bible, tmp_path, changed_script)
     assert [item.code for item in findings] == ["celstudio.manifest_script_drift"]
+
+
+def test_manifest_ignores_unrelated_film_timing_changes(tmp_path):
+    script, target = _project(tmp_path)
+    bible = _bible()
+    manifest = build_celstudio_asset_manifest(
+        bible, tmp_path, script, [CelStudioAssetMapping("asset-1", target)]
+    )
+    changed_script = {**script, "fps": 30, "shots": [{"id": "new-shot"}]}
+    assert verify_celstudio_asset_manifest(manifest, bible, tmp_path, changed_script) == ()
