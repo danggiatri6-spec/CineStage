@@ -219,6 +219,11 @@ class NativeCelStudioAdapter:
             raise FileNotFoundError(f"Invalid CelStudio Episode directory: {episode_id}")
         return episode
 
+    def render_episode_frame(self, root, episode_id, shot_id, time_seconds=0.0, width=None):
+        """Render a Series Episode frame through the same pinned CelStudio Stage compositor."""
+        episode_root = self._episode_root(root, episode_id)
+        return self.render_frame(episode_root, shot_id, time_seconds, width)
+
     def compile_episode_timeline(self, root, episode_id):
         """Compile the effective Episode script through CelStudio for native Stage timeline inspection."""
         path = self._episode_root(root, episode_id)
