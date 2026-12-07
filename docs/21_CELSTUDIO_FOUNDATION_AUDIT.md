@@ -174,3 +174,60 @@ Tests are in `backend/tests/test_celstudio_compat.py` and cover lossless round-t
 ## 9. Next implementation gate
 
 Before importing the native renderer or compiler, pin the exact upstream CelStudio revision and inspect its project schema and dependencies. Then implement version-specific read/compile/render adapters with fixture projects from the upstream repository. Do not copy or migrate the full UI/runtime until license and dependency compatibility are documented.
+
+
+## 8. Runtime verification addendum (2026-12-07)
+
+This addendum records a source-level verification against the upstream repository, rather than relying on the earlier architecture summary.
+
+### 8.1 Exact upstream revision and packaging
+
+- Upstream repository: https://github.com/scorpile/CartoonAI
+- Latest reachable commit at audit time: `ebda4deae5753768e5b42136981799b6fcdbf466`.
+- The upstream commit history currently resolves to the same revision previously recorded for CineStage; no newer commit was found.
+- Upstream has a root `requirements.txt` containing `Pillow>=11.0,<13`, `numpy>=2.0`, and `skia-python>=138`.
+- Upstream does **not** expose a root `pyproject.toml` or `setup.py`; the official installation guide explicitly instructs users to clone the repository, install `requirements.txt`, and set `PYTHONPATH` to the checkout. It describes CelStudio as a source checkout, not an installable distribution.
+- Upstream LICENSE is MIT, copyright notice: `Copyright (c) 2026 Cel Studio contributors`. Any vendored/copied substantial source must retain the license and copyright notice.
+
+**Integration consequence:** do not add a guessed PyPI dependency or a direct PEP 508 VCS dependency to CineStage. The upstream is not packaged for that installation contract. The reproducible integration should pin the exact Git commit in a bootstrap/CI checkout step, install its declared requirements, and put that checkout on `PYTHONPATH`. Runtime configuration must fail clearly when the pinned checkout is absent. A future upstream packaging release can replace this arrangement only after it is independently verified.
+
+### 8.2 Native API signatures verified from source
+
+The pinned upstream source confirms these interfaces:
+
+| API | Verified signature / behavior |
+|---|---|
+| Project load | `load(root)` returns the effective script; episode scripts merge series library data |
+| Raw load | `load_raw(root)` returns stored `script.json` as-is |
+| Validation | `check(script, root)` returns a list of diagnostics with `path` and `message` |
+| Compile script | `compile_script(script, root)` returns an in-memory schema-v2 film |
+| Compile project | `compile_project(root)` loads, validates, compiles, writes `film.json`, returns `(film, path)` |
+| Save | `save(root, script, expect_revision=None)` validates/compiles, checks the stored revision, increments it, writes script and film |
+| Stage | `Stage(film, root, width=None)` |
+| Frame | `stage.frame(shot, t, frame_index=0, motion_blur=None)` returns a Skia image |
+
+The existing `NativeCelStudioAdapter` calls match the verified required project signatures, including the `expect_revision` keyword, and the native frame call matches the Stage implementation. The upstream `Stage` imports NumPy and Skia; project/compiler modules import Puppet defaults and therefore the renderer's transitive requirements must be installed consistently. Treating Skia/Pillow as a wholly independent optional add-on is not yet demonstrated safe by the source import graph.
+
+### 8.3 Existing verification gap
+
+The current `backend/tests/test_celstudio_native.py` tests adapter behavior using fabricated Python modules and a minimal temporary `script.json`. They prove delegation and argument handling, but **do not prove** that the pinned upstream package can be imported, that the real `taller-v3` project validates, or that the native Stage can render its actual rigs and image assets.
+
+The upstream `projects/taller-v3/script.json` is a suitable real integration fixture. It references actual character rig JSON files, a set JSON file, prop sprite sheets, and multiple shots. A valid smoke test must run against the complete upstream checkout; copying only its script file would create an invalid fixture and would conceal missing assets.
+
+### 8.4 Required implementation sequence
+
+1. Add a single version lock containing the upstream URL and exact commit SHA.
+2. Add a reproducible developer/CI bootstrap that checks out that exact SHA (detached HEAD), installs the upstream `requirements.txt`, and exposes the checkout through `PYTHONPATH`. Do not track a moving branch as a runtime dependency.
+3. Add an opt-in local runtime configuration that reports the required pinned revision and checkout path; do not silently import an arbitrary `celstudio` package found earlier on `sys.path`.
+4. Add real-runtime integration tests using `projects/taller-v3`: import/version assertion, load, raw load, validation, compile, and one native Stage frame render. Assert that the resulting bytes have a PNG signature, not merely that a mock returned bytes.
+5. Run these tests in a dedicated CI job that provisions the pinned upstream checkout. Keep the fast unit-test job independent if renderer installation cost is material.
+6. Only after this runtime gate is green, proceed to real CelStudio Project/Script editing and Stage/Puppet interaction tests.
+
+### 8.5 Current readiness verdict
+
+- **Source API compatibility:** verified at the pinned revision for the methods currently called by the adapter.
+- **Upstream revision stability:** verified; latest reachable upstream commit equals the recorded pin.
+- **Python package installation:** not supported by upstream packaging metadata; source checkout + requirements + `PYTHONPATH` is the documented route.
+- **CineStage runtime dependency:** not yet reproducibly provisioned by CineStage's backend project metadata.
+- **Real-project and real-render CI proof:** not yet present; current adapter tests are mocks.
+- **Decision:** retain CelStudio as the foundation, but mark native runtime integration as **partially wired / not CI-certified** until the real upstream smoke test passes.
