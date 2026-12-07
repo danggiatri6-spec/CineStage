@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from cinestage.assets.bible import AssetBible, AssetKind, AssetRecord, AssetVersion
 from cinestage.execution.principal import ExecutionPrincipal
-from cinestage.celstudio.http_api import router
+from cinestage.celstudio.http_api import router, series_router
 from cinestage.celstudio.asset_sync import CelStudioAssetMapping
 from cinestage.celstudio.asset_manifest import build_celstudio_asset_manifest
 from cinestage.celstudio.manifest_repository import LocalJsonCelStudioAssetManifestRepository
@@ -323,3 +323,88 @@ def test_verified_director_preview_rejects_client_supplied_manifest(tmp_path):
         },
     )
     assert response.status_code == 422
+
+
+
+class FakeSeriesAdapter(FakeAdapter):
+    def load_series(self, root):
+        return {"series": {"kind": "series", "id": "demo", "revision": 3}, "revision": 3}
+    def save_series(self, root, series, *, expected_revision):
+        if expected_revision != 3:
+            raise type("ScriptError", (Exception,), {})("stale revision")
+        return {"series": {**series, "revision": 4}, "revision": 4}
+    def list_episodes(self, root):
+        return [{"id": "ep-01", "title": "Episode One", "revision": 2}]
+    def create_episode(self, root, episode_id, title=""):
+        return {"script": {"id": episode_id, "title": title}, "stored_script": {"id": episode_id, "title": title}, "revision": 1}
+    def load_episode(self, root, episode_id):
+        return {"script": {"id": episode_id, "fps": 24}, "stored_script": {"id": episode_id}, "revision": 2}
+    def save_episode(self, root, episode_id, script, *, expected_revision):
+        if expected_revision != 2:
+            raise type("ScriptError", (Exception,), {})("stale revision")
+        return SimpleNamespace(root=Path(root) / "episodes" / episode_id, script=script,
+                               revision=3, stored_script={**script, "revision": 3})
+
+
+def make_series_client(tmp_path, *, project_id="demo", scopes=frozenset({"scripts:read", "scripts:write"})):
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(user_id="user-1", tenant_id="tenant-1",
+                                      project_id=project_id, scopes=scopes)
+    app = FastAPI()
+    app.include_router(series_router)
+    app.state.celstudio_adapter = FakeSeriesAdapter()
+    app.state.celstudio_series = {project_id: tmp_path}
+    app.state.execution_authenticator = Authenticator()
+    return TestClient(app)
+
+
+def test_series_episode_routes_round_trip_and_revision_conflicts(tmp_path):
+    client = make_series_client(tmp_path)
+    base = "/api/v1/celstudio/series/demo"
+    loaded = client.get(base)
+    assert loaded.status_code == 200
+    assert loaded.json()["revision"] == 3
+
+    listing = client.get(base + "/episodes")
+    assert listing.status_code == 200
+    assert listing.json()["episodes"][0]["id"] == "ep-01"
+
+    created = client.post(base + "/episodes", json={"episode_id": "ep-02", "title": "Episode Two"})
+    assert created.status_code == 201
+    assert created.json()["stored_script"]["title"] == "Episode Two"
+
+    episode = client.get(base + "/episodes/ep-01")
+    assert episode.status_code == 200
+    assert episode.json()["script"]["fps"] == 24
+    assert episode.json()["stored_script"] == {"id": "ep-01"}
+
+    saved = client.put(base + "/episodes/ep-01", json={
+        "script": {"id": "ep-01", "story": "Updated"}, "expected_revision": 2
+    })
+    assert saved.status_code == 200
+    assert saved.json()["revision"] == 3
+
+    stale = client.put(base, json={
+        "series": {"kind": "series", "id": "demo"}, "expected_revision": 2
+    })
+    assert stale.status_code == 409
+
+
+def test_series_routes_enforce_scope_and_project_boundary(tmp_path):
+    no_scope = make_series_client(tmp_path, scopes=frozenset())
+    assert no_scope.get("/api/v1/celstudio/series/demo").status_code == 403
+    assert no_scope.put("/api/v1/celstudio/series/demo", json={
+        "series": {}, "expected_revision": 0
+    }).status_code == 403
+
+    cross_project = make_series_client(tmp_path, project_id="other")
+    assert cross_project.get("/api/v1/celstudio/series/demo").status_code == 403
+
+
+def test_series_route_requires_expected_revisions_and_valid_episode_ids(tmp_path):
+    client = make_series_client(tmp_path)
+    base = "/api/v1/celstudio/series/demo"
+    assert client.put(base, json={"series": {}}).status_code == 422
+    assert client.put(base + "/episodes/ep-01", json={"script": {}}).status_code == 422
+    assert client.post(base + "/episodes", json={"episode_id": "../escape"}).status_code == 422
