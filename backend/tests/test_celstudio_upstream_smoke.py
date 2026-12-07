@@ -53,3 +53,27 @@ def test_pinned_upstream_project_load_validate_compile_and_render(real_celstudio
     assert encoded is not None
     png = bytes(encoded)
     assert png.startswith(b"\x89PNG\r\n\x1a\n")
+
+
+
+def test_native_save_preserves_unknown_fields_and_rejects_stale_revision(real_celstudio_project):
+    from celstudio.v2 import project
+
+    root = real_celstudio_project
+    raw = project.load_raw(root)
+    revision = raw.get("revision", 0)
+    edited = project.load(root)
+    edited["cinestage_extension"] = {
+        "director_notes": "must survive native round-trip",
+        "opaque_payload": {"future_field": [1, 2, 3]},
+    }
+
+    saved = project.save(root, edited, expect_revision=revision)
+    assert saved["revision"] == revision + 1
+    persisted = project.load_raw(root)
+    assert persisted["revision"] == revision + 1
+    assert persisted["cinestage_extension"] == edited["cinestage_extension"]
+    assert (root / "script.previous.json").is_file()
+
+    with pytest.raises(project.ScriptError):
+        project.save(root, edited, expect_revision=revision)
