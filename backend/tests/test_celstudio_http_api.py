@@ -13,9 +13,9 @@ from cinestage.celstudio.manifest_repository import LocalJsonCelStudioAssetManif
 
 class FakeAdapter:
     def load(self, root):
-        return SimpleNamespace(root=Path(root), script={"id": "demo"})
+        return SimpleNamespace(root=Path(root), script={"id": "demo", "revision": 2}, revision=2, stored_script={"id": "demo", "revision": 2})
     def load_raw(self, root):
-        return SimpleNamespace(root=Path(root), script={"id": "demo", "raw": True})
+        return SimpleNamespace(root=Path(root), script={"id": "demo", "raw": True, "revision": 2}, revision=2, stored_script={"id": "demo", "raw": True, "revision": 2})
     def validate(self, root, script=None):
         return []
     def compile(self, root):
@@ -24,7 +24,7 @@ class FakeAdapter:
         assert shot_id == "s1" and t == 0.5 and width == 640
         return b"PNG-FRAME"
     def save(self, root, script, expected_revision=None):
-        return SimpleNamespace(root=Path(root), script={**script, "revision": expected_revision or 1})
+        return SimpleNamespace(root=Path(root), script={**script, "revision": (expected_revision or 0) + 1}, revision=(expected_revision or 0) + 1, stored_script={**script, "revision": (expected_revision or 0) + 1})
 
 
 def make_client(tmp_path):
@@ -37,12 +37,20 @@ def make_client(tmp_path):
 
 def test_project_routes_load_validate_compile_and_save(tmp_path):
     client = make_client(tmp_path)
-    assert client.get("/api/v1/celstudio/projects/demo").json()["script"]["id"] == "demo"
-    assert client.get("/api/v1/celstudio/projects/demo/raw").json()["script"]["raw"] is True
+    loaded = client.get("/api/v1/celstudio/projects/demo").json()
+    assert loaded["script"]["id"] == "demo"
+    assert loaded["revision"] == 2
+    assert loaded["stored_script"]["revision"] == 2
+    raw = client.get("/api/v1/celstudio/projects/demo/raw").json()
+    assert raw["script"]["raw"] is True
+    assert raw["revision"] == 2
     assert client.post("/api/v1/celstudio/projects/demo/validate").json() == {"valid": True, "errors": []}
     assert client.post("/api/v1/celstudio/projects/demo/compile").status_code == 200
     saved = client.put("/api/v1/celstudio/projects/demo", json={"script": {"id": "demo"}, "expected_revision": 5})
-    assert saved.status_code == 200 and saved.json()["script"]["revision"] == 5
+    assert saved.status_code == 200 and saved.json()["script"]["revision"] == 6
+    assert saved.json()["revision"] == 6
+    missing_revision = client.put("/api/v1/celstudio/projects/demo", json={"script": {"id": "demo"}})
+    assert missing_revision.status_code == 422
 
 
 def test_native_frame_route_returns_png(tmp_path):
