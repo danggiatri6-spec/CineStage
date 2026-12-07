@@ -1,0 +1,197 @@
+"""Immutable, read-only version pins between Asset Bible and CelStudio assets."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+from pathlib import Path
+from typing import Any, Iterable
+
+from cinestage.assets.bible import AssetBible
+from .asset_sync import (
+    CelStudioAssetFinding,
+    CelStudioAssetMapping,
+    audit_celstudio_asset_mappings,
+    _read_json_object,
+    _safe_project_file,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class CelStudioAssetPin:
+    asset_id: str
+    asset_version_id: str
+    asset_kind: str
+    target_id: str
+    native_path: str | None
+    native_sha256: str
+
+
+@dataclass(frozen=True, slots=True)
+class CelStudioAssetManifest:
+    schema_version: int
+    project_id: str
+    bible_id: str
+    bible_revision: int
+    pins: tuple[CelStudioAssetPin, ...]
+
+    def __post_init__(self) -> None:
+        if self.schema_version != 1:
+            raise ValueError("unsupported CelStudio asset manifest schema")
+        if not self.project_id or not self.bible_id or self.bible_revision < 1:
+            raise ValueError("manifest identity and revision are required")
+        asset_ids = [pin.asset_id for pin in self.pins]
+        if len(asset_ids) != len(set(asset_ids)):
+            raise ValueError("manifest asset pins must be unique")
+        for pin in self.pins:
+            if not pin.asset_version_id or not pin.target_id:
+                raise ValueError("asset pin version and target are required")
+            if len(pin.native_sha256) != 64 or any(c not in "0123456789abcdef" for c in pin.native_sha256):
+                raise ValueError("asset pin native_sha256 must be a lowercase SHA-256 digest")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "project_id": self.project_id,
+            "bible_id": self.bible_id,
+            "bible_revision": self.bible_revision,
+            "pins": [
+                {
+                    "asset_id": p.asset_id,
+                    "asset_version_id": p.asset_version_id,
+                    "asset_kind": p.asset_kind,
+                    "target_id": p.target_id,
+                    "native_path": p.native_path,
+                    "native_sha256": p.native_sha256,
+                }
+                for p in self.pins
+            ],
+        }
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> "CelStudioAssetManifest":
+        if not isinstance(value, dict) or not isinstance(value.get("pins"), list):
+            raise ValueError("manifest must be an object containing a pins array")
+        allowed = {"schema_version", "project_id", "bible_id", "bible_revision", "pins"}
+        if set(value) - allowed:
+            raise ValueError("manifest contains unknown top-level fields")
+        pins = []
+        for item in value["pins"]:
+            if not isinstance(item, dict):
+                raise ValueError("manifest pin must be an object")
+            pins.append(CelStudioAssetPin(**item))
+        return cls(
+            schema_version=value.get("schema_version"),
+            project_id=value.get("project_id"),
+            bible_id=value.get("bible_id"),
+            bible_revision=value.get("bible_revision"),
+            pins=tuple(pins),
+        )
+
+
+def _native_digest(root: Path, script: dict[str, Any], kind: str, target_id: str) -> tuple[str | None, str]:
+    if kind == "character":
+        relative = script["characters"][target_id]
+        path = _safe_project_file(root, relative)
+        return str(Path(relative).as_posix()), hashlib.sha256(path.read_bytes()).hexdigest()
+    if kind == "environment":
+        relative = script["sets"][target_id]
+        path = _safe_project_file(root, relative)
+        return str(Path(relative).as_posix()), hashlib.sha256(path.read_bytes()).hexdigest()
+    if kind == "prop":
+        payload = json.dumps(script["props"][target_id], ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":")).encode("utf-8")
+        return None, hashlib.sha256(payload).hexdigest()
+    raise ValueError(f"unsupported native CelStudio asset kind: {kind}")
+
+
+def build_celstudio_asset_manifest(
+    bible: AssetBible,
+    project_root: str | Path,
+    script: dict[str, Any],
+    mappings: Iterable[CelStudioAssetMapping],
+    *,
+    native_adapter: Any | None = None,
+) -> CelStudioAssetManifest:
+    """Create a version pin only when every requested mapping passes native audit."""
+    audit = audit_celstudio_asset_mappings(
+        bible, project_root, script, mappings, native_adapter=native_adapter
+    )
+    if not audit.valid or len(audit.compatible) != len(tuple(mappings)):
+        details = "; ".join(f"{f.code}: {f.message}" for f in audit.findings)
+        raise ValueError("cannot pin incompatible CelStudio assets" + (f": {details}" if details else ""))
+    root = Path(project_root).expanduser().resolve()
+    assets = {asset.asset_id: asset for asset in bible.assets}
+    pins = []
+    for mapping in audit.compatible:
+        asset = assets[mapping.asset_id]
+        version = asset.active_version
+        if version is None:
+            raise ValueError(f"asset {asset.asset_id} has no active version")
+        native_path, digest = _native_digest(root, script, asset.kind.value, mapping.target_id)
+        pins.append(CelStudioAssetPin(
+            asset_id=asset.asset_id,
+            asset_version_id=version.version_id,
+            asset_kind=asset.kind.value,
+            target_id=mapping.target_id,
+            native_path=native_path,
+            native_sha256=digest,
+        ))
+    return CelStudioAssetManifest(
+        schema_version=1,
+        project_id=bible.project_id,
+        bible_id=bible.bible_id,
+        bible_revision=bible.revision,
+        pins=tuple(pins),
+    )
+
+
+def verify_celstudio_asset_manifest(
+    manifest: CelStudioAssetManifest,
+    bible: AssetBible,
+    project_root: str | Path,
+    script: dict[str, Any],
+) -> tuple[CelStudioAssetFinding, ...]:
+    """Verify both sides of every pin; never repairs or mutates either project."""
+    findings: list[CelStudioAssetFinding] = []
+    if (manifest.project_id, manifest.bible_id) != (bible.project_id, bible.bible_id):
+        return (CelStudioAssetFinding(
+            "celstudio.manifest_identity_mismatch", "error", None, None,
+            "Manifest project or Asset Bible identity does not match the supplied Asset Bible.",
+        ),)
+    assets = {asset.asset_id: asset for asset in bible.assets}
+    root = Path(project_root).expanduser().resolve()
+    for pin in manifest.pins:
+        asset = assets.get(pin.asset_id)
+        if asset is None:
+            findings.append(CelStudioAssetFinding(
+                "celstudio.manifest_asset_missing", "error", pin.asset_id, pin.target_id,
+                "Pinned Asset Bible asset no longer exists.",
+            ))
+            continue
+        version = asset.active_version
+        if version is None or version.version_id != pin.asset_version_id:
+            findings.append(CelStudioAssetFinding(
+                "celstudio.manifest_version_drift", "error", pin.asset_id, pin.target_id,
+                "Asset Bible active version differs from the pinned version.",
+            ))
+            continue
+        if asset.kind.value != pin.asset_kind:
+            findings.append(CelStudioAssetFinding(
+                "celstudio.manifest_kind_mismatch", "error", pin.asset_id, pin.target_id,
+                "Asset kind differs from the pinned native mapping.",
+            ))
+            continue
+        try:
+            native_path, digest = _native_digest(root, script, pin.asset_kind, pin.target_id)
+            if native_path != pin.native_path or digest != pin.native_sha256:
+                findings.append(CelStudioAssetFinding(
+                    "celstudio.manifest_native_drift", "error", pin.asset_id, pin.target_id,
+                    "CelStudio native asset path or content hash differs from the pinned manifest.",
+                ))
+        except (KeyError, ValueError, OSError, TypeError) as exc:
+            findings.append(CelStudioAssetFinding(
+                "celstudio.manifest_native_missing", "error", pin.asset_id, pin.target_id,
+                f"Unable to resolve pinned CelStudio asset: {exc}",
+            ))
+    return tuple(findings)
