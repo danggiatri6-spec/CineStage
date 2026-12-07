@@ -168,3 +168,43 @@ def test_pinned_upstream_episode_timeline_compiles_effective_script(tmp_path, re
     assert timeline["fps"] == episode["script"]["fps"]
     assert isinstance(timeline["shots"], list)
     assert timeline["film"]["schema_version"] == 2
+
+
+def test_pinned_upstream_episode_library_inheritance_and_local_override():
+    from celstudio.v2 import project
+
+    series = {
+        "library": {
+            "characters": {"mina": "series/characters/mina.json", "leo": "series/characters/leo.json"},
+            "sets": {"room": "series/sets/room.json"},
+            "props": {"phone": {"sheet": "series/props/phone.png"}},
+        },
+        "references": [{"id": "ref-series", "label": "Series reference"}],
+        "fps": 24,
+        "size": [1920, 1080],
+        "style": {"look": "cinematic"},
+    }
+    stored = {
+        "characters": {"mina": "episodes/ep-01/characters/mina-v2.json"},
+        "references": [{"id": "ref-series", "label": "Episode duplicate"}, {"id": "ref-local"}],
+        "title": "Episode One",
+    }
+
+    effective = project.effective(series, stored)
+    assert effective["characters"] == {
+        "mina": "episodes/ep-01/characters/mina-v2.json",
+        "leo": "series/characters/leo.json",
+    }
+    assert effective["sets"]["room"] == "series/sets/room.json"
+    assert effective["props"]["phone"]["sheet"] == "series/props/phone.png"
+    assert [ref["id"] for ref in effective["references"]] == ["ref-series", "ref-local"]
+    assert effective["fps"] == 24
+    assert effective["size"] == [1920, 1080]
+    assert effective["style"] == {"look": "cinematic"}
+
+    stripped = project._strip(series, effective, stored)
+    assert stripped["characters"] == {"mina": "episodes/ep-01/characters/mina-v2.json"}
+    assert "sets" not in stripped
+    assert "props" not in stripped
+    assert [ref["id"] for ref in stripped["references"]] == ["ref-local"]
+    assert "fps" not in stripped and "size" not in stripped and "style" not in stripped
