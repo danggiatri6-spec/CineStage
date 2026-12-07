@@ -1,0 +1,65 @@
+name: CelStudio Native Runtime Smoke
+
+on:
+  push:
+    branches: [feature/director-core-v1]
+    paths:
+      - "backend/src/cinestage/celstudio/**"
+      - "backend/tests/test_celstudio_upstream_smoke.py"
+      - "backend/cinestage-runtime/celstudio.lock.json"
+      - "scripts/bootstrap_celstudio.py"
+      - ".github/workflows/celstudio-native-smoke.yml"
+  pull_request:
+    paths:
+      - "backend/src/cinestage/celstudio/**"
+      - "backend/tests/test_celstudio_upstream_smoke.py"
+      - "backend/cinestage-runtime/celstudio.lock.json"
+      - "scripts/bootstrap_celstudio.py"
+      - ".github/workflows/celstudio-native-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-runtime-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout CineStage
+        uses: actions/checkout@v4
+
+      - name: Read pinned CelStudio revision
+        id: celstudio
+        shell: bash
+        run: echo "commit=$(python -c 'import json; print(json.load(open("backend/cinestage-runtime/celstudio.lock.json"))["commit"])')" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pinned CelStudio source
+        uses: actions/checkout@v4
+        with:
+          repository: scorpile/CartoonAI
+          ref: ${{ steps.celstudio.outputs.commit }}
+          path: .runtime/CartoonAI
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            backend/pyproject.toml
+            .runtime/CartoonAI/requirements.txt
+
+      - name: Install CelStudio renderer requirements
+        run: python -m pip install -r .runtime/CartoonAI/requirements.txt
+
+      - name: Install CineStage backend
+        working-directory: backend
+        run: python -m pip install -e ".[dev]"
+
+      - name: Verify native project load, compile and real Stage render
+        env:
+          CINESTAGE_CELSTUDIO_ROOT: ${{ github.workspace }}/.runtime/CartoonAI
+          PYTHONPATH: ${{ github.workspace }}/.runtime/CartoonAI:${{ github.workspace }}/backend/src
+        working-directory: backend
+        run: python -m pytest tests/test_celstudio_upstream_smoke.py -q
