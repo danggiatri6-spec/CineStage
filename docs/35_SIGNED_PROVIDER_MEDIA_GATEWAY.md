@@ -18,7 +18,7 @@ The execution worker must be configured with the same `SignedAssetMediaResolver`
 ## Security behavior
 
 - URLs are HMAC-SHA256 signed with a secret of at least 256 bits.
-- The resolver checks exact AssetSnapshot ID/version, project scope, active asset version, approved reference, and content-addressed SHA-256 before issuing a URL.
+- The resolver checks exact AssetSnapshot ID/version and recomputes its canonical SHA-256 from the authoritative Asset Bible; it also verifies project scope, active asset version, reference membership, approval, and content-addressed image SHA-256 before issuing a URL.
 - The gateway checks signature and expiry, reloads the current Asset Bible, re-checks approval and exact revision, reads the stored bytes, and verifies the digest and MIME signature again.
 - Revoking approval or changing the Asset Bible revision invalidates previously issued URLs immediately.
 - Responses are private/no-store and include `X-Content-Type-Options: nosniff`.
