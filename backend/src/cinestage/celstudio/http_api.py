@@ -40,7 +40,7 @@ class DirectorPreviewRequest(BaseModel):
 
 class VerifiedDirectorPreviewRequest(DirectorPreviewRequest):
     bible_id: str = Field(min_length=1)
-    asset_manifest: dict[str, Any]
+    asset_manifest_revision: int = Field(ge=1)
 
 
 class SaveNativeProjectRequest(BaseModel):
@@ -332,7 +332,21 @@ def preview_director_plan_with_asset_pins(
     try:
         root = _project(adapter, projects, project_id)
         base = adapter.load(root).script
-        manifest = CelStudioAssetManifest.from_dict(payload.asset_manifest)
+        manifest_repository = getattr(request.app.state, "celstudio_asset_manifest_repository", None)
+        if manifest_repository is None:
+            raise HTTPException(status_code=503, detail="CelStudio asset manifest repository is not configured")
+        try:
+            stored_manifest = manifest_repository.get(
+                tenant_id=principal.tenant_id,
+                project_id=principal.project_id,
+                celstudio_project_id=project_id,
+                revision=payload.asset_manifest_revision,
+            )
+        except CelStudioAssetManifestNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="CelStudio asset manifest revision not found") from exc
+        manifest = stored_manifest.manifest
+        if manifest.bible_id != payload.bible_id:
+            raise HTTPException(status_code=422, detail="requested Asset Bible does not match the pinned manifest")
         findings = verify_celstudio_asset_manifest(manifest, bible, root, base)
         findings = findings + validate_director_targets_against_manifest(
             manifest, set_name=payload.set_name,
