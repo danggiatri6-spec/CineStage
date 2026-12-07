@@ -339,6 +339,16 @@ class FakeSeriesAdapter(FakeAdapter):
         return {"script": {"id": episode_id, "title": title}, "stored_script": {"id": episode_id, "title": title}, "revision": 1}
     def load_episode(self, root, episode_id):
         return {"script": {"id": episode_id, "fps": 24}, "stored_script": {"id": episode_id}, "revision": 2}
+    def validate_series_library(self, root):
+        return []
+    def series_library_catalogue(self, root, **kwargs):
+        return {"items": [{"kind": "characters", "id": "mina", "episodes": {"ep-01": 2}, "uses": 2}],
+                "total": 1, "counts": {"characters": 1, "sets": 0, "props": 0}, "query": kwargs}
+    def series_library_usage(self, root):
+        return {"characters": {"mina": {"ep-01": {"scenes": ["sc-1"], "shots": ["sh-1"]}}},
+                "sets": {}, "props": {}}
+    def series_asset_usage(self, root, kind, asset_id):
+        return [{"episode": "ep-01", "path": "scenes[0].cast[0]", "message": "used in ep-01"}]
     def save_episode(self, root, episode_id, script, *, expected_revision):
         if expected_revision != 2:
             raise type("ScriptError", (Exception,), {})("stale revision")
@@ -408,3 +418,32 @@ def test_series_route_requires_expected_revisions_and_valid_episode_ids(tmp_path
     assert client.put(base, json={"series": {}}).status_code == 422
     assert client.put(base + "/episodes/ep-01", json={"script": {}}).status_code == 422
     assert client.post(base + "/episodes", json={"episode_id": "../escape"}).status_code == 422
+
+
+
+def test_series_library_catalogue_usage_and_validation_routes(tmp_path):
+    client = make_series_client(tmp_path)
+    base = "/api/v1/celstudio/series/demo/library"
+    catalogue = client.get(base + "?kind=characters&used=true&limit=20")
+    assert catalogue.status_code == 200, catalogue.text
+    assert catalogue.json()["items"][0]["id"] == "mina"
+    assert catalogue.json()["query"]["kind"] == "characters"
+
+    usage = client.get(base + "/usage")
+    assert usage.status_code == 200
+    assert usage.json()["usage"]["characters"]["mina"]["ep-01"]["shots"] == ["sh-1"]
+
+    validation = client.get(base + "/validate")
+    assert validation.status_code == 200
+    assert validation.json() == {"valid": True, "errors": []}
+
+    asset_usage = client.get(base + "/character/mina/usage")
+    assert asset_usage.status_code == 200
+    assert asset_usage.json()["usage"][0]["episode"] == "ep-01"
+
+
+def test_series_library_routes_require_read_scope(tmp_path):
+    client = make_series_client(tmp_path, scopes=frozenset())
+    base = "/api/v1/celstudio/series/demo/library"
+    assert client.get(base).status_code == 403
+    assert client.get(base + "/usage").status_code == 403
