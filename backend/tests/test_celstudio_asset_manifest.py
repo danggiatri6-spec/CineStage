@@ -11,15 +11,15 @@ from cinestage.celstudio.asset_manifest import (
 )
 
 
-def _bible(version="v1", revision=1, kind=AssetKind.CHARACTER, approved=True):
+def _bible(version="v1", revision=1, kind=AssetKind.CHARACTER, approved=True, locked=True):
     return AssetBible(
         project_id="project-1", bible_id="bible-1", revision=revision,
         assets=(AssetRecord(
             asset_id="asset-1", entity_id="entity-1", kind=kind, canonical_name="Mina",
             versions=(
-                AssetVersion(version_id="v1", version_number=1, approved=approved, locked=True),
+                AssetVersion(version_id="v1", version_number=1, approved=approved, locked=locked),
                 *(() if version == "v1" else (
-                    AssetVersion(version_id=version, version_number=2, approved=approved, locked=True),
+                    AssetVersion(version_id=version, version_number=2, approved=approved, locked=locked),
                 )),
             ),
             active_version_id=version,
@@ -149,3 +149,23 @@ def test_director_targets_accept_explicitly_pinned_character(tmp_path):
         manifest, set_name="room", character_by_actor={"mina": "mina"}
     )
     assert findings == ()
+
+
+def test_manifest_requires_locked_version_when_asset_continuity_is_locked(tmp_path):
+    script, target = _project(tmp_path)
+    with pytest.raises(ValueError, match="continuity is locked"):
+        build_celstudio_asset_manifest(
+            _bible(locked=False), tmp_path, script,
+            [CelStudioAssetMapping("asset-1", target)],
+        )
+
+
+def test_manifest_detects_revoked_continuity_version_lock(tmp_path):
+    script, target = _project(tmp_path)
+    manifest = build_celstudio_asset_manifest(
+        _bible(), tmp_path, script, [CelStudioAssetMapping("asset-1", target)]
+    )
+    findings = verify_celstudio_asset_manifest(
+        manifest, _bible(locked=False), tmp_path, script
+    )
+    assert [item.code for item in findings] == ["celstudio.manifest_lock_revoked"]
