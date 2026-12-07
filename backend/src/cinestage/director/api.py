@@ -14,6 +14,7 @@ from cinestage.celstudio.http_api import router as celstudio_router
 from cinestage.assets.http_api import router as assets_router
 from cinestage.assets.media import AssetMediaStore
 from cinestage.assets.repository import AssetBibleRepository
+from cinestage.celstudio.manifest_repository import CelStudioAssetManifestRepository
 
 
 class CompileDirectorRequest(BaseModel):
@@ -46,6 +47,7 @@ def configure_asset_services(
     provider_media_public_base_url: str | None = None,
     provider_media_signing_secret: bytes | None = None,
     provider_media_ttl_seconds: int = 300,
+    celstudio_manifest_repository: CelStudioAssetManifestRepository | None = None,
 ) -> None:
     """Install trusted asset persistence and media adapters during server bootstrap.
 
@@ -57,6 +59,8 @@ def configure_asset_services(
     if (provider_media_public_base_url is None) != (provider_media_signing_secret is None):
         raise ValueError("provider media public URL and signing secret must be configured together")
     app.state.asset_bible_repository = repository
+    if celstudio_manifest_repository is not None:
+        app.state.celstudio_asset_manifest_repository = celstudio_manifest_repository
     app.state.asset_media_service = AssetMediaService(media_store)
     app.state.provider_media_resolver = (
         SignedAssetMediaResolver(
@@ -79,6 +83,7 @@ def create_app() -> FastAPI:
     app.state.celstudio_projects = {}
     app.state.celstudio_adapter = None
     app.state.asset_bible_repository = None
+    app.state.celstudio_asset_manifest_repository = None
     app.state.asset_media_service = None
     app.state.provider_media_resolver = None
     app.state.execution_authenticator = None
