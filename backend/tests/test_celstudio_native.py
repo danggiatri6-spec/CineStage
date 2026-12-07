@@ -102,6 +102,7 @@ def test_native_episode_timeline_patch_is_revision_safe_and_preserves_shots(tmp_
     project.load = lambda root: json.loads((Path(root) / "script.json").read_text(encoding="utf-8"))
     project.load_raw = project.load
     project.check = lambda script, root: []
+    project.compile_project = lambda root: ({"shots": []}, Path(root) / "film.json")
     project.compile_script = lambda script, root: {"schema_version": 2, "fps": 24,
         "shots": [{"id": shot["id"], "duration": shot["duration"]} for shot in script["shots"]]}
     def save(root, script, expect_revision=None):
