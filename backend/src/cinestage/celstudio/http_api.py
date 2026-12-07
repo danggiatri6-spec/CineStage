@@ -161,6 +161,18 @@ def load_series_episode(series_id: str, episode_id: str, request: Request,
         raise _translate(exc) from exc
 
 
+@series_router.get("/{series_id}/episodes/{episode_id}/timeline")
+def load_series_episode_timeline(
+    series_id: str, episode_id: str, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    adapter, root = _series(request, series_id, principal)
+    try:
+        return adapter.compile_episode_timeline(root, episode_id)
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
 @series_router.put("/{series_id}/episodes/{episode_id}")
 def save_series_episode(series_id: str, episode_id: str, payload: SaveNativeEpisodeRequest,
                         request: Request,
