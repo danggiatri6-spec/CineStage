@@ -155,6 +155,17 @@ def _manifest_client(tmp_path, *, project_id="demo", scopes=frozenset({"assets:r
     return TestClient(app), bible
 
 
+def _save_manifest_revision(client, tmp_path, bible, script, mappings):
+    repository = LocalJsonCelStudioAssetManifestRepository(tmp_path / "verified-manifest-store")
+    client.app.state.celstudio_asset_manifest_repository = repository
+    manifest = build_celstudio_asset_manifest(bible, tmp_path, script, mappings)
+    stored = repository.save(
+        manifest, tenant_id="tenant-1", project_id=bible.project_id,
+        celstudio_project_id=bible.project_id, expected_revision=0,
+    )
+    return stored.repository_revision
+
+
 def test_authenticated_asset_manifest_build_and_verify(tmp_path):
     client, _bible = _manifest_client(tmp_path)
     path = "/api/v1/celstudio/projects/demo/asset-manifest"
@@ -195,15 +206,15 @@ def test_verified_director_preview_blocks_native_asset_drift(tmp_path):
     script = {
         "characters": {"mina": "characters/mina.json"}, "sets": {}, "props": {},
     }
-    manifest = build_celstudio_asset_manifest(
-        bible, tmp_path, script, [CelStudioAssetMapping("asset-1", "mina")]
+    manifest_revision = _save_manifest_revision(
+        client, tmp_path, bible, script, [CelStudioAssetMapping("asset-1", "mina")]
     )
     (tmp_path / "characters" / "mina.json").write_text(
         '{"parts":{"head":{}},"rig":{"arms":{}}}', encoding="utf-8"
     )
     payload = {
         "bible_id": "bible-1",
-        "asset_manifest": manifest.to_dict(),
+        "asset_manifest_revision": manifest_revision,
         "director_plan": {},
         "set_name": "room",
         "character_by_actor": {},
@@ -226,12 +237,12 @@ def test_verified_director_preview_blocks_native_asset_drift(tmp_path):
 def test_verified_director_preview_rejects_unpinned_set_and_character(tmp_path):
     client, bible = _manifest_client(tmp_path)
     script = {"characters": {"mina": "characters/mina.json"}, "sets": {}, "props": {}}
-    manifest = build_celstudio_asset_manifest(
-        bible, tmp_path, script, [CelStudioAssetMapping("asset-1", "mina")]
+    manifest_revision = _save_manifest_revision(
+        client, tmp_path, bible, script, [CelStudioAssetMapping("asset-1", "mina")]
     )
     payload = {
         "bible_id": "bible-1",
-        "asset_manifest": manifest.to_dict(),
+        "asset_manifest_revision": manifest_revision,
         "director_plan": {},
         "set_name": "unmapped-room",
         "character_by_actor": {"alice": "unmapped-rig"},
@@ -283,3 +294,24 @@ def test_asset_manifest_save_and_historical_read_routes(tmp_path):
         "bible_id": "bible-1", "manifest": manifest, "expected_revision": 0,
     })
     assert stale.status_code == 409
+
+
+
+def test_verified_director_preview_rejects_client_supplied_manifest(tmp_path):
+    client, _bible = _manifest_client(tmp_path)
+    response = client.post(
+        "/api/v1/celstudio/projects/demo/director-preview-verified",
+        json={
+            "bible_id": "bible-1",
+            "asset_manifest_revision": 1,
+            "asset_manifest": {"pins": []},
+            "director_plan": {},
+            "set_name": "room",
+            "character_by_actor": {},
+            "projection": {
+                "pixels_per_meter": 100, "origin_x": 640, "ground_y": 600,
+                "screen_right_axis": "x", "depth_axis": "z",
+            },
+        },
+    )
+    assert response.status_code == 422
