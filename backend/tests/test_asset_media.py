@@ -1,0 +1,65 @@
+import hashlib
+
+import pytest
+
+from cinestage.assets.media import LocalAssetMediaStore
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"test-payload"
+
+
+def test_local_media_store_round_trips_content_addressed_image(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+
+    assert stored.reference_id == hashlib.sha256(PNG).hexdigest()
+    assert stored.content_sha256 == stored.reference_id
+    assert stored.size_bytes == len(PNG)
+    assert store.exists(stored.reference_id)
+    assert store.read(stored.reference_id) == PNG
+
+
+def test_identical_uploads_are_deduplicated(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    first = store.put_image(PNG, mime_type="image/png")
+    second = store.put_image(PNG, mime_type="image/png")
+
+    assert first == second
+    assert len(list(tmp_path.rglob(first.reference_id))) == 1
+
+
+@pytest.mark.parametrize(
+    ("data", "mime_type"),
+    [
+        (b"", "image/png"),
+        (b"not-an-image", "image/png"),
+        (PNG, "image/svg+xml"),
+        (PNG, "image/jpeg"),
+    ],
+)
+def test_rejects_empty_invalid_or_mismatched_images(tmp_path, data, mime_type):
+    store = LocalAssetMediaStore(tmp_path)
+    with pytest.raises(ValueError):
+        store.put_image(data, mime_type=mime_type)
+
+
+def test_rejects_oversized_image(tmp_path):
+    store = LocalAssetMediaStore(tmp_path, max_bytes=8)
+    with pytest.raises(ValueError, match="max_bytes"):
+        store.put_image(PNG, mime_type="image/png")
+
+
+def test_rejects_path_traversal_and_non_digest_ids(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    with pytest.raises(ValueError, match="reference_id"):
+        store.read("../../etc/passwd")
+
+
+def test_detects_corrupted_stored_content(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    path = tmp_path / stored.reference_id[:2] / stored.reference_id[2:4] / stored.reference_id
+    path.write_bytes(b"corrupted")
+
+    with pytest.raises(IOError, match="hash mismatch"):
+        store.read(stored.reference_id)
