@@ -117,8 +117,8 @@ class LocalJsonCelStudioAssetManifestRepository:
             history_dir.mkdir(parents=True, exist_ok=True)
             current_path.parent.mkdir(parents=True, exist_ok=True)
             history_path = history_dir / f"{next_revision:020d}.json"
-            if history_path.exists():
-                raise CelStudioAssetManifestConflictError("manifest history revision already exists")
+            # The current pointer is authoritative. Replacing an orphaned next
+            # revision recovers a crash after history write but before pointer update.
             payload = json.dumps({
                 "repository_revision": next_revision,
                 "manifest": manifest.to_dict(),
