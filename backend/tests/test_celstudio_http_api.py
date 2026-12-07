@@ -339,6 +339,8 @@ class FakeSeriesAdapter(FakeAdapter):
         return {"script": {"id": episode_id, "title": title}, "stored_script": {"id": episode_id, "title": title}, "revision": 1}
     def load_episode(self, root, episode_id):
         return {"script": {"id": episode_id, "fps": 24}, "stored_script": {"id": episode_id}, "revision": 2}
+    def render_episode_frame(self, root, episode_id, shot_id, time_seconds=0.0, width=None):
+        return b"fake-png"
     def compile_episode_timeline(self, root, episode_id):
         return {"episode_id": episode_id, "revision": 3, "fps": 24, "width": 1920,
                 "height": 1080, "duration": 6.0,
@@ -469,4 +471,22 @@ def test_series_episode_native_timeline_endpoint(tmp_path):
 def test_series_episode_timeline_requires_read_scope(tmp_path):
     client = make_series_client(tmp_path, scopes=frozenset())
     response = client.get("/api/v1/celstudio/series/demo/episodes/ep-01/timeline")
+    assert response.status_code == 403
+
+
+def test_series_episode_frame_uses_native_stage_renderer(tmp_path):
+    client = make_series_client(tmp_path)
+    response = client.get(
+        "/api/v1/celstudio/series/demo/episodes/ep-01/shots/shot-1/frame?t=1.25&width=640"
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    assert response.content == b"fake-png"
+
+
+def test_series_episode_frame_requires_read_scope(tmp_path):
+    client = make_series_client(tmp_path, scopes=frozenset())
+    response = client.get(
+        "/api/v1/celstudio/series/demo/episodes/ep-01/shots/shot-1/frame"
+    )
     assert response.status_code == 403
