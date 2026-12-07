@@ -214,7 +214,11 @@ def verify_celstudio_asset_manifest(
         for pin in manifest.pins
     )
     audit = audit_celstudio_asset_mappings(bible, root, script, mappings)
-    findings.extend(audit.findings)
+    # Approval revocation is reported below with manifest-specific context.
+    findings.extend(
+        finding for finding in audit.findings
+        if finding.code != "celstudio.asset_version_not_approved"
+    )
     assets = {asset.asset_id: asset for asset in bible.assets}
     for pin in manifest.pins:
         asset = assets.get(pin.asset_id)
