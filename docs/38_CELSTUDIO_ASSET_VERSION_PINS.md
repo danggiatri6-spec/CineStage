@@ -64,3 +64,16 @@ Both endpoints require the configured trusted execution authenticator,
 the configured CelStudio project ID. The Asset Bible is loaded from the
 tenant/project-scoped repository; request bodies cannot provide filesystem
 paths. Missing repository/runtime configuration fails closed.
+
+
+## Verified Director preview gate
+
+`POST /api/v1/celstudio/projects/{project_id}/director-preview-verified`
+accepts the normal Director preview payload plus `bible_id` and
+`asset_manifest`. It requires the same trusted authentication and
+`assets:read` project scope as the manifest endpoints. It verifies Asset
+Bible pins and native CelStudio compiler diagnostics before compiling the
+Director preview. Any drift or native project diagnostic blocks preview and
+returns structured findings; it never saves the script. The original
+`director-preview` route remains available for compatibility and does not
+claim to enforce manifest pins.
