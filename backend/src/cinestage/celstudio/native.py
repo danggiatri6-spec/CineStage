@@ -147,6 +147,64 @@ class NativeCelStudioAdapter:
         allowed = set(ids)
         return [item for item in infos if isinstance(item, dict) and item.get("id") in allowed]
 
+    def validate_series_library(self, root):
+        """Run CelStudio's native Library validator against the trusted Series asset root."""
+        path = self._series_root(root)
+        loader = getattr(self._project, "load_series", None)
+        validator = getattr(self._project, "check_library", None)
+        library_of = getattr(self._project, "library_of", None)
+        if not all(callable(fn) for fn in (loader, validator, library_of)):
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no native Series Library validation API")
+        series = loader(path)
+        diagnostics = validator(path, library_of(series))
+        if not isinstance(diagnostics, list):
+            raise TypeError("CelStudio check_library() returned invalid diagnostics")
+        return diagnostics
+
+    def series_library_catalogue(self, root, *, q="", kind=None, used=None, episode=None, limit=200, offset=0):
+        """Delegate filtering and cross-Episode usage aggregation to CelStudio."""
+        path = self._series_root(root)
+        catalogue = getattr(self._project, "library_catalogue", None)
+        if not callable(catalogue):
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no library_catalogue API")
+        if kind is not None and kind not in {"characters", "sets", "props"}:
+            raise ValueError("kind must be characters, sets or props")
+        if used is not None and not isinstance(used, bool):
+            raise ValueError("used must be a boolean or null")
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+        result = catalogue(path, q=q, kind=kind, used=used, episode=episode, limit=limit, offset=offset)
+        if not isinstance(result, dict) or not isinstance(result.get("items"), list):
+            raise TypeError("CelStudio library_catalogue() returned invalid data")
+        return result
+
+    def series_library_usage(self, root):
+        """Return CelStudio's authoritative usage map for all library assets and Episodes."""
+        path = self._series_root(root)
+        usage = getattr(self._project, "series_usage", None)
+        if not callable(usage):
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no series_usage API")
+        result = usage(path)
+        if not isinstance(result, dict):
+            raise TypeError("CelStudio series_usage() returned invalid data")
+        return result
+
+    def series_asset_usage(self, root, kind, asset_id):
+        """Find every Episode reference before a Director attempts to retire a library asset."""
+        path = self._series_root(root)
+        usage = getattr(self._project, "usage_in_series", None)
+        if not callable(usage):
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no usage_in_series API")
+        native_kind = {"character": "characters", "environment": "sets", "prop": "props"}.get(kind, kind)
+        if native_kind not in {"characters", "sets", "props"}:
+            raise ValueError("kind must be characters, sets or props")
+        result = usage(path, native_kind, asset_id)
+        if not isinstance(result, list):
+            raise TypeError("CelStudio usage_in_series() returned invalid data")
+        return result
+
     def _episode_root(self, root, episode_id):
         series_root = self._series_root(root)
         if not isinstance(episode_id, str) or not episode_id or episode_id in (".", "..") or "/" in episode_id or "\\" in episode_id:
