@@ -25,6 +25,7 @@ from .director_bridge import CelStudioDirectorMapping, CelStudioProjection, comp
 from .native import NativeCelStudioUnavailable, NativeCelStudioRenderError
 
 router = APIRouter(prefix="/api/v1/celstudio/projects", tags=["celstudio"])
+series_router = APIRouter(prefix="/api/v1/celstudio/series", tags=["celstudio-series"])
 
 
 class DirectorPreviewRequest(BaseModel):
