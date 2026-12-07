@@ -41,3 +41,12 @@ PYTHONPATH="/path/to/CartoonAI:backend/src" CINESTAGE_CELSTUDIO_ROOT="/path/to/C
 The test verifies the checked-out Git SHA, loads the complete `projects/taller-v3` fixture, validates and compiles it, then renders a real frame through the native Stage and checks the PNG signature. It copies the project to a temporary directory before compilation because CelStudio writes the derived `film.json` alongside the script.
 
 This smoke test is intentionally distinct from mock-based adapter unit tests. CI must provision the pinned checkout and run this test in a dedicated integration job before native runtime integration can be called certified.
+
+
+## Revision-safe Script editing
+
+The native project API returns both the effective `script` and the persisted `stored_script`, plus the persisted `revision`. For a Series Episode, `script` is CelStudio's merged view (Series library + Episode-local data); `stored_script` is the actual Episode `script.json`. Clients should edit the effective script, retain fields they do not understand, and send the revision returned by the last read.
+
+Writes through `PUT /api/v1/celstudio/projects/{project_id}` require `expected_revision`. A missing precondition is rejected by request validation; a stale revision is rejected as HTTP 409 by CelStudio's native `save(..., expect_revision=...)`. Successful saves increment the native revision and retain CelStudio's `script.previous.json` backup. CineStage does not rewrite or flatten the CelStudio schema itself.
+
+The real upstream smoke suite additionally verifies that an unknown CineStage extension object survives a native save round-trip and that a stale write is rejected. Series/Episode-specific authoring routes remain the next part of P0-2; the native runtime's `effective` / `_strip` / `create_episode` behavior has been source-audited, but is not yet exposed as a dedicated CineStage authoring API.
