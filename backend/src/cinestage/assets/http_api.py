@@ -28,6 +28,27 @@ def _services(request: Request):
     return repository, media
 
 
+@router.get("/provider-media/{token}")
+def get_provider_media(token: str, request: Request):
+    """Public bearer URL for a provider; signature, expiry, approval and hash are rechecked."""
+    resolver = getattr(request.app.state, "provider_media_resolver", None)
+    if resolver is None:
+        raise HTTPException(status_code=503, detail="provider media gateway is not configured")
+    try:
+        data, mime_type = resolver.read_token(token)
+    except (ValueError, KeyError, OSError) as exc:
+        raise HTTPException(status_code=404, detail="provider media is unavailable") from exc
+    return Response(
+        content=data, media_type=mime_type,
+        headers={
+            "Cache-Control": "private, no-store, max-age=0",
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": "inline",
+        },
+    )
+
+
 def _scope(principal: ExecutionPrincipal, required: str) -> None:
     if required not in principal.scopes:
         raise HTTPException(status_code=403, detail=f"missing required asset scope: {required}")
