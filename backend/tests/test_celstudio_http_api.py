@@ -364,6 +364,11 @@ class FakeSeriesAdapter(FakeAdapter):
     def patch_episode_timeline(self, root, episode_id, operations, *, expected_revision):
         if expected_revision != 2:
             raise type("ScriptError", (Exception,), {})("stale revision")
+        for operation in operations:
+            if operation.get("type") == "reorder_shots":
+                ids = operation.get("shot_ids")
+                if not isinstance(ids, list) or len(ids) != len(set(ids)) or set(ids) != {"shot-1", "shot-2"}:
+                    raise ValueError("shot_ids must contain every existing shot id exactly once")
         return {"episode_id": episode_id, "revision": 3, "shots": [
             {"id": "shot-2", "duration": 4.0}, {"id": "shot-1", "duration": 2.0}
         ], "operations": operations}
@@ -508,8 +513,7 @@ def test_series_episode_timeline_patch_rejects_invalid_request(tmp_path):
     invalid = client.patch(path, json={"expected_revision": 2, "operations": [
         {"type": "reorder_shots", "shot_ids": ["shot-1", "shot-1"]}
     ]})
-    # The native adapter rejects semantic errors; the fake adapter only exercises routing.
-    assert invalid.status_code == 200
+    assert invalid.status_code == 422
     missing_revision = client.patch(path, json={"operations": []})
     assert missing_revision.status_code == 422
 
