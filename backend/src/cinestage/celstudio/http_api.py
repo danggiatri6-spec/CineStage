@@ -161,6 +161,23 @@ def load_series_episode(series_id: str, episode_id: str, request: Request,
         raise _translate(exc) from exc
 
 
+@series_router.get("/{series_id}/episodes/{episode_id}/shots/{shot_id}/frame")
+def render_series_episode_frame(
+    series_id: str, episode_id: str, shot_id: str, request: Request,
+    t: float = 0.0, width: int | None = None,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    adapter, root = _series(request, series_id, principal)
+    renderer = getattr(adapter, "render_episode_frame", None)
+    if not callable(renderer):
+        raise HTTPException(status_code=503, detail="Configured CelStudio adapter has no Episode frame renderer")
+    try:
+        png = renderer(root, episode_id, shot_id, t, width)
+        return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
 @series_router.get("/{series_id}/episodes/{episode_id}/timeline")
 def load_series_episode_timeline(
     series_id: str, episode_id: str, request: Request,
