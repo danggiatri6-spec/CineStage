@@ -114,10 +114,11 @@ def build_celstudio_asset_manifest(
     native_adapter: Any | None = None,
 ) -> CelStudioAssetManifest:
     """Create a version pin only when every requested mapping passes native audit."""
+    mapping_list = tuple(mappings)
     audit = audit_celstudio_asset_mappings(
-        bible, project_root, script, mappings, native_adapter=native_adapter
+        bible, project_root, script, mapping_list, native_adapter=native_adapter
     )
-    if not audit.valid or len(audit.compatible) != len(tuple(mappings)):
+    if not audit.valid or len(audit.compatible) != len(mapping_list):
         details = "; ".join(f"{f.code}: {f.message}" for f in audit.findings)
         raise ValueError("cannot pin incompatible CelStudio assets" + (f": {details}" if details else ""))
     root = Path(project_root).expanduser().resolve()
