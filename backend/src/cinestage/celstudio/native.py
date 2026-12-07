@@ -98,6 +98,91 @@ class NativeCelStudioAdapter:
         return NativeProjectResult(path, self._project.load(path), film, Path(film_path),
                                    revision=revision, stored_script=stored)
 
+    @staticmethod
+    def _series_root(root):
+        path = Path(root).expanduser().resolve()
+        if not path.is_dir() or not (path / "series.json").is_file():
+            raise FileNotFoundError(f"Not a CelStudio Series directory: {path}")
+        return path
+
+    @staticmethod
+    def _revision(value, label):
+        revision = value.get("revision", 0) if isinstance(value, dict) else None
+        if not isinstance(revision, int) or isinstance(revision, bool) or revision < 0:
+            raise TypeError(f"CelStudio {label} has an invalid revision")
+        return revision
+
+    def load_series(self, root):
+        path = self._series_root(root)
+        loader = getattr(self._project, "load_series", None)
+        if not callable(loader):
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no load_series API")
+        series = loader(path)
+        if not isinstance(series, dict):
+            raise TypeError("CelStudio load_series() returned a non-object")
+        return {"root": path, "series": series, "revision": self._revision(series, "Series")}
+
+    def save_series(self, root, series, *, expected_revision):
+        path = self._series_root(root)
+        if not isinstance(series, dict):
+            raise TypeError("CelStudio Series must be an object")
+        if not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 0:
+            raise ValueError("expected_revision must be a non-negative integer")
+        saver = getattr(self._project, "save_series", None)
+        if not callable(saver):
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no save_series API")
+        saved = saver(path, series, expect_revision=expected_revision)
+        return {"root": path, "series": saved, "revision": self._revision(saved, "saved Series")}
+
+    def list_episodes(self, root):
+        path = self._series_root(root)
+        ids_fn = getattr(self._project, "episode_ids", None)
+        info_fn = getattr(self._project, "episode_info", None)
+        if not callable(ids_fn) or not callable(info_fn):
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no Episode listing APIs")
+        ids = ids_fn(path)
+        infos = info_fn(path)
+        if not isinstance(ids, list) or not isinstance(infos, list):
+            raise TypeError("CelStudio Episode listing returned invalid data")
+        allowed = set(ids)
+        return [item for item in infos if isinstance(item, dict) and item.get("id") in allowed]
+
+    def _episode_root(self, root, episode_id):
+        series_root = self._series_root(root)
+        if not isinstance(episode_id, str) or not episode_id or episode_id in (".", "..") or "/" in episode_id or "\\\\" in episode_id:
+            raise ValueError("Invalid Episode id")
+        ids_fn = getattr(self._project, "episode_ids", None)
+        if not callable(ids_fn):
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no episode_ids API")
+        if episode_id not in ids_fn(series_root):
+            raise FileNotFoundError(f"CelStudio Episode not found: {episode_id}")
+        episode = (series_root / "episodes" / episode_id).resolve()
+        if series_root not in episode.parents or not (episode / "script.json").is_file():
+            raise FileNotFoundError(f"Invalid CelStudio Episode directory: {episode_id}")
+        return episode
+
+    def load_episode(self, root, episode_id):
+        path = self._episode_root(root, episode_id)
+        result = self.load(path)
+        return {"root": path, "script": result.script, "stored_script": result.stored_script,
+                "revision": result.revision}
+
+    def save_episode(self, root, episode_id, script, *, expected_revision):
+        path = self._episode_root(root, episode_id)
+        return self.save(path, script, expected_revision=expected_revision)
+
+    def create_episode(self, root, episode_id, title=""):
+        path = self._series_root(root)
+        creator = getattr(self._project, "create_episode", None)
+        if not callable(creator):
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no create_episode API")
+        created = creator(path, episode_id, title)
+        created_path = Path(created).expanduser().resolve()
+        expected_parent = (path / "episodes").resolve()
+        if created_path.parent != expected_parent or created_path.name not in self._project.episode_ids(path):
+            raise RuntimeError("CelStudio created an Episode outside the Series")
+        return self.load_episode(path, created_path.name)
+
     def render_frame(self, root, shot_id: str, time_seconds: float, width: int | None = None) -> bytes:
         """Render one native CelStudio frame as PNG bytes.
 
