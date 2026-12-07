@@ -123,3 +123,29 @@ def test_manifest_detects_revoked_asset_version_approval(tmp_path):
         manifest, _bible(approved=False), tmp_path, script
     )
     assert [item.code for item in findings] == ["celstudio.manifest_approval_revoked"]
+
+
+def test_director_targets_must_be_pinned_by_manifest(tmp_path):
+    script, target = _project(tmp_path)
+    manifest = build_celstudio_asset_manifest(
+        _bible(), tmp_path, script, [CelStudioAssetMapping("asset-1", target)]
+    )
+    findings = validate_director_targets_against_manifest(
+        manifest, set_name="unmapped-room",
+        character_by_actor={"mina": "unmapped-rig"},
+    )
+    assert {item.code for item in findings} == {
+        "celstudio.manifest_unpinned_environment",
+        "celstudio.manifest_unpinned_character",
+    }
+
+
+def test_director_targets_accept_explicitly_pinned_character(tmp_path):
+    script, target = _project(tmp_path)
+    manifest = build_celstudio_asset_manifest(
+        _bible(), tmp_path, script, [CelStudioAssetMapping("asset-1", target)]
+    )
+    findings = validate_director_targets_against_manifest(
+        manifest, set_name="room", character_by_actor={"mina": "mina"}
+    )
+    assert findings == ()
