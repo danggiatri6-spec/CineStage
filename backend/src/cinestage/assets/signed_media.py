@@ -75,6 +75,8 @@ class SignedAssetMediaResolver:
             raise ValueError("provider media public_base_url must be an HTTPS origin")
         if parsed.query or parsed.fragment:
             raise ValueError("provider media public_base_url cannot include query or fragment")
+        if parsed.path not in ("", "/"):
+            raise ValueError("provider media public_base_url must be an origin without a path")
         if not 30 <= ttl_seconds <= 900:
             raise ValueError("provider media URL TTL must be between 30 and 900 seconds")
         self.repository = repository
@@ -93,8 +95,8 @@ class SignedAssetMediaResolver:
         if asset is None:
             raise ValueError("asset is not part of the requested Asset Bible")
         version = next((item for item in asset.versions if item.version_id == version_id), None)
-        if version is None:
-            raise ValueError("asset version is not part of the requested Asset Bible")
+        if version is None or asset.active_version_id != version_id:
+            raise ValueError("asset version is not the active version in the requested Asset Bible")
         reference = next((item for item in version.reference_images
                           if item.reference_id == reference_id), None)
         if reference is None or not reference.approved:
