@@ -254,3 +254,18 @@ def test_manifest_rejects_reference_image_only_asset_kinds():
                 target_id="wardrobe-1", native_path=None, native_sha256="b" * 64,
             ),),
         )
+
+
+def test_manifest_verification_reaudits_native_puppet_rig_compatibility(tmp_path):
+    script, target = _project(tmp_path)
+    bible = _bible()
+    manifest = build_celstudio_asset_manifest(
+        bible, tmp_path, script, [CelStudioAssetMapping("asset-1", target)]
+    )
+    (tmp_path / "characters" / "mina.json").write_text(
+        json.dumps({"parts": {"head": {}}, "rig": {}}), encoding="utf-8"
+    )
+    findings = verify_celstudio_asset_manifest(manifest, bible, tmp_path, script)
+    codes = {item.code for item in findings}
+    assert "celstudio.native_asset_incompatible" in codes
+    assert "celstudio.manifest_native_drift" in codes
