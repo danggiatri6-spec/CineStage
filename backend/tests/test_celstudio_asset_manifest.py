@@ -8,6 +8,7 @@ from cinestage.celstudio.asset_manifest import (
     CelStudioAssetManifest,
     build_celstudio_asset_manifest,
     verify_celstudio_asset_manifest,
+    validate_director_targets_against_manifest,
 )
 
 
