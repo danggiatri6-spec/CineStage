@@ -29,6 +29,17 @@ active Asset Bible versions and compatible native CelStudio targets can be
 pinned. Character targets must contain native parts and Puppet rig structures;
 reference images alone are not character rigs.
 
+## Durable manifest revisions
+
+The manifest can now be persisted independently of the request payload:
+
+- POST /api/v1/celstudio/projects/{project_id}/asset-manifest/save accepts bible_id, a manifest, and expected_revision. The server re-verifies the manifest against the current Asset Bible and native CelStudio project before writing. The first repository revision uses expected_revision: 0; each successful save increments it exactly once.
+- GET /api/v1/celstudio/projects/{project_id}/asset-manifest returns the current revision. Supplying ?revision=N retrieves that immutable historical revision.
+
+Persistence is scoped by authenticated tenant, project and configured CelStudio project ID. Storage paths are derived from hashes, not request input. Writes use atomic replacement and optimistic concurrency; stale writes return HTTP 409. Historical records are append-only and can be inspected for rollback or comparison, but rollback is an explicit new save after verification rather than mutation of old history.
+
+The local JSON repository is a development/single-node adapter. Its lock is process-local; multi-worker or multi-node production deployments must provide a transactional implementation of CelStudioAssetManifestRepository.
+
 ## Director preview enforcement
 
 `POST /api/v1/celstudio/projects/{project_id}/director-preview-verified`
@@ -46,7 +57,7 @@ pin guarantees.
 
 ## Safety and limitations
 
-- Manifest creation and verification are read-only with respect to CelStudio.
+- Manifest creation, verification and persistence are read-only with respect to CelStudio source files.
 - Native content drift, Asset Bible version drift, approval revocation, identity
   mismatch and unpinned Director targets are blocking findings.
 - This is a one-way identity/version binding, not an automatic importer/exporter.
