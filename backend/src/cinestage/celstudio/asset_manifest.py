@@ -129,6 +129,10 @@ def build_celstudio_asset_manifest(
         version = asset.active_version
         if version is None:
             raise ValueError(f"asset {asset.asset_id} has no active version")
+        if not version.approved:
+            raise ValueError(f"asset {asset.asset_id} active version is not approved")
+        if asset.locks.continuity and not version.locked:
+            raise ValueError(f"asset {asset.asset_id} continuity is locked but its active version is not locked")
         native_path, digest = _native_digest(root, script, asset.kind.value, mapping.target_id)
         pins.append(CelStudioAssetPin(
             asset_id=asset.asset_id,
@@ -181,6 +185,12 @@ def verify_celstudio_asset_manifest(
             findings.append(CelStudioAssetFinding(
                 "celstudio.manifest_approval_revoked", "error", pin.asset_id, pin.target_id,
                 "The pinned Asset Bible version is no longer approved.",
+            ))
+            continue
+        if asset.locks.continuity and not version.locked:
+            findings.append(CelStudioAssetFinding(
+                "celstudio.manifest_lock_revoked", "error", pin.asset_id, pin.target_id,
+                "Asset Bible continuity is locked but the active version is no longer locked.",
             ))
             continue
         if asset.kind.value != pin.asset_kind:
