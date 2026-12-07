@@ -21,6 +21,8 @@ class NativeProjectResult:
     script: dict[str, Any]
     film: dict[str, Any] | None = None
     film_path: Path | None = None
+    revision: int = 0
+    stored_script: dict[str, Any] | None = None
 
 
 class NativeCelStudioAdapter:
@@ -62,16 +64,23 @@ class NativeCelStudioAdapter:
     def load(self, root):
         path = self._root(root)
         script = self._project.load(path)
-        if not isinstance(script, dict):
+        stored = self._project.load_raw(path)
+        if not isinstance(script, dict) or not isinstance(stored, dict):
             raise TypeError("CelStudio load() returned a non-object")
-        return NativeProjectResult(path, script)
+        revision = stored.get("revision", 0)
+        if not isinstance(revision, int) or isinstance(revision, bool) or revision < 0:
+            raise TypeError("CelStudio stored script has an invalid revision")
+        return NativeProjectResult(path, script, revision=revision, stored_script=stored)
 
     def load_raw(self, root):
         path = self._root(root)
         script = self._project.load_raw(path)
         if not isinstance(script, dict):
             raise TypeError("CelStudio load_raw() returned a non-object")
-        return NativeProjectResult(path, script)
+        revision = script.get("revision", 0)
+        if not isinstance(revision, int) or isinstance(revision, bool) or revision < 0:
+            raise TypeError("CelStudio stored script has an invalid revision")
+        return NativeProjectResult(path, script, revision=revision, stored_script=script)
 
     def validate(self, root, script=None):
         path = self._root(root)
@@ -84,7 +93,10 @@ class NativeCelStudioAdapter:
     def compile(self, root):
         path = self._root(root)
         film, film_path = self._project.compile_project(path)
-        return NativeProjectResult(path, self._project.load(path), film, Path(film_path))
+        stored = self._project.load_raw(path)
+        revision = stored.get("revision", 0)
+        return NativeProjectResult(path, self._project.load(path), film, Path(film_path),
+                                   revision=revision, stored_script=stored)
 
     def render_frame(self, root, shot_id: str, time_seconds: float, width: int | None = None) -> bytes:
         """Render one native CelStudio frame as PNG bytes.
@@ -176,5 +188,11 @@ class NativeCelStudioAdapter:
         path = self._root(root)
         if not isinstance(script, dict):
             raise TypeError("CelStudio script must be an object")
+        if expected_revision is None:
+            raise ValueError("expected_revision is required for safe native project writes")
+        if not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 0:
+            raise ValueError("expected_revision must be a non-negative integer")
         saved = self._project.save(path, script, expect_revision=expected_revision)
-        return NativeProjectResult(path, saved)
+        stored = self._project.load_raw(path)
+        revision = stored.get("revision", 0)
+        return NativeProjectResult(path, saved, revision=revision, stored_script=stored)
