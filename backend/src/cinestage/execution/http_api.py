@@ -66,8 +66,43 @@ def _bind_asset_manifest(request: Request, plan: dict[str, Any], principal: Exec
             celstudio_project_id=principal.project_id, revision=revision)
     except CelStudioAssetManifestNotFoundError as exc:
         raise HTTPException(status_code=404, detail="CelStudio asset manifest revision not found") from exc
-    bound["_cinestage_asset_manifest"] = {"repository_revision": stored.repository_revision,
-        "manifest": stored.manifest.to_dict()}
+    manifest = stored.manifest
+    # Every generation route in this compiled plan (keyframe and/or video) must
+    # consume the exact Asset Bible revision captured by the native manifest.
+    # This keeps hybrid routes aligned while leaving either route usable alone.
+    expected_snapshot_id = f"{manifest.bible_id}:r{manifest.bible_revision}"
+    routes = bound.get("routes") or []
+    for route_plan in routes:
+        package = route_plan.get("prompt_package") if isinstance(route_plan, dict) else None
+        if not package:
+            continue
+        if package.get("asset_snapshot_id") != expected_snapshot_id:
+            raise HTTPException(
+                status_code=422,
+                detail="generation prompt package AssetSnapshot does not match the pinned manifest revision",
+            )
+        if str(package.get("asset_snapshot_version")) != str(manifest.bible_revision):
+            raise HTTPException(
+                status_code=422,
+                detail="generation prompt package AssetSnapshot version does not match the pinned manifest revision",
+            )
+        pins_by_asset = {pin.asset_id: pin for pin in manifest.pins}
+        for binding in package.get("asset_bindings") or []:
+            if not isinstance(binding, dict):
+                raise HTTPException(status_code=422, detail="generation asset binding is invalid")
+            asset_type = binding.get("asset_type")
+            if asset_type not in {"character", "environment", "prop"}:
+                continue
+            pin = pins_by_asset.get(binding.get("asset_id"))
+            if pin is None or pin.asset_version_id != binding.get("version_id") or pin.asset_kind != asset_type:
+                raise HTTPException(
+                    status_code=422,
+                    detail="generation asset binding is not covered by the pinned CelStudio manifest",
+                )
+    bound["_cinestage_asset_manifest"] = {
+        "repository_revision": stored.repository_revision,
+        "manifest": manifest.to_dict(),
+    }
     return bound
 
 def _translate(exc: Exception) -> HTTPException:
