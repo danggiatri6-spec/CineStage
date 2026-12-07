@@ -125,3 +125,31 @@ def test_pinned_upstream_series_episode_round_trip(tmp_path, real_celstudio_proj
         adapter.save_episode(series_root, "episode-01", edited_episode, expected_revision=1)
     with pytest.raises(ValueError, match="Invalid Episode id"):
         adapter.load_episode(series_root, "../outside")
+
+
+def test_pinned_upstream_series_library_catalogue_and_usage(tmp_path):
+    from celstudio.v2 import project
+    from cinestage.celstudio.native import NativeCelStudioAdapter
+
+    root = project.create_series(tmp_path, "library-fixture", "Library Fixture")
+    (root / "characters" / "mina.json").write_text('{"name":"Mina"}', encoding="utf-8")
+    (root / "sets" / "room.json").write_text('{"layers":[]}', encoding="utf-8")
+    (root / "assets" / "lamp.png").write_bytes(b"fixture")
+    adapter = NativeCelStudioAdapter(project)
+    loaded = adapter.load_series(root)
+    series = dict(loaded["series"])
+    series["library"] = {
+        "characters": {"mina": "characters/mina.json"},
+        "sets": {"room": "sets/room.json"},
+        "props": {"lamp": {"sheet": "assets/lamp.png"}},
+    }
+    saved = adapter.save_series(root, series, expected_revision=loaded["revision"])
+    assert saved["revision"] == loaded["revision"] + 1
+
+    catalogue = adapter.series_library_catalogue(root)
+    assert catalogue["total"] == 3
+    assert catalogue["counts"] == {"characters": 1, "sets": 1, "props": 1}
+    assert {item["id"] for item in catalogue["items"]} == {"mina", "room", "lamp"}
+    assert adapter.validate_series_library(root) == []
+    assert adapter.series_library_usage(root) == {"characters": {}, "sets": {}, "props": {}}
+    assert adapter.series_asset_usage(root, "character", "mina") == []
