@@ -78,3 +78,19 @@ Routes:
 Every route requires an authenticated execution principal. The principal's project scope must match the Series ID; reads require `scripts:read`, writes require `scripts:write`. Episode IDs are constrained at the HTTP boundary and checked again against CelStudio's native Episode index before resolving a directory. Stale native writes return HTTP 409; missing Series/Episodes return 404; missing revision or malformed IDs return 422.
 
 The backend repository currently provides router modules rather than a single application factory. The embedding application is responsible for mounting both `router` and `series_router`, initializing `celstudio_adapter`, and populating the trusted `celstudio_series` mapping. Integration tests mount the Series router with a fake adapter and authenticated principal; the separate pinned-runtime smoke suite exercises the real native lifecycle.
+
+
+## Series Library native inspection API
+
+Series Library remains owned by CelStudio's native `series.json` and asset files. CineStage delegates catalogue, validation and usage semantics to the pinned runtime; it does not create a parallel asset index or mutate asset files behind CelStudio.
+
+The authenticated `series_router` exposes read-only inspection routes:
+
+- `GET /api/v1/celstudio/series/{series_id}/library` — native `library_catalogue` with `q`, `kind` (`characters`, `sets`, `props`), `used`, `episode`, `limit` and `offset` filters.
+- `GET /api/v1/celstudio/series/{series_id}/library/usage` — native `series_usage` map across Episodes.
+- `GET /api/v1/celstudio/series/{series_id}/library/validate` — native `check_library` diagnostics.
+- `GET /api/v1/celstudio/series/{series_id}/library/{kind}/{asset_id}/usage` — native `usage_in_series` references before an asset is retired.
+
+All routes require the authenticated project scope to match the Series ID and `scripts:read`. The host application must mount `series_router` and configure the trusted `app.state.celstudio_series` mapping as described above.
+
+Library writes continue through the existing revision-safe Series save route (`PUT /api/v1/celstudio/series/{series_id}`), which delegates to CelStudio `save_series` and its native Library validation and backup behavior. This stage intentionally does not add direct file upload/delete endpoints: asset file lifecycle, safe replacement, and deletion protection must be designed against CelStudio's native asset conventions before exposing mutation operations.
