@@ -46,7 +46,7 @@ class VerifiedDirectorPreviewRequest(DirectorPreviewRequest):
 class SaveNativeProjectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     script: dict[str, Any]
-    expected_revision: int | None = None
+    expected_revision: int = Field(ge=0)
 
 
 class AssetManifestBuildRequest(BaseModel):
@@ -82,6 +82,12 @@ def _project(adapter, projects, project_id: str):
 
 def _serialize(result):
     data = {"root": str(result.root), "script": result.script}
+    revision = getattr(result, "revision", None)
+    if revision is not None:
+        data["revision"] = revision
+    stored_script = getattr(result, "stored_script", None)
+    if stored_script is not None:
+        data["stored_script"] = stored_script
     film, film_path = getattr(result, "film", None), getattr(result, "film_path", None)
     if film is not None:
         data["film"] = film
