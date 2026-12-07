@@ -1,8 +1,4 @@
-""""HTTP boundary for Director Core and native CelStudio project operations.
-
-CelStudio project roots are registered by trusted local application code through
-configure_celstudio_projects(); they are never accepted from HTTP clients.
-"""
+"""HTTP boundary for Director Core, CelStudio, and project assets."""
 from __future__ import annotations
 from pathlib import Path
 from typing import Mapping
@@ -15,6 +11,9 @@ from .plan_compiler import DirectorPlanCompilationError, compile_director_plan
 from .validation import validate_director_intent
 from cinestage.execution.http_api import router as execution_router
 from cinestage.celstudio.http_api import router as celstudio_router
+from cinestage.assets.http_api import router as assets_router
+from cinestage.assets.media import AssetMediaStore
+from cinestage.assets.repository import AssetBibleRepository
 
 
 class CompileDirectorRequest(BaseModel):
@@ -26,12 +25,7 @@ class CompileDirectorRequest(BaseModel):
 
 
 def configure_celstudio_projects(app: FastAPI, projects: Mapping[str, str | Path], adapter=None) -> None:
-    """Register trusted project IDs and roots for the local CelStudio API.
-
-    Call this from deployment/bootstrap code after authenticating the operator.
-    The optional adapter enables fake runtimes in tests; otherwise the native
-    CelStudio runtime is imported lazily on first configuration.
-    """
+    """Register trusted project IDs and roots for the local CelStudio API."""
     normalized = {}
     for project_id, root in projects.items():
         if not isinstance(project_id, str) or not project_id or "/" in project_id or "\\" in project_id:
@@ -47,10 +41,26 @@ def configure_celstudio_projects(app: FastAPI, projects: Mapping[str, str | Path
     app.state.celstudio_adapter = adapter
 
 
+def configure_asset_services(
+    app: FastAPI, *, repository: AssetBibleRepository, media_store: AssetMediaStore,
+) -> None:
+    """Install trusted asset persistence and media adapters during server bootstrap.
+
+    Authenticator setup remains independent and mandatory: all asset routes still
+    require a trusted ExecutionPrincipal and explicit asset scopes.
+    """
+    from cinestage.assets.service import AssetMediaService
+    app.state.asset_bible_repository = repository
+    app.state.asset_media_service = AssetMediaService(media_store)
+
+
 def create_app() -> FastAPI:
-    app = FastAPI(title="CineStage Director Core API", version="0.2.0")
+    app = FastAPI(title="CineStage Director Core API", version="0.3.0")
     app.state.celstudio_projects = {}
     app.state.celstudio_adapter = None
+    app.state.asset_bible_repository = None
+    app.state.asset_media_service = None
+    app.state.execution_authenticator = None
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -71,6 +81,7 @@ def create_app() -> FastAPI:
 
     app.include_router(execution_router)
     app.include_router(celstudio_router)
+    app.include_router(assets_router)
     return app
 
 
