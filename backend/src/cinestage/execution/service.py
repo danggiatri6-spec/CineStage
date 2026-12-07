@@ -57,8 +57,9 @@ class ExecutionService:
         context = job.input_snapshot.get("asset_context") or {}
         snapshot_id = package.get("asset_snapshot_id")
         snapshot_version = package.get("asset_snapshot_version")
-        if not snapshot_id or not snapshot_version:
-            raise ExecutionRejectedError("asset snapshot identity is missing from the immutable job")
+        snapshot_sha256 = package.get("asset_snapshot_sha256")
+        if not snapshot_id or not snapshot_version or not snapshot_sha256:
+            raise ExecutionRejectedError("asset snapshot identity/hash is missing from the immutable job")
         if context.get("tenant_id") != job.tenant_id or context.get("project_id") != job.project_id:
             raise ExecutionRejectedError("asset media context does not match the job tenant/project")
         resolved = []
@@ -68,6 +69,7 @@ class ExecutionService:
                 reference_id=reference_id, tenant_id=job.tenant_id,
                 project_id=job.project_id, asset_snapshot_id=snapshot_id,
                 asset_snapshot_version=snapshot_version,
+                asset_snapshot_sha256=snapshot_sha256,
             )
             parsed = urlparse(media.uri)
             if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
