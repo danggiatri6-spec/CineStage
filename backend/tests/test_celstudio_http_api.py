@@ -8,6 +8,7 @@ from cinestage.execution.principal import ExecutionPrincipal
 from cinestage.celstudio.http_api import router
 from cinestage.celstudio.asset_sync import CelStudioAssetMapping
 from cinestage.celstudio.asset_manifest import build_celstudio_asset_manifest
+from cinestage.celstudio.manifest_repository import LocalJsonCelStudioAssetManifestRepository
 
 
 class FakeAdapter:
@@ -250,3 +251,35 @@ def test_verified_director_preview_rejects_unpinned_set_and_character(tmp_path):
         "celstudio.manifest_unpinned_environment",
         "celstudio.manifest_unpinned_character",
     }
+
+
+
+def test_asset_manifest_save_and_historical_read_routes(tmp_path):
+    client, bible = _manifest_client(
+        tmp_path, scopes=frozenset({"assets:read", "assets:write"})
+    )
+    # Attach a durable repository to the test app through the client fixture's app state.
+    repository = LocalJsonCelStudioAssetManifestRepository(tmp_path / "manifest-store")
+    client.app.state.celstudio_asset_manifest_repository = repository
+    script = {
+        "characters": {"mina": "characters/mina.json"}, "sets": {}, "props": {},
+    }
+    manifest = build_celstudio_asset_manifest(
+        bible, tmp_path, script, [CelStudioAssetMapping("asset-1", "mina")]
+    ).to_dict()
+    base = "/api/v1/celstudio/projects/demo/asset-manifest"
+    saved = client.post(base + "/save", json={
+        "bible_id": "bible-1", "manifest": manifest, "expected_revision": 0,
+    })
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["saved"] is True
+    assert saved.json()["repository_revision"] == 1
+
+    current = client.get(base)
+    historical = client.get(base + "?revision=1")
+    assert current.status_code == historical.status_code == 200
+    assert current.json() == historical.json()
+    stale = client.post(base + "/save", json={
+        "bible_id": "bible-1", "manifest": manifest, "expected_revision": 0,
+    })
+    assert stale.status_code == 409
