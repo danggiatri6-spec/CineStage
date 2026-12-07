@@ -79,3 +79,58 @@ def test_native_renderer_validates_shot_and_time(project_dir):
         adapter.render_frame(project_dir, "s1", 3.0)
     with pytest.raises(KeyError):
         adapter.render_frame(project_dir, "missing", 1.0)
+
+
+def test_native_episode_timeline_patch_is_revision_safe_and_preserves_shots(tmp_path):
+    series_root = tmp_path / "series"
+    episode_root = series_root / "episodes" / "ep-01"
+    episode_root.mkdir(parents=True)
+    (series_root / "series.json").write_text('{"kind":"series","id":"series","revision":1}', encoding="utf-8")
+    original = {
+        "kind": "script", "schema_version": 2, "id": "ep-01", "revision": 2,
+        "fps": 24, "width": 1920, "height": 1080,
+        "shots": [
+            {"id": "s1", "duration": 3.0, "actions": [{"on": "actor", "do": "wave", "t": 1}]},
+            {"id": "s2", "duration": 4.0, "actions": []},
+        ],
+        "cinestage_extension": {"preserve": True},
+    }
+    (episode_root / "script.json").write_text(json.dumps(original), encoding="utf-8")
+
+    project = ModuleType("fake_series_project")
+    project.episode_ids = lambda root: ["ep-01"]
+    project.load = lambda root: json.loads((Path(root) / "script.json").read_text(encoding="utf-8"))
+    project.load_raw = project.load
+    project.check = lambda script, root: []
+    project.compile_script = lambda script, root: {"schema_version": 2, "fps": 24,
+        "shots": [{"id": shot["id"], "duration": shot["duration"]} for shot in script["shots"]]}
+    def save(root, script, expect_revision=None):
+        persisted = json.loads((Path(root) / "script.json").read_text(encoding="utf-8"))
+        if persisted.get("revision", 0) != expect_revision:
+            raise type("ScriptError", (Exception,), {})("stale revision")
+        saved = dict(script)
+        saved["revision"] = expect_revision + 1
+        (Path(root) / "script.json").write_text(json.dumps(saved), encoding="utf-8")
+        return saved
+    project.save = save
+
+    adapter = NativeCelStudioAdapter(project)
+    timeline = adapter.patch_episode_timeline(series_root, "ep-01", [
+        {"type": "set_shot_duration", "shot_id": "s1", "duration": 2.25},
+        {"type": "reorder_shots", "shot_ids": ["s2", "s1"]},
+    ], expected_revision=2)
+    assert timeline["revision"] == 3
+    assert [(shot["id"], shot["duration"]) for shot in timeline["shots"]] == [
+        ("s2", 4.0), ("s1", 2.25)
+    ]
+    saved = json.loads((episode_root / "script.json").read_text(encoding="utf-8"))
+    assert saved["cinestage_extension"] == {"preserve": True}
+    assert saved["shots"][1]["actions"] == original["shots"][0]["actions"]
+    with pytest.raises(ValueError, match="shot_ids must contain every existing"):
+        adapter.patch_episode_timeline(series_root, "ep-01", [
+            {"type": "reorder_shots", "shot_ids": ["s1", "s1"]}
+        ], expected_revision=3)
+    with pytest.raises(Exception, match="stale revision"):
+        adapter.patch_episode_timeline(series_root, "ep-01", [
+            {"type": "set_shot_duration", "shot_id": "s1", "duration": 2.0}
+        ], expected_revision=2)
