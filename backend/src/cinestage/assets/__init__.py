@@ -9,12 +9,14 @@ from .repository import (
     AssetBibleConflictError, AssetBibleNotFoundError,
     AssetBibleRepository, LocalJsonAssetBibleRepository,
 )
+from .signed_media import SignedAssetMediaResolver, SignedAssetMediaTokens
 
 __all__ = [
     "AssetMediaStore", "LocalAssetMediaStore", "StoredMedia",
     "AssetMediaService", "AssetReferenceUpload",
     "AssetBibleConflictError", "AssetBibleNotFoundError",
     "AssetBibleRepository", "LocalJsonAssetBibleRepository",
+    "SignedAssetMediaResolver", "SignedAssetMediaTokens",
     "AssetBible", "AssetKind", "AssetLock", "AssetRecord",
     "AssetReferenceImage", "AssetRelationship", "AssetRelationshipKind",
     "AssetVersion", "ReferenceRole",
