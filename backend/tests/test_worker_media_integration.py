@@ -106,7 +106,7 @@ def test_worker_resolves_snapshot_media_and_provider_can_fetch_gateway(tmp_path)
 
     completed = execution.run_one("separate-worker-1")
     assert completed.job_id == job.job_id
-    assert completed.status.value == "succeeded"
+    assert completed.status.value == "succeeded", completed.error
 
     submitted_package = provider.submissions["worker-media-e2e"]["prompt_package"]
     resolved = submitted_package["resolved_media"]
