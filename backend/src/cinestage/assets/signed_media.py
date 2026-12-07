@@ -120,10 +120,8 @@ class SignedAssetMediaResolver:
             raise ValueError("Asset Bible changed after the immutable AssetSnapshot was compiled")
         matches = []
         for asset in bible.assets:
-            version = next((v for v in asset.versions if v.version_id == v.version_id), None)
+            version = asset.active_version
             if version is None:
-                continue
-            if version.version_id != asset.active_version_id:
                 continue
             if any(ref.reference_id == reference_id for ref in version.reference_images):
                 matches.append((asset, version))
