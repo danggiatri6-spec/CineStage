@@ -61,3 +61,20 @@ The CineStage native adapter now exposes `load_series`, `save_series`, `list_epi
 Episode reads return both CelStudio's effective merged script and its persisted `stored_script`. Episode writes go through the upstream `save(..., expect_revision=...)`, which applies CelStudio's inverse `_strip` operation so Series Library assets and inherited defaults are not flattened into the Episode file. The real-runtime smoke suite covers Series and Episode revision increments, previous-file backups, inherited defaults, unknown extension preservation, stale-write rejection, and traversal rejection.
 
 These are adapter-level operations at this stage; dedicated HTTP authoring routes and authorization policy are still pending. Do not treat the Series/Episode workflow as UI/API complete until those routes and their authorization tests are implemented.
+
+
+## Series and Episode HTTP authoring API
+
+The Series router is exported as `series_router` from `cinestage.celstudio.http_api` and is mounted separately from the ordinary Project router. The host application must include this router and provide `app.state.celstudio_series`, a trusted mapping of authorized Series IDs to Series directories; request bodies never supply filesystem paths.
+
+Routes:
+- `GET /api/v1/celstudio/series/{series_id}` — effective Series document and revision
+- `PUT /api/v1/celstudio/series/{series_id}` — save with mandatory `expected_revision`
+- `GET /api/v1/celstudio/series/{series_id}/episodes` — native Episode summaries
+- `POST /api/v1/celstudio/series/{series_id}/episodes` — native Episode creation
+- `GET /api/v1/celstudio/series/{series_id}/episodes/{episode_id}` — effective and persisted Episode scripts
+- `PUT /api/v1/celstudio/series/{series_id}/episodes/{episode_id}` — save with mandatory `expected_revision`
+
+Every route requires an authenticated execution principal. The principal's project scope must match the Series ID; reads require `scripts:read`, writes require `scripts:write`. Episode IDs are constrained at the HTTP boundary and checked again against CelStudio's native Episode index before resolving a directory. Stale native writes return HTTP 409; missing Series/Episodes return 404; missing revision or malformed IDs return 422.
+
+The backend repository currently provides router modules rather than a single application factory. The embedding application is responsible for mounting both `router` and `series_router`, initializing `celstudio_adapter`, and populating the trusted `celstudio_series` mapping. Integration tests mount the Series router with a fake adapter and authenticated principal; the separate pinned-runtime smoke suite exercises the real native lifecycle.
