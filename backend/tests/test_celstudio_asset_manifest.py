@@ -181,7 +181,7 @@ def test_manifest_detects_unrelated_asset_bible_revision_change(tmp_path):
     assert [item.code for item in findings] == ["celstudio.manifest_bible_revision_drift"]
 
 
-def test_manifest_detects_celstudio_script_configuration_drift(tmp_path):
+def test_manifest_detects_celstudio_asset_index_drift(tmp_path):
     script, target = _project(tmp_path)
     bible = _bible()
     manifest = build_celstudio_asset_manifest(
