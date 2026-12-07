@@ -239,6 +239,73 @@ class NativeCelStudioAdapter:
                 "duration": sum(float(s.get("duration", 0)) for s in film["shots"] if isinstance(s, dict)),
                 "shots": film["shots"], "film": film}
 
+    def patch_episode_timeline(self, root, episode_id, operations, *, expected_revision):
+        """Apply a small, explicit set of edits to the native Episode Script, then validate and save."""
+        import copy
+        import math
+
+        if not isinstance(operations, list) or not operations:
+            raise ValueError("operations must be a non-empty list")
+        loaded = self.load_episode(root, episode_id)
+        if expected_revision != loaded["revision"]:
+            # Native save remains the final race-safe check; fail early for a clear conflict.
+            raise ValueError("expected_revision does not match the current Episode revision")
+        script = copy.deepcopy(loaded["script"])
+        shots = script.get("shots")
+        if not isinstance(shots, list):
+            raise TypeError("CelStudio Script shots must be a list")
+        by_id = {shot.get("id"): shot for shot in shots if isinstance(shot, dict) and isinstance(shot.get("id"), str)}
+        if len(by_id) != len(shots):
+            raise ValueError("Every shot must be an object with a unique string id")
+
+        for index, operation in enumerate(operations):
+            if not isinstance(operation, dict):
+                raise ValueError(f"operations[{index}] must be an object")
+            kind = operation.get("type")
+            if kind == "set_shot_duration":
+                if set(operation) != {"type", "shot_id", "duration"}:
+                    raise ValueError(f"operations[{index}] has unsupported fields")
+                shot_id, duration = operation["shot_id"], operation["duration"]
+                if shot_id not in by_id:
+                    raise KeyError(f"Shot not found: {shot_id}")
+                if (not isinstance(duration, (int, float)) or isinstance(duration, bool)
+                        or not math.isfinite(duration) or not 0.05 <= duration <= 3600):
+                    raise ValueError("duration must be a finite number between 0.05 and 3600 seconds")
+                by_id[shot_id]["duration"] = float(duration)
+            elif kind == "reorder_shots":
+                if set(operation) != {"type", "shot_ids"}:
+                    raise ValueError(f"operations[{index}] has unsupported fields")
+                shot_ids = operation["shot_ids"]
+                current_ids = [shot["id"] for shot in shots]
+                if (not isinstance(shot_ids, list) or len(shot_ids) != len(current_ids)
+                        or any(not isinstance(item, str) for item in shot_ids)
+                        or len(set(shot_ids)) != len(shot_ids)
+                        or set(shot_ids) != set(current_ids)):
+                    raise ValueError("shot_ids must contain every existing shot id exactly once")
+                ordered = {shot["id"]: shot for shot in shots}
+                shots[:] = [ordered[item] for item in shot_ids]
+                by_id = {shot["id"]: shot for shot in shots}
+            else:
+                raise ValueError(f"Unsupported timeline operation: {kind}")
+
+        path = self._episode_root(root, episode_id)
+        checker = getattr(self._project, "check", None)
+        compiler = getattr(self._project, "compile_script", None)
+        if not callable(checker) or not callable(compiler):
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime lacks Script validation or compilation APIs")
+        errors = checker(script, path)
+        if not isinstance(errors, list):
+            raise TypeError("CelStudio check() returned invalid diagnostics")
+        if errors:
+            raise errors[0]
+        film = compiler(script, path)
+        if not isinstance(film, dict) or not isinstance(film.get("shots"), list):
+            raise TypeError("CelStudio compile_script() returned an invalid timeline film")
+
+        # expect_revision protects against concurrent edits between the read and this write.
+        self.save_episode(root, episode_id, script, expected_revision=expected_revision)
+        return self.compile_episode_timeline(root, episode_id)
+
     def load_episode(self, root, episode_id):
         path = self._episode_root(root, episode_id)
         result = self.load(path)
