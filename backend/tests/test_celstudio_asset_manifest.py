@@ -143,8 +143,25 @@ def test_director_targets_must_be_pinned_by_manifest(tmp_path):
 
 def test_director_targets_accept_explicitly_pinned_character(tmp_path):
     script, target = _project(tmp_path)
+    (tmp_path / "sets").mkdir()
+    (tmp_path / "sets" / "room.json").write_text('{"layers":[]}', encoding="utf-8")
+    script["sets"]["room"] = "sets/room.json"
+    base = _bible()
+    set_asset = AssetRecord(
+        asset_id="set-asset", entity_id="set-entity", kind=AssetKind.ENVIRONMENT,
+        canonical_name="Room",
+        versions=(AssetVersion(version_id="set-v1", version_number=1, approved=True, locked=True),),
+        active_version_id="set-v1",
+    )
+    bible = AssetBible(
+        project_id=base.project_id, bible_id=base.bible_id, revision=base.revision,
+        assets=(*base.assets, set_asset),
+    )
     manifest = build_celstudio_asset_manifest(
-        _bible(), tmp_path, script, [CelStudioAssetMapping("asset-1", target)]
+        bible, tmp_path, script, [
+            CelStudioAssetMapping("asset-1", target),
+            CelStudioAssetMapping("set-asset", "room"),
+        ]
     )
     findings = validate_director_targets_against_manifest(
         manifest, set_name="room", character_by_actor={"mina": "mina"}
