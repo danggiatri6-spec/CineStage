@@ -3,6 +3,8 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from cinestage.assets.bible import AssetBible, AssetKind, AssetRecord, AssetVersion
+from cinestage.execution.principal import ExecutionPrincipal
 from cinestage.celstudio.http_api import router
 
 
@@ -103,3 +105,82 @@ def test_director_preview_route_returns_unsaved_native_script(tmp_path):
     assert body["script"]["shots"][0]["id"] == "shot-01"
     assert len([a for a in body["script"]["shots"][0]["actions"] if a["do"] == "look_at"]) == 2
 
+
+
+
+def _manifest_client(tmp_path, *, project_id="demo", scopes=frozenset({"assets:read"})):
+    (tmp_path / "script.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "characters").mkdir(exist_ok=True)
+    (tmp_path / "characters" / "mina.json").write_text(
+        '{"parts":{"head":{},"body":{}},"rig":{"head":{},"body":{},"arms":{},"legs":{}}}',
+        encoding="utf-8",
+    )
+    bible = AssetBible(
+        project_id=project_id, bible_id="bible-1",
+        assets=(AssetRecord(
+            asset_id="asset-1", entity_id="entity-1", kind=AssetKind.CHARACTER,
+            canonical_name="Mina",
+            versions=(AssetVersion(version_id="v1", version_number=1, approved=True, locked=True),),
+            active_version_id="v1",
+        ),),
+    )
+
+    class ManifestAdapter(FakeAdapter):
+        def load(self, root):
+            return SimpleNamespace(root=Path(root), script={
+                "characters": {"mina": "characters/mina.json"}, "sets": {}, "props": {},
+            })
+
+    class Repository:
+        def get(self, *, tenant_id, project_id, bible_id):
+            assert tenant_id == "tenant-1" and project_id == project_id
+            assert bible_id == "bible-1"
+            return bible
+
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(
+                user_id="user-1", tenant_id="tenant-1", project_id=project_id, scopes=scopes
+            )
+
+    app = FastAPI()
+    app.include_router(router)
+    app.state.celstudio_adapter = ManifestAdapter()
+    app.state.celstudio_projects = {project_id: tmp_path}
+    app.state.asset_bible_repository = Repository()
+    app.state.execution_authenticator = Authenticator()
+    return TestClient(app), bible
+
+
+def test_authenticated_asset_manifest_build_and_verify(tmp_path):
+    client, _bible = _manifest_client(tmp_path)
+    path = "/api/v1/celstudio/projects/demo/asset-manifest"
+    built = client.post(path, json={
+        "bible_id": "bible-1", "mappings": [{"asset_id": "asset-1", "target_id": "mina"}]
+    })
+    assert built.status_code == 200, built.text
+    body = built.json()
+    assert body["valid"] is True
+    assert body["manifest"]["pins"][0]["asset_version_id"] == "v1"
+
+    verified = client.post(path + "/verify", json={
+        "bible_id": "bible-1", "manifest": body["manifest"]
+    })
+    assert verified.status_code == 200, verified.text
+    assert verified.json() == {"valid": True, "findings": []}
+
+
+def test_asset_manifest_api_rejects_cross_project_access(tmp_path):
+    client, _bible = _manifest_client(tmp_path, project_id="another-project")
+    response = client.post("/api/v1/celstudio/projects/demo/asset-manifest", json={
+        "bible_id": "bible-1", "mappings": []
+    })
+    assert response.status_code == 403
+
+
+def test_asset_manifest_api_requires_asset_read_scope(tmp_path):
+    client, _bible = _manifest_client(tmp_path, scopes=frozenset())
+    response = client.post("/api/v1/celstudio/projects/demo/asset-manifest", json={
+        "bible_id": "bible-1", "mappings": []
+    })
+    assert response.status_code == 403
