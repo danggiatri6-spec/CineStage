@@ -39,6 +39,10 @@ def _dependencies(request: Request):
     revisions = getattr(request.app.state, "revision_store", None)
     if service is None or revisions is None:
         raise HTTPException(status_code=503, detail="execution services are not configured")
+    # Asset services may be configured before or after the execution service.
+    media_resolver = getattr(request.app.state, "provider_media_resolver", None)
+    if media_resolver is not None:
+        service.media_resolver = media_resolver
     return service, revisions
 
 
