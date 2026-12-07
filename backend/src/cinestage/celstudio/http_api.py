@@ -17,7 +17,10 @@ from .asset_manifest import (
     validate_director_targets_against_manifest,
 )
 from .asset_sync import CelStudioAssetMapping
-from .manifest_repository import (\n    CelStudioAssetManifestConflictError, CelStudioAssetManifestNotFoundError,\n)\n
+from .manifest_repository import (
+    CelStudioAssetManifestConflictError, CelStudioAssetManifestNotFoundError,
+)
+
 from .director_bridge import CelStudioDirectorMapping, CelStudioProjection, compile_director_to_celstudio_script
 from .native import NativeCelStudioUnavailable, NativeCelStudioRenderError
 
