@@ -11,6 +11,8 @@ from .providers import GenerationProvider
 from .models import ExecutionJob
 from .leases import LeaseHeartbeat
 from .principal import ExecutionPrincipal
+from .media_resolver import ProviderMediaResolver
+from urllib.parse import urlparse
 
 
 class AuthorizationError(PermissionError):
@@ -22,8 +24,70 @@ class ExecutionRejectedError(ValueError):
 
 
 class ExecutionService:
-    def __init__(self, store: JobStore, providers: dict[str, GenerationProvider]):
+    def __init__(self, store: JobStore, providers: dict[str, GenerationProvider], *,
+                 media_resolver: ProviderMediaResolver | None = None):
         self.store, self.providers = store, providers
+        self.media_resolver = media_resolver
+
+    @staticmethod
+    def _reference_ids(package: dict[str, Any]) -> tuple[str, ...]:
+        ids = []
+        for binding in package.get("asset_bindings") or ():
+            for reference_id in binding.get("reference_images") or ():
+                if not isinstance(reference_id, str) or not reference_id.strip():
+                    raise ExecutionRejectedError("asset reference image IDs must be non-empty strings")
+                ids.append(reference_id)
+        if len(ids) != len(set(ids)):
+            raise ExecutionRejectedError("duplicate asset reference image IDs are not allowed")
+        return tuple(ids)
+
+    def _require_media_resolver(self, package: dict[str, Any]) -> None:
+        if self._reference_ids(package) and self.media_resolver is None:
+            raise ExecutionRejectedError(
+                "approved Asset Bible references require a configured provider media resolver"
+            )
+
+    def _resolve_provider_media(self, job: ExecutionJob) -> dict[str, Any]:
+        package = dict(job.input_snapshot["prompt_package"])
+        reference_ids = self._reference_ids(package)
+        if not reference_ids:
+            return package
+        if self.media_resolver is None:
+            raise ExecutionRejectedError("provider media resolver is not configured")
+        context = job.input_snapshot.get("asset_context") or {}
+        snapshot_id = package.get("asset_snapshot_id")
+        snapshot_version = package.get("asset_snapshot_version")
+        if not snapshot_id or not snapshot_version:
+            raise ExecutionRejectedError("asset snapshot identity is missing from the immutable job")
+        if context.get("tenant_id") != job.tenant_id or context.get("project_id") != job.project_id:
+            raise ExecutionRejectedError("asset media context does not match the job tenant/project")
+        resolved = []
+        now = datetime.now(timezone.utc)
+        for reference_id in reference_ids:
+            media = self.media_resolver.resolve(
+                reference_id=reference_id, tenant_id=job.tenant_id,
+                project_id=job.project_id, asset_snapshot_id=snapshot_id,
+                asset_snapshot_version=snapshot_version,
+            )
+            parsed = urlparse(media.uri)
+            if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+                raise ExecutionRejectedError("provider media resolver must return an HTTPS URL")
+            if media.reference_id != reference_id:
+                raise ExecutionRejectedError("provider media resolver returned a mismatched reference")
+            if media.mime_type not in {"image/jpeg", "image/png", "image/webp"}:
+                raise ExecutionRejectedError("provider media resolver returned an unsupported image MIME type")
+            if len(media.content_sha256) != 64 or any(ch not in "0123456789abcdef" for ch in media.content_sha256.lower()):
+                raise ExecutionRejectedError("provider media resolver returned an invalid SHA-256 digest")
+            expiry = media.expires_at
+            if expiry.tzinfo is None or expiry <= now:
+                raise ExecutionRejectedError("provider media URL is expired or has no timezone")
+            resolved.append({
+                "reference_id": reference_id, "uri": media.uri,
+                "mime_type": media.mime_type, "content_sha256": media.content_sha256,
+                "expires_at": expiry.isoformat(),
+            })
+        package["resolved_media"] = resolved
+        return package
 
     def create_job(self, execution_plan: dict[str, Any], *, route: str, idempotency_key: str,
                    user_authorized: bool, max_attempts: int = 3) -> tuple[ExecutionJob, bool]:
@@ -73,6 +137,7 @@ class ExecutionService:
         if selected is None or not selected.get("enabled") or not selected.get("prompt_package"):
             raise ExecutionRejectedError(f"route {route!r} is not enabled with a prompt package")
         package = selected["prompt_package"]
+        self._require_media_resolver(package)
         provider_id, model_id = package.get("provider_id"), package.get("model_id")
         provider = self.providers.get(provider_id)
         if not provider_id or not model_id or provider is None or provider.model_id != model_id:
@@ -115,7 +180,9 @@ class ExecutionService:
         plan_hash = self._canonical_hash(execution_plan)
         snapshot = {"execution_plan": execution_plan, "route": route,
                     "prompt_package": package, "director_revision_id": revision.revision_id,
-                    "director_revision_sha256": revision.content_sha256}
+                    "director_revision_sha256": revision.content_sha256,
+                    "asset_context": {"tenant_id": principal.tenant_id,
+                                      "project_id": principal.project_id}}
         return self.store.create_job_with_receipt(
             receipt=receipt, user_id=principal.user_id, revision_id=revision.revision_id,
             revision_sha256=revision.content_sha256, plan_sha256=plan_hash,
@@ -168,9 +235,10 @@ class ExecutionService:
         if not provider_job_id:
             try:
                 with LeaseHeartbeat(self.store, job.job_id, worker_id, lease_seconds):
+                    provider_package = self._resolve_provider_media(job)
                     submission = provider.submit(
                         route=job.route,
-                        prompt_package=job.input_snapshot["prompt_package"],
+                        prompt_package=provider_package,
                         idempotency_key=job.idempotency_key)
                 provider_job_id = submission.provider_job_id
                 self.store.record_submission(
