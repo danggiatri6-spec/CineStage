@@ -153,3 +153,18 @@ def test_pinned_upstream_series_library_catalogue_and_usage(tmp_path, real_celst
     assert adapter.validate_series_library(root) == []
     assert adapter.series_library_usage(root) == {"characters": {}, "sets": {}, "props": {}}
     assert adapter.series_asset_usage(root, "character", "mina") == []
+
+
+def test_pinned_upstream_episode_timeline_compiles_effective_script(tmp_path, real_celstudio_project):
+    from celstudio.v2 import project
+    from cinestage.celstudio.native import NativeCelStudioAdapter
+
+    root = project.create_series(tmp_path, "timeline-fixture", "Timeline Fixture")
+    adapter = NativeCelStudioAdapter(project)
+    episode = adapter.create_episode(root, "episode-01", "Timeline Episode")
+    timeline = adapter.compile_episode_timeline(root, "episode-01")
+    assert timeline["episode_id"] == "episode-01"
+    assert timeline["revision"] == episode["revision"]
+    assert timeline["fps"] == episode["script"]["fps"]
+    assert isinstance(timeline["shots"], list)
+    assert timeline["film"]["schema_version"] == 2
