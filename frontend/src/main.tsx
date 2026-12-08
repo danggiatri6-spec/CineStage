@@ -55,6 +55,8 @@ function App() {
   const [actionTarget, setActionTarget] = useState("");
   const [parameterDrafts, setParameterDrafts] = useState<Record<string, string>>({});
   const [editingActionIndex, setEditingActionIndex] = useState<number | null>(null);
+  const [rawActionMode, setRawActionMode] = useState(false);
+  const [rawActionDraft, setRawActionDraft] = useState("");
   const [bibleId, setBibleId] = useState("");
   const [assetBible, setAssetBible] = useState<AssetBibleData | null>(null);
   const [generationSnapshot, setGenerationSnapshot] = useState<GenerationSnapshot | null>(null);
@@ -366,17 +368,42 @@ function App() {
 
   const editAction = (index: number, action: Record<string, unknown>) => {
     const group = Object.entries(catalogue?.verbs ?? {}).find(([, definitions]) =>
-      definitions.some((definition) => definition.name === action.do))?.[0] ?? "actor";
+      definitions.some((definition) => definition.name === action.do))?.[0];
+    setEditingActionIndex(index);
+    if (!group) {
+      // CelStudio scripts may contain native shot effects and legacy verbs that
+      // are intentionally absent from the actor/prop/shot catalogue. Preserve
+      // their exact payload instead of forcing them into an unrelated verb form.
+      setRawActionMode(true);
+      setRawActionDraft(JSON.stringify(action, null, 2));
+      return;
+    }
+    setRawActionMode(false);
     setVerbGroup(group);
     setVerbName(String(action.do ?? ""));
     setActionTarget(String(action.on ?? ""));
     setParameterDrafts(Object.fromEntries(Object.entries(action)
       .filter(([key]) => key !== "on" && key !== "do")
       .map(([key, value]) => [key, JSON.stringify(value)])));
-    setEditingActionIndex(index);
   };
 
   const saveAction = () => {
+    if (rawActionMode) {
+      try {
+        const action = JSON.parse(rawActionDraft) as Record<string, unknown>;
+        if (!action || Array.isArray(action) || typeof action !== "object"
+            || typeof action.on !== "string" || typeof action.do !== "string") {
+          throw new Error("動作必須是包含字串 on 和 do 的 JSON 物件。");
+        }
+        if (editingActionIndex === null) throw new Error("原生動作編輯缺少 action index。");
+        void patchTimeline([{ type: "update_action", shot_id: selectedShot, index: editingActionIndex, action }]);
+        setEditingActionIndex(null);
+        setRawActionMode(false);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "原生動作 JSON 無效");
+      }
+      return;
+    }
     if (!selectedShot || !selectedVerb || !actionTarget.trim()) {
       setError("請選擇動作、目標人物／道具或 shot。");
       return;
@@ -569,7 +596,11 @@ function App() {
               </div>
               <div className="action-form">
                 <div className="form-heading">{editingActionIndex === null ? "新增動作" : `編輯動作 #${editingActionIndex + 1}`}</div>
-                <div className="action-form-grid">
+                {rawActionMode ? <>
+                  <label className="raw-action-editor">原生 CelStudio 動作 JSON<textarea rows={10} spellCheck={false} value={rawActionDraft} onChange={(e) => setRawActionDraft(e.target.value)} /></label>
+                  <div className="action-form-footer"><span>此動作不在目前 catalogue 中；保留原生欄位，直接以 JSON 編輯。</span><div><button className="small-button" onClick={() => { setEditingActionIndex(null); setRawActionMode(false); }} disabled={saving}>取消</button><button className="primary-button" onClick={saveAction} disabled={saving}>{saving ? "儲存中…" : "更新原生動作"}</button></div></div>
+                </> : <>
+                                  <div className="action-form-grid">
                   <label>類型<select value={verbGroup} onChange={(e) => { setVerbGroup(e.target.value); setActionTarget(e.target.value === "shot" ? "shot" : ""); }}><option value="actor">Actor</option><option value="prop">Prop</option><option value="shot">Shot / Camera</option></select></label>
                   <label>CelStudio 動作<select value={verbName} onChange={(e) => selectVerb(e.target.value)}>{verbOptions.map((verb) => <option key={verb.name} value={verb.name}>{verb.name}</option>)}</select></label>
                   <label>目標<select value={targetOptions.includes(actionTarget) ? actionTarget : "__custom"} onChange={(e) => setActionTarget(e.target.value === "__custom" ? "" : e.target.value)}>{targetOptions.map((target) => <option key={target} value={target}>{target}</option>)}<option value="__custom">自訂 ID…</option></select></label>
@@ -578,7 +609,8 @@ function App() {
                 <div className="parameter-grid">
                   {(selectedVerb?.params ?? []).map((param) => <label key={param.name}>{param.name}{param.required ? " *" : ""}<input value={parameterDrafts[param.name] ?? ""} onChange={(e) => setParameterDrafts((current) => ({ ...current, [param.name]: e.target.value }))} placeholder={param.default === undefined ? "輸入 JSON 值或文字" : `預設：${JSON.stringify(param.default)}`} /></label>)}
                 </div>
-                <div className="action-form-footer"><span>參數依 CelStudio pinned catalogue 動態產生；數字、布林、陣列請使用 JSON 格式。</span><div><button className="small-button" onClick={() => { setEditingActionIndex(null); setParameterDrafts({}); }} disabled={saving}>取消</button><button className="primary-button" onClick={saveAction} disabled={saving || !selectedVerb}>{saving ? "儲存中…" : editingActionIndex === null ? "新增動作" : "更新動作"}</button></div></div>
+                <div className="action-form-footer"><span>參數依 CelStudio pinned catalogue 動態產生；數字、布林、陣列請使用 JSON 格式。</span><div><button className="small-button" onClick={() => { setEditingActionIndex(null); setParameterDrafts({}); setRawActionMode(false); }} disabled={saving}>取消</button><button className="primary-button" onClick={saveAction} disabled={saving || !selectedVerb}>{saving ? "儲存中…" : editingActionIndex === null ? "新增動作" : "更新動作"}</button></div></div>
+                </>}
               </div>
             </> : <div className="empty-shots">請先載入並選擇一個鏡頭。</div>}
           </section>
