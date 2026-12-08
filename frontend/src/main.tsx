@@ -58,6 +58,12 @@ function App() {
   const [assetBible, setAssetBible] = useState<AssetBibleData | null>(null);
   const [bibleLoading, setBibleLoading] = useState(false);
   const [reviewingReference, setReviewingReference] = useState<string | null>(null);
+  const [referencePreviews, setReferencePreviews] = useState<Record<string, string>>({});
+  const [uploadAssetId, setUploadAssetId] = useState("");
+  const [uploadRole, setUploadRole] = useState("identity");
+  const [uploadView, setUploadView] = useState("");
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadingReference, setUploadingReference] = useState(false);
 
   const headers = useMemo<HeadersInit>(() => {
     const value = new Headers();
@@ -93,6 +99,65 @@ function App() {
       setError(err instanceof Error ? err.message : "Asset Bible 載入失敗");
     } finally {
       setBibleLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    const urls: Record<string, string> = {};
+    const load = async () => {
+      if (!assetBible) { setReferencePreviews({}); return; }
+      const approvedReferences = assetBible.assets.flatMap((asset) =>
+        (asset.versions ?? []).flatMap((version) =>
+          (version.reference_images ?? []).filter((reference) => reference.approved)
+            .map((reference) => ({ referenceId: reference.reference_id })),
+        ),
+      );
+      await Promise.all(approvedReferences.map(async ({ referenceId }) => {
+        try {
+          const response = await request(
+            `/api/v1/assets/bibles/${encodeURIComponent(assetBible.bible_id)}/media/${encodeURIComponent(referenceId)}`,
+          );
+          urls[referenceId] = URL.createObjectURL(await response.blob());
+        } catch { /* unavailable media stays represented by its metadata */ }
+      }));
+      if (cancelled) Object.values(urls).forEach(URL.revokeObjectURL);
+      else setReferencePreviews(urls);
+    };
+    void load();
+    return () => {
+      cancelled = true;
+      Object.values(urls).forEach(URL.revokeObjectURL);
+    };
+  }, [assetBible, token]);
+
+  const uploadReference = async () => {
+    if (!assetBible || !uploadAssetId || !uploadFile) {
+      setError("請選擇資產及圖片檔案。");
+      return;
+    }
+    const asset = assetBible.assets.find((item) => item.asset_id === uploadAssetId);
+    const version = asset?.versions?.find((item) => item.version_id === asset.active_version_id);
+    if (!version) { setError("所選資產沒有啟用版本，不能上傳參考圖。"); return; }
+    if (version.locked) { setError("此資產版本已鎖定，請先建立新版本再上傳。"); return; }
+    if (!["image/jpeg", "image/png", "image/webp"].includes(uploadFile.type)) {
+      setError("只支援 JPEG、PNG、WebP 圖片。");
+      return;
+    }
+    if (uploadFile.size > 20 * 1024 * 1024) { setError("圖片不可超過 20 MiB。"); return; }
+    setUploadingReference(true);
+    setError("");
+    try {
+      const url = `/api/v1/assets/bibles/${encodeURIComponent(assetBible.bible_id)}/assets/${encodeURIComponent(uploadAssetId)}/versions/${encodeURIComponent(version.version_id)}/references?role=${encodeURIComponent(uploadRole)}${uploadView ? `&view=${encodeURIComponent(uploadView)}` : ""}`;
+      await request(url, { method: "POST", headers: { "Content-Type": uploadFile.type }, body: uploadFile });
+      setUploadFile(null);
+      const input = document.getElementById("asset-reference-file") as HTMLInputElement | null;
+      if (input) input.value = "";
+      await loadAssetBible();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "參考圖上傳失敗");
+    } finally {
+      setUploadingReference(false);
     }
   };
 
@@ -340,6 +405,22 @@ function App() {
               <button className="small-button" onClick={() => void loadAssetBible()} disabled={bibleLoading}>{bibleLoading ? "載入中…" : "載入身份庫"}</button>
             </div>
             {assetBible ? <>
+              <div className="reference-upload">
+                <div className="form-heading">新增參考圖</div>
+                <div className="reference-upload-grid">
+                  <label>資產<select value={uploadAssetId} onChange={(e) => setUploadAssetId(e.target.value)}>
+                    <option value="">選擇角色／場景／道具</option>
+                    {assetBible.assets.map((asset) => <option key={asset.asset_id} value={asset.asset_id}>{asset.canonical_name} · {asset.kind}</option>)}
+                  </select></label>
+                  <label>參考類型<select value={uploadRole} onChange={(e) => setUploadRole(e.target.value)}>
+                    {["identity","front","profile","back","expression","wardrobe","environment","prop","style","detail"].map((role) => <option key={role} value={role}>{role}</option>)}
+                  </select></label>
+                  <label>視角／備註<input value={uploadView} onChange={(e) => setUploadView(e.target.value)} placeholder="例如：正面全身、左側面" /></label>
+                  <label>圖片檔案<input id="asset-reference-file" type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)} /></label>
+                  <button className="primary-button" onClick={() => void uploadReference()} disabled={uploadingReference || !uploadFile}>{uploadingReference ? "上傳中…" : "上傳參考圖"}</button>
+                </div>
+                <small>僅支援 JPEG、PNG、WebP，最大 20 MiB；新上傳圖片預設未審核。</small>
+              </div>
               <div className="asset-summary"><strong>{assetBible.assets.length} assets</strong><span>{assetBible.relationships?.length ?? 0} relationships</span><span>Project: {assetBible.project_id}</span></div>
               <div className="asset-grid">
                 {assetBible.assets.map((asset) => {
@@ -356,6 +437,7 @@ function App() {
                       {references.map((reference) => {
                         const key = `${asset.asset_id}:${active?.version_id ?? ""}:${reference.reference_id}`;
                         return <div className="reference-review-row" key={reference.reference_id}>
+                          <div className="reference-thumb">{referencePreviews[reference.reference_id] ? <img src={referencePreviews[reference.reference_id]} alt={reference.role + " reference"} /> : <span>NO PREVIEW</span>}</div>
                           <div><strong>{reference.role.toUpperCase()}</strong><small>{reference.view || reference.reference_id}</small></div>
                           <span className={reference.approved ? "review-state approved" : "review-state"}>{reference.approved ? "APPROVED" : "PENDING"}</span>
                           <button className="review-button" disabled={reviewingReference !== null} onClick={() => void reviewReference(asset.asset_id, active!.version_id, reference.reference_id, !reference.approved)}>
