@@ -57,6 +57,7 @@ function App() {
   const [bibleId, setBibleId] = useState("");
   const [assetBible, setAssetBible] = useState<AssetBibleData | null>(null);
   const [bibleLoading, setBibleLoading] = useState(false);
+  const [reviewingReference, setReviewingReference] = useState<string | null>(null);
 
   const headers = useMemo<HeadersInit>(() => {
     const value = new Headers();
@@ -92,6 +93,26 @@ function App() {
       setError(err instanceof Error ? err.message : "Asset Bible 載入失敗");
     } finally {
       setBibleLoading(false);
+    }
+  };
+
+  const reviewReference = async (
+    assetId: string, versionId: string, referenceId: string, approved: boolean,
+  ) => {
+    if (!assetBible) return;
+    const key = `${assetId}:${versionId}:${referenceId}`;
+    setReviewingReference(key);
+    setError("");
+    try {
+      await request(
+        `/api/v1/assets/bibles/${encodeURIComponent(assetBible.bible_id)}/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}/references/${encodeURIComponent(referenceId)}/review`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approved }) },
+      );
+      await loadAssetBible();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "參考圖審核失敗");
+    } finally {
+      setReviewingReference(null);
     }
   };
 
@@ -331,6 +352,18 @@ function App() {
                     <small>{asset.entity_id} · {active ? `v${active.version_number}` : "NO ACTIVE VERSION"}</small>
                     <p>{asset.description || active?.description || "尚無描述"}</p>
                     <div className="asset-card-bottom"><span>{references.length} references</span><span>{approved} approved</span><span>{active?.locked ? "LOCKED" : "UNLOCKED"}</span></div>
+                    {references.length > 0 && <div className="reference-review-list">
+                      {references.map((reference) => {
+                        const key = `${asset.asset_id}:${active?.version_id ?? ""}:${reference.reference_id}`;
+                        return <div className="reference-review-row" key={reference.reference_id}>
+                          <div><strong>{reference.role.toUpperCase()}</strong><small>{reference.view || reference.reference_id}</small></div>
+                          <span className={reference.approved ? "review-state approved" : "review-state"}>{reference.approved ? "APPROVED" : "PENDING"}</span>
+                          <button className="review-button" disabled={reviewingReference !== null} onClick={() => void reviewReference(asset.asset_id, active!.version_id, reference.reference_id, !reference.approved)}>
+                            {reviewingReference === key ? "…" : reference.approved ? "撤銷" : "審核通過"}
+                          </button>
+                        </div>;
+                      })}
+                    </div>}
                   </article>;
                 })}
               </div>
