@@ -20,13 +20,13 @@ class TestAuthenticator:
         )
 
 
-def make_bible():
+def make_bible(*, locked=False):
     return AssetBible(
         project_id="project-1", bible_id="bible-1",
         assets=(AssetRecord(
             asset_id="asset-1", entity_id="character-1",
             kind=AssetKind.CHARACTER, canonical_name="Mina",
-            versions=(AssetVersion(version_id="character-v1", version_number=1),),
+            versions=(AssetVersion(version_id="character-v1", version_number=1, locked=locked),),
             active_version_id="character-v1",
         ),),
     )
@@ -110,3 +110,22 @@ def test_asset_api_rejects_unsupported_mime_and_oversized_body(tmp_path):
         content=oversized, headers={"content-type": "image/png"},
     )
     assert response.status_code == 413
+
+
+def test_asset_api_rejects_upload_to_locked_version(tmp_path):
+    app = create_app()
+    repository = LocalJsonAssetBibleRepository(tmp_path / "bibles")
+    repository.save(
+        make_bible(locked=True), tenant_id="tenant-1",
+        project_id="project-1", expected_revision=0,
+    )
+    configure_asset_services(
+        app, repository=repository, media_store=LocalAssetMediaStore(tmp_path / "media"),
+    )
+    app.state.execution_authenticator = TestAuthenticator()
+    response = TestClient(app).post(
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions/character-v1/references?role=front",
+        content=PNG, headers={"content-type": "image/png"},
+    )
+    assert response.status_code == 422
+    assert "locked asset version" in response.json()["detail"]
