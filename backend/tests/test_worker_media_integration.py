@@ -70,6 +70,7 @@ def test_worker_resolves_snapshot_media_and_provider_can_fetch_gateway(tmp_path)
 
     provider = MockGenerationProvider()
     execution = ExecutionService(JobStore(tmp_path / "jobs.sqlite"), {"mock": provider})
+    execution.asset_bible_repository = repository
     signing_secret = b"worker-integration-secret-" + b"z" * 16
     configure_worker_media_resolver(
         execution,
@@ -84,10 +85,14 @@ def test_worker_resolves_snapshot_media_and_provider_can_fetch_gateway(tmp_path)
 
     prompt_package = {
         "asset_bindings": [{
+            "entity_id": "character-1",
             "asset_id": "asset-1",
             "version_id": "character-v1",
+            "asset_type": "character",
+            "content_hash": None,
             "reference_images": [stored.reference_id],
         }],
+        "task_parameters": {"reference_images": [stored.reference_id]},
         "asset_snapshot_id": "bible-1:r1",
         "asset_snapshot_version": "1",
         "asset_snapshot_sha256": _snapshot_sha256(bible),
