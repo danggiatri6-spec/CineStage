@@ -95,6 +95,7 @@ def configure_asset_services(
     execution_service = getattr(app.state, "execution_service", None)
     if execution_service is not None:
         execution_service.media_resolver = app.state.provider_media_resolver
+        execution_service.asset_bible_repository = repository
 
 
 def create_app() -> FastAPI:
