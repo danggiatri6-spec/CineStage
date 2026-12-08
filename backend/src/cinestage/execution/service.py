@@ -160,6 +160,20 @@ class ExecutionService:
         )
 
 
+    def _verify_provider_capabilities(self, package: dict[str, Any], route: str) -> None:
+        """When a typed registry is installed, bind compiled prompts to its server declaration."""
+        capability_lookup = getattr(self.providers, "capabilities_for", None)
+        if capability_lookup is None:
+            return  # Backward-compatible custom provider maps; deployment may enforce a registry.
+        try:
+            capabilities = capability_lookup(package.get("provider_id"), package.get("model_id"))
+        except KeyError as exc:
+            raise ExecutionRejectedError("provider/model capability declaration is not registered") from exc
+        if package.get("capability_version") != capabilities.capability_version:
+            raise ExecutionRejectedError("compiled provider capability version is stale or untrusted")
+        if route not in capabilities.supported_modes:
+            raise ExecutionRejectedError(f"registered provider does not support the {route} route")
+
     @staticmethod
     def _require_scope(principal: ExecutionPrincipal, scope: str) -> None:
         if scope not in principal.scopes:
@@ -200,6 +214,7 @@ class ExecutionService:
         package = selected["prompt_package"]
         self._require_media_resolver(package)
         self._verify_authoritative_asset_snapshot(package, principal)
+        self._verify_provider_capabilities(package, route)
         provider_id, model_id = package.get("provider_id"), package.get("model_id")
         provider = self.providers.get(provider_id)
         if not provider_id or not model_id or provider is None or provider.model_id != model_id:
