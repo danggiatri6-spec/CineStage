@@ -117,3 +117,8 @@ CelStudio's pinned `effective(series, script)` is authoritative: the Series Libr
 
 
 The native Stage preview endpoint for an Episode is `GET /api/v1/celstudio/series/{series_id}/episodes/{episode_id}/shots/{shot_id}/frame?t={seconds}&width={pixels}`. It resolves the Episode through the trusted Series root, then delegates to the same `render_frame()` / `Stage.frame()` compositor used by ordinary CelStudio projects. It returns PNG bytes with `Cache-Control: no-store` and requires `scripts:read`; no alternate renderer or asset path is introduced.
+
+
+## Native action catalogue
+
+The read-only route `GET /api/v1/celstudio/series/{series_id}/action-catalogue` returns the pinned upstream `project.catalogue()` result: verb groups and parameter metadata, character channels, expressions, and easing names. Director UI forms must build their choices from this response rather than hard-coded or guessed verb schemas. Action writes still pass through native `check()` and `compile_script()`, which remain authoritative for target, verb, argument, channel, expression, and easing validation.
