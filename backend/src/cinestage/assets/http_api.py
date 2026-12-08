@@ -4,7 +4,7 @@ from __future__ import annotations
 from enum import Enum
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .bible import ReferenceRole
 from .repository import AssetBibleConflictError, AssetBibleNotFoundError
@@ -18,6 +18,25 @@ _MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 class ReferenceReviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     approved: bool
+
+
+class CreateAssetVersionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=1)
+    description: str | None = Field(default=None, max_length=4000)
+
+
+class AssetVersionStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=1)
+    approved: bool | None = None
+    locked: bool | None = None
+
+    @classmethod
+    def validate_changes(cls, values):
+        if values.get("approved") is None and values.get("locked") is None:
+            raise ValueError("at least one of approved or locked must be supplied")
+        return values
 
 
 def _services(request: Request):
@@ -73,6 +92,64 @@ def get_asset_bible(
     _scope(principal, "assets:read")
     repository, _ = _services(request)
     return _bible(repository, principal, bible_id).model_dump(mode="json")
+
+
+
+@router.post("/bibles/{bible_id}/assets/{asset_id}/versions", status_code=201)
+def create_asset_version(
+    bible_id: str, asset_id: str, payload: CreateAssetVersionRequest, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    _scope(principal, "assets:write")
+    repository, media_service = _services(request)
+    bible = _bible(repository, principal, bible_id)
+    if bible.revision != payload.expected_revision:
+        raise HTTPException(status_code=409, detail=f"Asset Bible revision conflict: expected {payload.expected_revision}, found {bible.revision}")
+    try:
+        updated, version = media_service.create_version(
+            bible, asset_id=asset_id, description=payload.description,
+        )
+        repository.save(
+            updated, tenant_id=principal.tenant_id, project_id=principal.project_id,
+            expected_revision=bible.revision,
+        )
+        return {"bible_revision": updated.revision, "asset_id": asset_id, "version": version.model_dump(mode="json")}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except AssetBibleConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/bibles/{bible_id}/assets/{asset_id}/versions/{version_id}/status")
+def update_asset_version_status(
+    bible_id: str, asset_id: str, version_id: str, payload: AssetVersionStatusRequest,
+    request: Request, principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    _scope(principal, "assets:review")
+    repository, media_service = _services(request)
+    bible = _bible(repository, principal, bible_id)
+    if bible.revision != payload.expected_revision:
+        raise HTTPException(status_code=409, detail=f"Asset Bible revision conflict: expected {payload.expected_revision}, found {bible.revision}")
+    try:
+        updated = media_service.update_version_status(
+            bible, asset_id=asset_id, version_id=version_id,
+            approved=payload.approved, locked=payload.locked,
+        )
+        if updated is not bible:
+            repository.save(
+                updated, tenant_id=principal.tenant_id, project_id=principal.project_id,
+                expected_revision=bible.revision,
+            )
+        version = next(v for a in updated.assets if a.asset_id == asset_id for v in a.versions if v.version_id == version_id)
+        return {"bible_revision": updated.revision, "asset_id": asset_id, "version": version.model_dump(mode="json")}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except AssetBibleConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/bibles/{bible_id}/assets/{asset_id}/versions/{version_id}/references", status_code=201)
