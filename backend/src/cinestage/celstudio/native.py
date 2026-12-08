@@ -284,6 +284,42 @@ class NativeCelStudioAdapter:
                 ordered = {shot["id"]: shot for shot in shots}
                 shots[:] = [ordered[item] for item in shot_ids]
                 by_id = {shot["id"]: shot for shot in shots}
+            elif kind in ("add_action", "update_action", "remove_action"):
+                allowed = {
+                    "add_action": {"type", "shot_id", "action", "index"},
+                    "update_action": {"type", "shot_id", "index", "action"},
+                    "remove_action": {"type", "shot_id", "index"},
+                }[kind]
+                required = allowed - ({"index"} if kind == "add_action" else set())
+                if not required.issubset(operation) or not set(operation).issubset(allowed):
+                    raise ValueError(f"operations[{index}] has missing or unsupported fields")
+                shot_id = operation["shot_id"]
+                if shot_id not in by_id:
+                    raise KeyError(f"Shot not found: {shot_id}")
+                actions = by_id[shot_id].setdefault("actions", [])
+                if not isinstance(actions, list):
+                    raise TypeError(f"Shot {shot_id} actions must be a list")
+                action_index = operation.get("index", len(actions))
+                if not isinstance(action_index, int) or isinstance(action_index, bool):
+                    raise ValueError("action index must be an integer")
+                if kind == "add_action":
+                    action = operation["action"]
+                    if not isinstance(action, dict) or not isinstance(action.get("on"), str) or not isinstance(action.get("do"), str):
+                        raise ValueError("action must be an object with string on and do fields")
+                    if not 0 <= action_index <= len(actions):
+                        raise ValueError("add_action index is outside the action list")
+                    actions.insert(action_index, copy.deepcopy(action))
+                elif kind == "update_action":
+                    action = operation["action"]
+                    if not isinstance(action, dict) or not isinstance(action.get("on"), str) or not isinstance(action.get("do"), str):
+                        raise ValueError("action must be an object with string on and do fields")
+                    if not 0 <= action_index < len(actions):
+                        raise ValueError("update_action index is outside the action list")
+                    actions[action_index] = copy.deepcopy(action)
+                else:
+                    if not 0 <= action_index < len(actions):
+                        raise ValueError("remove_action index is outside the action list")
+                    actions.pop(action_index)
             else:
                 raise ValueError(f"Unsupported timeline operation: {kind}")
 
