@@ -144,3 +144,23 @@ Asset Bible metadata is persisted through the project-scoped repository; binary 
 - `POST /api/v1/assets/bibles/{bible_id}/assets/{asset_id}/versions/{version_id}/status` — approve and/or lock a version (`assets:review`, mandatory `expected_revision`). A version cannot be locked before approval; revoking version approval also unlocks it.
 
 All metadata mutations increment the Asset Bible revision exactly once and use repository optimistic concurrency; stale writes return HTTP 409. Locked versions reject reference uploads. New versions preserve the source version and rebind each copied reference to the new version, requiring explicit re-review. Generation readiness remains fail-closed: every asset's active version must be approved, and continuity-locked assets require a locked active version. This lifecycle is independent of CelStudio's native Series Library; CelStudio remains the authority for Stage assets and rendering.
+
+## Authoritative Asset Bible verification at execution time
+
+Director compilation remains a pure preview/compiler boundary and may accept an explicitly supplied
+snapshot for offline planning. That input is **not** trusted as production authority. Both
+`POST /api/v1/execution/authorizations` and `POST /api/v1/execution/jobs` now
+rebuild the snapshot from the server-configured Asset Bible repository using the authenticated
+tenant and project. Execution fails closed when the repository is not configured, the Bible is
+not generation-ready, the Bible revision differs, or the canonical snapshot SHA-256 differs.
+
+The selected route's asset bindings are checked against the authoritative snapshot by entity,
+asset, version, type, content hash, and approved reference-image IDs. The prompt's flattened
+reference-image list must exactly match those bindings. This verification runs at authorization
+and again at job creation; the worker's signed-media resolver continues to re-check the Bible
+revision, approval state, active version, and stored media digest when resolving reference media.
+
+Consequently, a preview compilation is not itself proof that a generation request is trusted.
+Deployments must call `configure_asset_services` with the production Asset Bible
+repository before enabling generation. Keyframe-only and full-video-only routes remain independent;
+hybrid plans still carry separate keyframe and video prompt packages.
