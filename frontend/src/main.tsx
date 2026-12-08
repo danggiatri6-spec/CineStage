@@ -8,6 +8,8 @@ type Shot = {
   title?: string;
   duration?: number;
   actions?: Array<Record<string, unknown>>;
+  actors?: Array<{ id?: string }>;
+  props?: Array<{ id?: string }>;
   [key: string]: unknown;
 };
 type Timeline = {
@@ -19,8 +21,10 @@ type Timeline = {
   duration?: number;
   shots?: Shot[];
 };
+type VerbParameter = { name: string; required?: boolean; default?: unknown };
+type VerbDefinition = { name: string; doc?: string; params?: VerbParameter[] };
 type Catalogue = {
-  verbs?: Record<string, unknown>;
+  verbs?: Record<string, VerbDefinition[]>;
   channels?: Record<string, unknown>;
   expressions?: unknown[];
   eases?: unknown[];
@@ -41,6 +45,11 @@ function App() {
   const [connected, setConnected] = useState(false);
   const [durationDraft, setDurationDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  const [verbGroup, setVerbGroup] = useState("actor");
+  const [verbName, setVerbName] = useState("");
+  const [actionTarget, setActionTarget] = useState("");
+  const [parameterDrafts, setParameterDrafts] = useState<Record<string, string>>({});
+  const [editingActionIndex, setEditingActionIndex] = useState<number | null>(null);
 
   const headers = useMemo<HeadersInit>(() => {
     const value = new Headers();
@@ -122,10 +131,31 @@ function App() {
 
   const shots = timeline?.shots ?? [];
   const selected = shots.find((shot) => String(shot.id ?? "") === selectedShot);
+  const verbGroups = Object.keys(catalogue?.verbs ?? {});
+  const verbOptions = catalogue?.verbs?.[verbGroup] ?? [];
+  const selectedVerb = verbOptions.find((verb) => verb.name === verbName);
+  const targetOptions = verbGroup === "actor"
+    ? (selected?.actors ?? []).map((item) => String(item.id ?? "")).filter(Boolean)
+    : verbGroup === "prop"
+      ? (selected?.props ?? []).map((item) => String(item.id ?? "")).filter(Boolean)
+      : ["shot"];
 
   useEffect(() => {
     setDurationDraft(selected ? String(selected.duration ?? 0) : "");
+    setActionTarget(verbGroup === "shot" ? "shot" : targetOptions[0] ?? "");
+    setEditingActionIndex(null);
   }, [selectedShot, selected?.duration]);
+
+  useEffect(() => {
+    const options = catalogue?.verbs?.[verbGroup] ?? [];
+    if (!options.some((verb) => verb.name === verbName)) {
+      const first = options[0];
+      setVerbName(first?.name ?? "");
+      setParameterDrafts(Object.fromEntries((first?.params ?? []).map((param) => [
+        param.name, param.default === undefined ? "" : JSON.stringify(param.default),
+      ])));
+    }
+  }, [catalogue, verbGroup]);
 
   const patchTimeline = async (operations: Array<Record<string, unknown>>) => {
     if (!timeline || !seriesId.trim() || !episodeId.trim()) return;
@@ -160,6 +190,57 @@ function App() {
       return;
     }
     if (selectedShot) void patchTimeline([{ type: "set_shot_duration", shot_id: selectedShot, duration: value }]);
+  };
+
+  const selectVerb = (name: string) => {
+    setVerbName(name);
+    const definition = verbOptions.find((verb) => verb.name === name);
+    setParameterDrafts(Object.fromEntries((definition?.params ?? []).map((param) => [
+      param.name, param.default === undefined ? "" : JSON.stringify(param.default),
+    ])));
+    setEditingActionIndex(null);
+  };
+
+  const editAction = (index: number, action: Record<string, unknown>) => {
+    const group = Object.entries(catalogue?.verbs ?? {}).find(([, definitions]) =>
+      definitions.some((definition) => definition.name === action.do))?.[0] ?? "actor";
+    setVerbGroup(group);
+    setVerbName(String(action.do ?? ""));
+    setActionTarget(String(action.on ?? ""));
+    setParameterDrafts(Object.fromEntries(Object.entries(action)
+      .filter(([key]) => key !== "on" && key !== "do")
+      .map(([key, value]) => [key, JSON.stringify(value)])));
+    setEditingActionIndex(index);
+  };
+
+  const saveAction = () => {
+    if (!selectedShot || !selectedVerb || !actionTarget.trim()) {
+      setError("請選擇動作、目標人物／道具或 shot。");
+      return;
+    }
+    const action: Record<string, unknown> = { on: actionTarget.trim(), do: verbName };
+    for (const param of selectedVerb.params ?? []) {
+      const raw = parameterDrafts[param.name]?.trim() ?? "";
+      if (!raw) {
+        if (param.required) {
+          setError(`必要參數「${param.name}」不可留空。`);
+          return;
+        }
+        if (param.default !== undefined) action[param.name] = param.default;
+        continue;
+      }
+      try { action[param.name] = JSON.parse(raw); }
+      catch { action[param.name] = raw; }
+    }
+    const operation = editingActionIndex === null
+      ? { type: "add_action", shot_id: selectedShot, action }
+      : { type: "update_action", shot_id: selectedShot, index: editingActionIndex, action };
+    void patchTimeline([operation]);
+    setEditingActionIndex(null);
+  };
+
+  const removeAction = (index: number) => {
+    if (selectedShot) void patchTimeline([{ type: "remove_action", shot_id: selectedShot, index }]);
   };
 
   const moveSelectedShot = (direction: -1 | 1) => {
@@ -244,8 +325,34 @@ function App() {
             </div>
           </section>
 
+          <section className="panel-card action-editor">
+            <div className="panel-title"><div><span className="step">05</span><strong>原生動作編輯器</strong></div><span className="subtle">{selected?.actions?.length ?? 0} ACTIONS · {timeline ? `REV ${timeline.revision ?? 0}` : "未載入"}</span></div>
+            {selected ? <>
+              <div className="action-list">
+                {(selected.actions ?? []).map((action, index) => <div className="action-row" key={index}>
+                  <div><strong>{String(action.do ?? "unknown")}</strong><small>on: {String(action.on ?? "—")} · {Object.keys(action).filter((key) => key !== "on" && key !== "do").length} params</small></div>
+                  <div className="action-buttons"><button className="small-button" onClick={() => editAction(index, action)}>編輯</button><button className="small-button danger-button" onClick={() => removeAction(index)} disabled={saving}>刪除</button></div>
+                </div>)}
+                {!selected.actions?.length && <div className="empty-shots">這個鏡頭目前沒有動作。</div>}
+              </div>
+              <div className="action-form">
+                <div className="form-heading">{editingActionIndex === null ? "新增動作" : `編輯動作 #${editingActionIndex + 1}`}</div>
+                <div className="action-form-grid">
+                  <label>類型<select value={verbGroup} onChange={(e) => { setVerbGroup(e.target.value); setActionTarget(e.target.value === "shot" ? "shot" : ""); }}><option value="actor">Actor</option><option value="prop">Prop</option><option value="shot">Shot / Camera</option></select></label>
+                  <label>CelStudio 動作<select value={verbName} onChange={(e) => selectVerb(e.target.value)}>{verbOptions.map((verb) => <option key={verb.name} value={verb.name}>{verb.name}</option>)}</select></label>
+                  <label>目標<select value={targetOptions.includes(actionTarget) ? actionTarget : "__custom"} onChange={(e) => setActionTarget(e.target.value === "__custom" ? "" : e.target.value)}>{targetOptions.map((target) => <option key={target} value={target}>{target}</option>)}<option value="__custom">自訂 ID…</option></select></label>
+                  {(!targetOptions.length || !targetOptions.includes(actionTarget)) && verbGroup !== "shot" && <label>目標 ID<input value={actionTarget} onChange={(e) => setActionTarget(e.target.value)} placeholder="CelStudio actor / prop ID" /></label>}
+                </div>
+                <div className="parameter-grid">
+                  {(selectedVerb?.params ?? []).map((param) => <label key={param.name}>{param.name}{param.required ? " *" : ""}<input value={parameterDrafts[param.name] ?? ""} onChange={(e) => setParameterDrafts((current) => ({ ...current, [param.name]: e.target.value }))} placeholder={param.default === undefined ? "輸入 JSON 值或文字" : `預設：${JSON.stringify(param.default)}`} /></label>)}
+                </div>
+                <div className="action-form-footer"><span>參數依 CelStudio pinned catalogue 動態產生；數字、布林、陣列請使用 JSON 格式。</span><div><button className="small-button" onClick={() => { setEditingActionIndex(null); setParameterDrafts({}); }} disabled={saving}>取消</button><button className="primary-button" onClick={saveAction} disabled={saving || !selectedVerb}>{saving ? "儲存中…" : editingActionIndex === null ? "新增動作" : "更新動作"}</button></div></div>
+              </div>
+            </> : <div className="empty-shots">請先載入並選擇一個鏡頭。</div>}
+          </section>
+
           <section className="panel-card catalogue-panel">
-            <div className="panel-title"><div><span className="step">05</span><strong>CelStudio 原生動作目錄</strong></div><span className="subtle">{catalogue ? "LOADED FROM RUNTIME" : "等待載入"}</span></div>
+            <div className="panel-title"><div><span className="step">06</span><strong>CelStudio 原生動作目錄</strong></div><span className="subtle">{catalogue ? "LOADED FROM RUNTIME" : "等待載入"}</span></div>
             {catalogue ? <div className="catalogue-grid">
               {verbGroups.map(([group, entries]) => <div className="catalogue-group" key={group}><small>{group.toUpperCase()}</small><strong>{entries && typeof entries === "object" ? Object.keys(entries as object).length : 0} verbs</strong></div>)}
               <div className="catalogue-group"><small>CHANNELS</small><strong>{Object.keys(catalogue.channels ?? {}).length}</strong></div>
