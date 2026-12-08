@@ -31,7 +31,10 @@ Open the Vite URL printed in the terminal. The development server proxies `/api`
 - Select shots from the native shot order.
 - Render the selected shot through the native CelStudio Stage frame endpoint.
 - Inspect duration, action count and revision metadata.
+- Change shot duration and reorder shots through native timeline operations.
+- Add, edit and remove CelStudio actions using the pinned runtime catalogue's verb and parameter definitions.
+- Save with the Episode's current revision and show a reload-required message on HTTP 409 conflicts.
 
 The optional bearer token is held only in page memory and is never persisted. The host must supply a real token from its configured authentication system.
 
-This increment is intentionally read-only. Timeline edits, action parameter forms, save/conflict handling, generation job controls and editorial export will be added only after their corresponding native/API contracts are integrated and tested.
+This is the first editable Director vertical slice. It does not yet include full Asset Bible authoring, image/video generation job submission, Vision QC, or editorial export.
