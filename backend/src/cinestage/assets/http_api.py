@@ -4,7 +4,7 @@ from __future__ import annotations
 from enum import Enum
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .bible import ReferenceRole
 from .repository import AssetBibleConflictError, AssetBibleNotFoundError
@@ -32,11 +32,11 @@ class AssetVersionStatusRequest(BaseModel):
     approved: bool | None = None
     locked: bool | None = None
 
-    @classmethod
-    def validate_changes(cls, values):
-        if values.get("approved") is None and values.get("locked") is None:
+    @model_validator(mode="after")
+    def validate_changes(self):
+        if self.approved is None and self.locked is None:
             raise ValueError("at least one of approved or locked must be supplied")
-        return values
+        return self
 
 
 def _services(request: Request):
