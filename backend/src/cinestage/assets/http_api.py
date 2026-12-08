@@ -250,8 +250,10 @@ def read_reference_media(
         ref for asset in bible.assets for version in asset.versions
         for ref in version.reference_images if ref.reference_id == reference_id
     ), None)
-    if reference is None or not reference.approved:
-        raise HTTPException(status_code=404, detail="approved reference media not found")
+    if reference is None:
+        raise HTTPException(status_code=404, detail="reference media not found")
+    if not reference.approved and "assets:review" not in principal.scopes:
+        raise HTTPException(status_code=404, detail="reference media not found")
     try:
         data = media_service.store.read(reference_id)
     except (FileNotFoundError, ValueError, OSError) as exc:
