@@ -164,3 +164,28 @@ Consequently, a preview compilation is not itself proof that a generation reques
 Deployments must call `configure_asset_services` with the production Asset Bible
 repository before enabling generation. Keyframe-only and full-video-only routes remain independent;
 hybrid plans still carry separate keyframe and video prompt packages.
+
+
+## Generation provider registry and Scorpio AI integration boundary
+
+The backend now provides a typed `ProviderRegistry`. Register each adapter together with a
+server-owned `ProviderCapabilities` declaration; provider ID, model ID, and capability version
+must agree. Authorization and job creation both verify the compiled prompt package against this
+registry, including the route's declared support. This prevents a client-supplied capability
+claim from silently widening a provider's supported modes.
+
+Bootstrap with `configure_generation_providers(app, registry)`. Install the same registry in
+the worker process that runs `ExecutionService.run_one`; do not use client-provided model
+capabilities as the production registry. Keep capability declarations conservative until verified
+against the provider's official documentation and account-level model access.
+
+`ScorpioAIProvider` is reserved under provider ID `scorpio_ai`. It delegates the normalized
+submit/poll/cancel contract to an injected `ScorpioAITransport`. The transport is intentionally
+not implemented against a guessed URL, authentication scheme, or payload. Once Scorpio AI's
+official API specification and credentials are available, implement that transport and normalize
+its responses to `ProviderSubmission` and `ProviderStatus`. Until then, the adapter fails closed.
+
+The provider contract preserves three independent generation paths: keyframe-only requires
+keyframe support; video-only requires video support and no CelStudio frame input; hybrid compiles
+separate keyframe and video route packages and requires both capabilities. Provider outputs remain
+unapproved until reviewed and attached to an Asset Bible version through the asset lifecycle.
