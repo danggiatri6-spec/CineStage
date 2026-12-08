@@ -250,6 +250,7 @@ class ExecutionService:
         package = selected["prompt_package"]
         self._require_media_resolver(package)
         self._verify_authoritative_asset_snapshot(package, principal)
+        self._verify_provider_capabilities(package, route)
         provider_id, model_id = package.get("provider_id"), package.get("model_id")
         provider = self.providers.get(provider_id)
         if provider is None or provider.model_id != model_id:
