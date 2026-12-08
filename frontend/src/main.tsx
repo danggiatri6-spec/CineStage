@@ -30,6 +30,10 @@ type Catalogue = {
   eases?: unknown[];
   [key: string]: unknown;
 };
+type BibleReference = { reference_id: string; role: string; view?: string | null; approved: boolean };
+type BibleVersion = { version_id: string; version_number: number; description?: string; approved: boolean; locked: boolean; reference_images?: BibleReference[] };
+type BibleAsset = { asset_id: string; entity_id: string; kind: string; canonical_name: string; description?: string; active_version_id?: string | null; versions?: BibleVersion[] };
+type AssetBibleData = { bible_id: string; project_id: string; revision: number; assets: BibleAsset[]; relationships?: Array<{ relationship_id: string; source_entity_id: string; target_entity_id: string; kind: string; required: boolean; notes?: string }> };
 
 function App() {
   const [seriesId, setSeriesId] = useState("");
@@ -50,6 +54,9 @@ function App() {
   const [actionTarget, setActionTarget] = useState("");
   const [parameterDrafts, setParameterDrafts] = useState<Record<string, string>>({});
   const [editingActionIndex, setEditingActionIndex] = useState<number | null>(null);
+  const [bibleId, setBibleId] = useState("");
+  const [assetBible, setAssetBible] = useState<AssetBibleData | null>(null);
+  const [bibleLoading, setBibleLoading] = useState(false);
 
   const headers = useMemo<HeadersInit>(() => {
     const value = new Headers();
@@ -67,6 +74,25 @@ function App() {
       throw new Error(`HTTP ${response.status}: ${detail}`);
     }
     return response;
+  };
+
+  const loadAssetBible = async () => {
+    if (!bibleId.trim()) {
+      setError("請輸入 Asset Bible ID。");
+      return;
+    }
+    setBibleLoading(true);
+    setError("");
+    try {
+      const response = await request(`/api/v1/assets/bibles/${encodeURIComponent(bibleId.trim())}`);
+      const data = await response.json() as AssetBibleData;
+      setAssetBible(data);
+    } catch (err) {
+      setAssetBible(null);
+      setError(err instanceof Error ? err.message : "Asset Bible 載入失敗");
+    } finally {
+      setBibleLoading(false);
+    }
   };
 
   const loadWorkspace = async () => {
@@ -284,6 +310,32 @@ function App() {
               <button className="primary-button" onClick={() => void loadWorkspace()} disabled={busy}>{busy ? "載入中…" : "載入 Episode ↗"}</button>
             </div>
             {error && <div className="error-banner" role="alert">{error}</div>}
+          </section>
+
+          <section className="panel-card asset-bible-panel">
+            <div className="panel-title"><div><span className="step">ASSET</span><strong>Asset Bible 身份庫</strong></div><span className="subtle">{assetBible ? `REVISION ${assetBible.revision}` : "READ-ONLY INVENTORY"}</span></div>
+            <div className="asset-bible-load">
+              <label>Asset Bible ID<input value={bibleId} onChange={(e) => setBibleId(e.target.value)} placeholder="輸入已配置的 bible_id" /></label>
+              <button className="small-button" onClick={() => void loadAssetBible()} disabled={bibleLoading}>{bibleLoading ? "載入中…" : "載入身份庫"}</button>
+            </div>
+            {assetBible ? <>
+              <div className="asset-summary"><strong>{assetBible.assets.length} assets</strong><span>{assetBible.relationships?.length ?? 0} relationships</span><span>Project: {assetBible.project_id}</span></div>
+              <div className="asset-grid">
+                {assetBible.assets.map((asset) => {
+                  const active = asset.versions?.find((version) => version.version_id === asset.active_version_id);
+                  const references = active?.reference_images ?? [];
+                  const approved = references.filter((reference) => reference.approved).length;
+                  return <article className="asset-card" key={asset.asset_id}>
+                    <div className="asset-card-top"><span>{asset.kind.toUpperCase()}</span><span>{active?.approved ? "VERSION APPROVED" : "NOT APPROVED"}</span></div>
+                    <strong>{asset.canonical_name}</strong>
+                    <small>{asset.entity_id} · {active ? `v${active.version_number}` : "NO ACTIVE VERSION"}</small>
+                    <p>{asset.description || active?.description || "尚無描述"}</p>
+                    <div className="asset-card-bottom"><span>{references.length} references</span><span>{approved} approved</span><span>{active?.locked ? "LOCKED" : "UNLOCKED"}</span></div>
+                  </article>;
+                })}
+              </div>
+              {!assetBible.assets.length && <div className="empty-shots">這個 Asset Bible 尚未建立資產。</div>}
+            </> : <div className="empty-shots">載入 Asset Bible 後，檢視角色、場景、道具、版本及參考圖審核狀態。此面板目前為唯讀，不會修改資產。</div>}
           </section>
 
           <div className="production-grid">
