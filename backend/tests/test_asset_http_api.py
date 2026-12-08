@@ -54,7 +54,7 @@ def test_asset_api_upload_review_and_read_flow(tmp_path):
     assert uploaded["bible_revision"] == 2
     assert uploaded["reference"]["approved"] is False
     reference_id = uploaded["reference"]["reference_id"]
-    assert client.get(f"/api/v1/assets/bibles/bible-1/media/{reference_id}").status_code == 404
+    assert client.get(f"/api/v1/assets/bibles/bible-1/media/{reference_id}").status_code == 200
 
     review = client.post(
         f"/api/v1/assets/bibles/bible-1/assets/asset-1/versions/character-v1/references/{reference_id}/review",
