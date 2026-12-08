@@ -184,6 +184,16 @@ def render_series_episode_frame(
         raise _translate(exc) from exc
 
 
+@series_router.get("/{series_id}/action-catalogue")
+def get_series_action_catalogue(series_id: str, request: Request,
+                               principal: ExecutionPrincipal = Depends(authenticate_execution)):
+    adapter, _root = _series(request, series_id, principal)
+    try:
+        return adapter.action_catalogue()
+    except Exception as exc:
+        raise _translate(exc)
+
+
 @series_router.get("/{series_id}/episodes/{episode_id}/timeline")
 def load_series_episode_timeline(
     series_id: str, episode_id: str, request: Request,
