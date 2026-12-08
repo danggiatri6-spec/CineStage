@@ -131,7 +131,6 @@ function App() {
 
   const shots = timeline?.shots ?? [];
   const selected = shots.find((shot) => String(shot.id ?? "") === selectedShot);
-  const verbGroups = Object.keys(catalogue?.verbs ?? {});
   const verbOptions = catalogue?.verbs?.[verbGroup] ?? [];
   const selectedVerb = verbOptions.find((verb) => verb.name === verbName);
   const targetOptions = verbGroup === "actor"
