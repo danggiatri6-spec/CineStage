@@ -109,8 +109,7 @@ function App() {
       if (!assetBible) { setReferencePreviews({}); return; }
       const approvedReferences = assetBible.assets.flatMap((asset) =>
         (asset.versions ?? []).flatMap((version) =>
-          (version.reference_images ?? []).filter((reference) => reference.approved)
-            .map((reference) => ({ referenceId: reference.reference_id })),
+          (version.reference_images ?? []).map((reference) => ({ referenceId: reference.reference_id })),
         ),
       );
       await Promise.all(approvedReferences.map(async ({ referenceId }) => {
