@@ -20,13 +20,13 @@ class TestAuthenticator:
         )
 
 
-def make_bible(*, locked=False):
+def make_bible(*, locked=False, approved=False):
     return AssetBible(
         project_id="project-1", bible_id="bible-1",
         assets=(AssetRecord(
             asset_id="asset-1", entity_id="character-1",
             kind=AssetKind.CHARACTER, canonical_name="Mina",
-            versions=(AssetVersion(version_id="character-v1", version_number=1, locked=locked),),
+            versions=(AssetVersion(version_id="character-v1", version_number=1, locked=locked, approved=approved),),
             active_version_id="character-v1",
         ),),
     )
@@ -193,3 +193,37 @@ def test_asset_version_branch_rejects_stale_revision(tmp_path):
         json={"expected_revision": 0},
     )
     assert response.status_code == 409
+
+
+
+def test_generation_snapshot_is_canonical_and_requires_approved_locked_assets(tmp_path):
+    app = create_app()
+    repository = LocalJsonAssetBibleRepository(tmp_path / "bibles")
+    repository.save(
+        make_bible(locked=True, approved=True), tenant_id="tenant-1",
+        project_id="project-1", expected_revision=0,
+    )
+    configure_asset_services(
+        app, repository=repository, media_store=LocalAssetMediaStore(tmp_path / "media"),
+    )
+    app.state.execution_authenticator = TestAuthenticator()
+    client = TestClient(app)
+    response = client.get("/api/v1/assets/bibles/bible-1/snapshot")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["bible_revision"] == 1
+    assert payload["snapshot"]["snapshot_id"] == "bible-1:r1"
+    assert len(payload["snapshot_sha256"]) == 64
+    import hashlib
+    import json
+    canonical = json.dumps(
+        payload["snapshot"], sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    )
+    assert payload["snapshot_sha256"] == hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def test_generation_snapshot_rejects_unapproved_active_version(tmp_path):
+    client, _ = configured_client(tmp_path)
+    response = client.get("/api/v1/assets/bibles/bible-1/snapshot")
+    assert response.status_code == 409
+    assert "not generation-ready" in response.json()["detail"]
