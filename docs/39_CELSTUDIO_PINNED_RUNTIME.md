@@ -136,6 +136,7 @@ The frontend is not a replacement for CelStudio Stage and does not create a para
 Asset Bible metadata is persisted through the project-scoped repository; binary reference images use the content-addressed media store. The authenticated routes are:
 
 - `GET /api/v1/assets/bibles/{bible_id}` — read the project Asset Bible (`assets:read`).
+- `GET /api/v1/assets/bibles/{bible_id}/snapshot` — derive the canonical immutable generation projection from the authoritative Asset Bible (`assets:read`); returns the snapshot, Bible revision, and canonical SHA-256. Returns HTTP 409 until every active asset version is approved and any continuity-locked version is locked.
 - `POST /api/v1/assets/bibles/{bible_id}/assets/{asset_id}/versions/{version_id}/references?role=...&view=...` — upload JPEG/PNG/WebP reference bytes (`assets:write`, 20 MiB maximum). New references are pending review.
 - `GET /api/v1/assets/bibles/{bible_id}/media/{reference_id}` — read approved media with `assets:read`; pending media is available only to principals with `assets:review`, so reviewers can inspect before approval.
 - `POST /api/v1/assets/bibles/{bible_id}/assets/{asset_id}/versions/{version_id}/references/{reference_id}/review` — approve/revoke a reference (`assets:review`).
