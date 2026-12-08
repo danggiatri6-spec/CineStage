@@ -47,7 +47,7 @@ def configure_celstudio_series(app: FastAPI, series: Mapping[str, str | Path], a
     """Register trusted CelStudio Series roots for native Series/Episode routes."""
     normalized = {}
     for series_id, root in series.items():
-        if not isinstance(series_id, str) or not series_id or "/" in series_id or "\\\\" in series_id:
+        if not isinstance(series_id, str) or not series_id or "/" in series_id or "\\" in series_id:
             raise ValueError("CelStudio Series IDs must be non-empty path-safe strings")
         path = Path(root).expanduser().resolve()
         if not path.is_dir() or not (path / "series.json").is_file():
