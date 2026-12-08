@@ -45,10 +45,9 @@ function App() {
     : {}, [token]);
 
   const request = async (url: string, init: RequestInit = {}) => {
-    const response = await fetch(url, {
-      ...init,
-      headers: { ...headers, ...init.headers },
-    });
+    const mergedHeaders = new Headers(headers);
+    new Headers(init.headers).forEach((value, key) => mergedHeaders.set(key, value));
+    const response = await fetch(url, { ...init, headers: mergedHeaders });
     if (!response.ok) {
       const body = await response.json().catch(() => null) as { detail?: unknown } | null;
       const detail = typeof body?.detail === "string" ? body.detail : response.statusText;
@@ -91,10 +90,8 @@ function App() {
     let cancelled = false;
     let objectUrl = "";
     const loadFrame = async () => {
-      if (!seriesId || !episodeId || !selectedShot) {
-        setFrameUrl("");
-        return;
-      }
+      setFrameUrl("");
+      if (!seriesId || !episodeId || !selectedShot) return;
       try {
         const base = `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}`;
         const query = new URLSearchParams({ t: previewTime || "0", width: "1280" });
@@ -103,7 +100,8 @@ function App() {
         );
         const blob = await response.blob();
         objectUrl = URL.createObjectURL(blob);
-        if (!cancelled) setFrameUrl(objectUrl);
+        if (cancelled) URL.revokeObjectURL(objectUrl);
+        else setFrameUrl(objectUrl);
       } catch (err) {
         if (!cancelled) {
           setFrameUrl("");
