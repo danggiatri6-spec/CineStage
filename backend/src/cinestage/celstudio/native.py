@@ -224,6 +224,23 @@ class NativeCelStudioAdapter:
         episode_root = self._episode_root(root, episode_id)
         return self.render_frame(episode_root, shot_id, time_seconds, width)
 
+    def action_catalogue(self):
+        """Return the pinned CelStudio verb/channel catalogue used by native Script authoring."""
+        catalogue = getattr(self._project, "catalogue", None)
+        if not callable(catalogue):
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no action catalogue API")
+        result = catalogue()
+        if not isinstance(result, dict):
+            raise TypeError("CelStudio catalogue() returned a non-object")
+        for key in ("verbs", "channels", "expressions", "eases"):
+            if key not in result:
+                raise TypeError(f"CelStudio catalogue() is missing {key}")
+        if not isinstance(result["verbs"], dict) or not isinstance(result["channels"], dict):
+            raise TypeError("CelStudio catalogue() returned invalid verbs or channels")
+        if not isinstance(result["expressions"], list) or not isinstance(result["eases"], list):
+            raise TypeError("CelStudio catalogue() returned invalid expressions or eases")
+        return copy.deepcopy(result)
+
     def compile_episode_timeline(self, root, episode_id):
         """Compile the effective Episode script through CelStudio for native Stage timeline inspection."""
         path = self._episode_root(root, episode_id)
