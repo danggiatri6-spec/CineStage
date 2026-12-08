@@ -40,9 +40,11 @@ function App() {
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(false);
 
-  const headers = useMemo(() => token.trim()
-    ? { Authorization: `Bearer ${token.trim()}` }
-    : {}, [token]);
+  const headers = useMemo<HeadersInit>(() => {
+    const value = new Headers();
+    if (token.trim()) value.set("Authorization", `Bearer ${token.trim()}`);
+    return value;
+  }, [token]);
 
   const request = async (url: string, init: RequestInit = {}) => {
     const mergedHeaders = new Headers(headers);
