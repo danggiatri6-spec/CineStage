@@ -4,6 +4,72 @@ from cinestage.execution import (
     JobStatus, JobStore, MockGenerationProvider, ExecutionPrincipal,
 )
 
+
+def attach_test_asset_bible(service, plan):
+    """Give service tests a real, generation-ready in-memory Asset Bible."""
+    import hashlib
+    import json
+    from cinestage.assets.bible import (
+        AssetBible, AssetKind, AssetRecord, AssetReferenceImage, AssetVersion, ReferenceRole,
+    )
+    from cinestage.director.compiler_models import AssetSnapshot
+
+    package = plan["routes"][0]["prompt_package"]
+    snapshot_id = package.get("asset_snapshot_id", "test-bible:r1")
+    bible_id, revision_text = snapshot_id.rsplit(":r", 1)
+    assets = []
+    normalized_bindings = []
+    for index, binding in enumerate(package.get("asset_bindings") or []):
+        entity_id = binding.get("entity_id", f"entity-{index}")
+        asset_id = binding.get("asset_id", f"asset-{entity_id}")
+        version_id = binding.get("version_id", f"version-{entity_id}")
+        kind = binding.get("asset_type", "character")
+        references = tuple(AssetReferenceImage(
+            reference_id=reference_id, asset_version_id=version_id,
+            role=ReferenceRole.IDENTITY, content_sha256="a" * 64, approved=True,
+        ) for reference_id in binding.get("reference_images", ()))
+        version = AssetVersion(
+            version_id=version_id, version_number=1, approved=True, locked=True,
+            content_sha256=binding.get("content_hash"), reference_images=references,
+        )
+        assets.append(AssetRecord(
+            asset_id=asset_id, entity_id=entity_id, kind=AssetKind(kind),
+            canonical_name=binding.get("name", entity_id), versions=(version,),
+            active_version_id=version_id,
+        ))
+        normalized_bindings.append({
+            "entity_id": entity_id, "asset_id": asset_id, "version_id": version_id,
+            "asset_type": kind, "content_hash": binding.get("content_hash"),
+            "reference_images": list(binding.get("reference_images", ())),
+        })
+    bible = AssetBible(
+        project_id="test-project", bible_id=bible_id, revision=int(revision_text),
+        assets=tuple(assets),
+    )
+    snapshot = AssetSnapshot.from_asset_bible(bible)
+    canonical = json.dumps(snapshot.model_dump(mode="json", exclude_none=True),
+        sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    package.update({
+        "asset_snapshot_id": snapshot.snapshot_id,
+        "asset_snapshot_version": snapshot.version,
+        "asset_snapshot_sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        "asset_bindings": normalized_bindings,
+    })
+    parameters = dict(package.get("task_parameters") or {})
+    parameters["reference_images"] = [
+        reference for binding in normalized_bindings for reference in binding["reference_images"]
+    ]
+    package["task_parameters"] = parameters
+
+    class Repository:
+        def get(self, *, tenant_id, project_id, bible_id):
+            assert tenant_id == "test-tenant"
+            assert project_id == "test-project"
+            assert bible_id == snapshot.snapshot_id.split(":r", 1)[0]
+            return bible
+
+    service.asset_bible_repository = Repository()
+
 def compiled_plan():
     revision_id, revision_hash = "test-approved-revision", "c" * 64
     package = {"provider_id": "mock", "model_id": "mock-v1",
@@ -31,6 +97,7 @@ def authorized_create(service, plan, idempotency_key):
             return True
 
     revisions = ApprovedRevisionStore()
+    attach_test_asset_bible(service, plan)
     approval = service.issue_authorization(plan, revision_store=revisions,
         revision_id=revisions.record.revision_id, principal=test_principal(), route="video")
     return service.create_authorized_job(plan, revision_store=revisions,
@@ -279,6 +346,7 @@ def test_authorization_receipt_is_bound_to_trusted_revision_and_consumed_atomica
     }
     store = JobStore(tmp_path / "authorized.sqlite")
     service = ExecutionService(store, {"mock": MockGenerationProvider()})
+    attach_test_asset_bible(service, plan)
     approval = service.issue_authorization(
         plan, revision_store=revision_store, revision_id=revision_store.record.revision_id,
         principal=test_principal(user_id="user-123"), route="video", ttl_seconds=120)
@@ -328,6 +396,7 @@ def test_authorization_receipt_rejects_unapproved_revision_and_plan_tampering(tm
             revision_id="rev-2", principal=test_principal(user_id="user-1"), route="video")
 
     trusted = RevisionStoreStub("locked")
+    attach_test_asset_bible(service, plan)
     approval = service.issue_authorization(plan, revision_store=trusted,
         revision_id="rev-2", principal=test_principal(user_id="user-1"), route="video")
     tampered = {**plan, "routes": [{"route": "video", "enabled": True,
