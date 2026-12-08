@@ -129,3 +129,67 @@ def test_asset_api_rejects_upload_to_locked_version(tmp_path):
     )
     assert response.status_code == 422
     assert "locked asset version" in response.json()["detail"]
+
+
+
+def test_asset_version_branch_requires_review_before_lock(tmp_path):
+    client, repository = configured_client(tmp_path)
+    upload = client.post(
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions/character-v1/references?role=front",
+        content=PNG, headers={"content-type": "image/png"},
+    )
+    assert upload.status_code == 201, upload.text
+    reference_id = upload.json()["reference"]["reference_id"]
+    review = client.post(
+        f"/api/v1/assets/bibles/bible-1/assets/asset-1/versions/character-v1/references/{reference_id}/review",
+        json={"approved": True},
+    )
+    assert review.status_code == 200
+
+    branched = client.post(
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions",
+        json={"expected_revision": 3, "description": "Updated costume"},
+    )
+    assert branched.status_code == 201, branched.text
+    payload = branched.json()
+    version = payload["version"]
+    assert payload["bible_revision"] == 4
+    assert version["version_number"] == 2
+    assert version["source_version_id"] == "character-v1"
+    assert version["approved"] is False
+    assert version["locked"] is False
+    assert version["reference_images"][0]["reference_id"] == reference_id
+    assert version["reference_images"][0]["asset_version_id"] == version["version_id"]
+    assert version["reference_images"][0]["approved"] is False
+
+    lock_before_approval = client.post(
+        f"/api/v1/assets/bibles/bible-1/assets/asset-1/versions/{version['version_id']}/status",
+        json={"expected_revision": 4, "locked": True},
+    )
+    assert lock_before_approval.status_code == 422
+
+    approved = client.post(
+        f"/api/v1/assets/bibles/bible-1/assets/asset-1/versions/{version['version_id']}/status",
+        json={"expected_revision": 4, "approved": True},
+    )
+    assert approved.status_code == 200, approved.text
+    locked = client.post(
+        f"/api/v1/assets/bibles/bible-1/assets/asset-1/versions/{version['version_id']}/status",
+        json={"expected_revision": 5, "locked": True},
+    )
+    assert locked.status_code == 200, locked.text
+    assert locked.json()["version"]["approved"] is True
+    assert locked.json()["version"]["locked"] is True
+
+    saved = repository.get(tenant_id="tenant-1", project_id="project-1", bible_id="bible-1")
+    assert saved.revision == 6
+    assert saved.assets[0].active_version_id == version["version_id"]
+
+
+def test_asset_version_branch_rejects_stale_revision(tmp_path):
+    client, _ = configured_client(tmp_path)
+    response = client.post(
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions",
+        json={"expected_revision": 0},
+    )
+    assert response.status_code == 409
