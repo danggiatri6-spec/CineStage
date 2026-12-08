@@ -22,7 +22,7 @@ class ReferenceReviewRequest(BaseModel):
 
 class CreateAssetVersionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    expected_revision: int = Field(ge=1)
+    expected_revision: int = Field(ge=0)
     description: str | None = Field(default=None, max_length=4000)
 
 
