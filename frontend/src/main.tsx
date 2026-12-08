@@ -322,8 +322,11 @@ function App() {
     }
   }, [catalogue, verbGroup]);
 
-  const patchTimeline = async (operations: Array<Record<string, unknown>>) => {
-    if (!timeline || !seriesId.trim() || !episodeId.trim()) return;
+  const patchTimeline = async (operations: Array<Record<string, unknown>>): Promise<boolean> => {
+    if (!timeline || !seriesId.trim() || !episodeId.trim()) {
+      setError("請先連接並載入 Episode。");
+      return false;
+    }
     setSaving(true);
     setError("");
     try {
@@ -338,11 +341,13 @@ function App() {
       );
       const updated = await response.json() as Timeline;
       setTimeline(updated);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "儲存失敗");
       if (err instanceof Error && err.message.includes("HTTP 409")) {
         setError("Episode 已被其他操作修改（revision conflict）。請重新載入後再編輯。");
       }
+      return false;
     } finally {
       setSaving(false);
     }
@@ -387,7 +392,7 @@ function App() {
       .map(([key, value]) => [key, JSON.stringify(value)])));
   };
 
-  const saveAction = () => {
+  const saveAction = async () => {
     if (rawActionMode) {
       try {
         const action = JSON.parse(rawActionDraft) as Record<string, unknown>;
@@ -395,10 +400,14 @@ function App() {
             || typeof action.on !== "string" || typeof action.do !== "string") {
           throw new Error("動作必須是包含字串 on 和 do 的 JSON 物件。");
         }
+        if (!selectedShot) throw new Error("請先選擇鏡頭。");
         if (editingActionIndex === null) throw new Error("原生動作編輯缺少 action index。");
-        void patchTimeline([{ type: "update_action", shot_id: selectedShot, index: editingActionIndex, action }]);
-        setEditingActionIndex(null);
-        setRawActionMode(false);
+        const saved = await patchTimeline([{ type: "update_action", shot_id: selectedShot, index: editingActionIndex, action }]);
+        if (saved) {
+          setEditingActionIndex(null);
+          setRawActionMode(false);
+          setRawActionDraft("");
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : "原生動作 JSON 無效");
       }
@@ -427,8 +436,12 @@ function App() {
     const operation = editingActionIndex === null
       ? { type: "add_action", shot_id: selectedShot, action }
       : { type: "update_action", shot_id: selectedShot, index: editingActionIndex, action };
-    void patchTimeline([operation]);
-    setEditingActionIndex(null);
+    const saved = await patchTimeline([operation]);
+    if (saved) {
+      setEditingActionIndex(null);
+      setRawActionMode(false);
+      setRawActionDraft("");
+    }
   };
 
   const removeAction = (index: number) => {
