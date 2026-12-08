@@ -34,6 +34,7 @@ type BibleReference = { reference_id: string; role: string; view?: string | null
 type BibleVersion = { version_id: string; version_number: number; description?: string; source_version_id?: string | null; approved: boolean; locked: boolean; reference_images?: BibleReference[] };
 type BibleAsset = { asset_id: string; entity_id: string; kind: string; canonical_name: string; description?: string; active_version_id?: string | null; versions?: BibleVersion[] };
 type AssetBibleData = { bible_id: string; project_id: string; revision: number; assets: BibleAsset[]; relationships?: Array<{ relationship_id: string; source_entity_id: string; target_entity_id: string; kind: string; required: boolean; notes?: string }> };
+type GenerationSnapshot = { snapshot: { snapshot_id: string; assets: Array<{ entity_id: string; version_id: string; reference_images: string[] }> }; snapshot_sha256: string; bible_revision: number };
 
 function App() {
   const [seriesId, setSeriesId] = useState("");
@@ -56,6 +57,8 @@ function App() {
   const [editingActionIndex, setEditingActionIndex] = useState<number | null>(null);
   const [bibleId, setBibleId] = useState("");
   const [assetBible, setAssetBible] = useState<AssetBibleData | null>(null);
+  const [generationSnapshot, setGenerationSnapshot] = useState<GenerationSnapshot | null>(null);
+  const [snapshotLoading, setSnapshotLoading] = useState(false);
   const [bibleLoading, setBibleLoading] = useState(false);
   const [reviewingReference, setReviewingReference] = useState<string | null>(null);
   const [referencePreviews, setReferencePreviews] = useState<Record<string, string>>({});
@@ -83,6 +86,22 @@ function App() {
     return response;
   };
 
+  const loadGenerationSnapshot = async () => {
+    if (!assetBible) return;
+    setSnapshotLoading(true);
+    setError("");
+    try {
+      const response = await request(`/api/v1/assets/bibles/${encodeURIComponent(assetBible.bible_id)}/snapshot`);
+      const snapshot = await response.json() as GenerationSnapshot;
+      setGenerationSnapshot(snapshot);
+    } catch (err) {
+      setGenerationSnapshot(null);
+      setError(err instanceof Error ? err.message : "生成快照建立失敗");
+    } finally {
+      setSnapshotLoading(false);
+    }
+  };
+
   const loadAssetBible = async () => {
     if (!bibleId.trim()) {
       setError("請輸入 Asset Bible ID。");
@@ -94,6 +113,7 @@ function App() {
       const response = await request(`/api/v1/assets/bibles/${encodeURIComponent(bibleId.trim())}`);
       const data = await response.json() as AssetBibleData;
       setAssetBible(data);
+      setGenerationSnapshot(null);
     } catch (err) {
       setAssetBible(null);
       setError(err instanceof Error ? err.message : "Asset Bible 載入失敗");
@@ -454,6 +474,12 @@ function App() {
                 <small>僅支援 JPEG、PNG、WebP，最大 20 MiB；新上傳圖片預設未審核。</small>
               </div>
               <div className="asset-summary"><strong>{assetBible.assets.length} assets</strong><span>{assetBible.relationships?.length ?? 0} relationships</span><span>Project: {assetBible.project_id}</span></div>
+              <div className="generation-snapshot">
+                <div><strong>生成資產快照</strong><small>{generationSnapshot ? `BIBLE REVISION ${generationSnapshot.bible_revision} · ${generationSnapshot.snapshot.assets.length} ASSETS` : "需所有活動版本已批准，且連續性鎖定已完成"}</small>
+                  {generationSnapshot && <code title={generationSnapshot.snapshot_sha256}>{generationSnapshot.snapshot_sha256}</code>}
+                </div>
+                <button className="small-button" disabled={snapshotLoading} onClick={() => void loadGenerationSnapshot()}>{snapshotLoading ? "檢查中…" : "建立生成快照"}</button>
+              </div>
               <div className="asset-grid">
                 {assetBible.assets.map((asset) => {
                   const active = asset.versions?.find((version) => version.version_id === asset.active_version_id);
