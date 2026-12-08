@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 import hashlib
+import hmac
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -28,6 +29,7 @@ class ExecutionService:
                  media_resolver: ProviderMediaResolver | None = None):
         self.store, self.providers = store, providers
         self.media_resolver = media_resolver
+        self.asset_bible_repository = None
 
     @staticmethod
     def _reference_ids(package: dict[str, Any]) -> tuple[str, ...]:
@@ -46,6 +48,63 @@ class ExecutionService:
             raise ExecutionRejectedError(
                 "approved Asset Bible references require a configured provider media resolver"
             )
+
+
+    def _verify_authoritative_asset_snapshot(self, package: dict[str, Any], principal: ExecutionPrincipal) -> None:
+        """Reject client-forged snapshots before authorization or job creation."""
+        from cinestage.director.compiler_models import AssetSnapshot
+
+        snapshot_id = package.get("asset_snapshot_id")
+        snapshot_version = package.get("asset_snapshot_version")
+        snapshot_hash = package.get("asset_snapshot_sha256")
+        if not isinstance(snapshot_id, str) or ":r" not in snapshot_id:
+            raise ExecutionRejectedError("a server-verifiable AssetSnapshot identity is required")
+        bible_id, revision_text = snapshot_id.rsplit(":r", 1)
+        if not bible_id or not revision_text.isdigit() or str(snapshot_version) != revision_text:
+            raise ExecutionRejectedError("AssetSnapshot identity/version mismatch")
+        if not isinstance(snapshot_hash, str) or len(snapshot_hash) != 64:
+            raise ExecutionRejectedError("AssetSnapshot SHA-256 is missing or invalid")
+        repository = self.asset_bible_repository
+        if repository is None:
+            raise ExecutionRejectedError("authoritative Asset Bible repository is not configured")
+        try:
+            bible = repository.get(tenant_id=principal.tenant_id,
+                                  project_id=principal.project_id, bible_id=bible_id)
+            authoritative = AssetSnapshot.from_asset_bible(bible)
+        except Exception as exc:
+            raise ExecutionRejectedError(
+                f"authoritative Asset Bible snapshot is unavailable: {exc}"
+            ) from exc
+        if authoritative.snapshot_id != snapshot_id or authoritative.version != revision_text:
+            raise ExecutionRejectedError("AssetSnapshot no longer matches the authoritative Asset Bible revision")
+        actual_hash = self._canonical_hash(authoritative.model_dump(mode="json", exclude_none=True))
+        if not hmac.compare_digest(actual_hash, snapshot_hash):
+            raise ExecutionRejectedError("AssetSnapshot hash does not match the authoritative Asset Bible")
+        by_entity = {asset.entity_id: asset for asset in authoritative.assets}
+        supplied = package.get("asset_bindings") or []
+        seen = set()
+        for binding in supplied:
+            if not isinstance(binding, dict):
+                raise ExecutionRejectedError("generation asset binding is malformed")
+            entity_id = binding.get("entity_id")
+            if not isinstance(entity_id, str) or entity_id in seen:
+                raise ExecutionRejectedError("generation asset bindings must have unique entity IDs")
+            seen.add(entity_id)
+            expected = by_entity.get(entity_id)
+            if expected is None:
+                raise ExecutionRejectedError("generation asset binding is absent from the authoritative Asset Bible")
+            expected_binding = {
+                "entity_id": expected.entity_id, "asset_id": expected.asset_id,
+                "version_id": expected.version_id, "asset_type": expected.asset_type,
+                "content_hash": expected.content_hash,
+                "reference_images": list(expected.reference_images),
+            }
+            if {key: binding.get(key) for key in expected_binding} != expected_binding:
+                raise ExecutionRejectedError("generation asset binding differs from the authoritative Asset Bible")
+        supplied_refs = {ref for binding in supplied for ref in (binding.get("reference_images") or [])}
+        task_refs = set(package.get("task_parameters", {}).get("reference_images") or [])
+        if supplied_refs != task_refs:
+            raise ExecutionRejectedError("prompt reference list differs from its immutable asset bindings")
 
     def _resolve_provider_media(self, job: ExecutionJob) -> dict[str, Any]:
         package = dict(job.input_snapshot["prompt_package"])
@@ -140,6 +199,7 @@ class ExecutionService:
             raise ExecutionRejectedError(f"route {route!r} is not enabled with a prompt package")
         package = selected["prompt_package"]
         self._require_media_resolver(package)
+        self._verify_authoritative_asset_snapshot(package, principal)
         provider_id, model_id = package.get("provider_id"), package.get("model_id")
         provider = self.providers.get(provider_id)
         if not provider_id or not model_id or provider is None or provider.model_id != model_id:
