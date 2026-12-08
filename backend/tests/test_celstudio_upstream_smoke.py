@@ -155,6 +155,18 @@ def test_pinned_upstream_series_library_catalogue_and_usage(tmp_path, real_celst
     assert adapter.series_asset_usage(root, "character", "mina") == []
 
 
+def test_pinned_upstream_action_catalogue_is_authoritative(real_celstudio_project):
+    from celstudio.v2 import project
+    from cinestage.celstudio.native import NativeCelStudioAdapter
+
+    catalogue = NativeCelStudioAdapter(project).action_catalogue()
+    assert {"actor", "prop", "shot"}.issubset(catalogue["verbs"])
+    assert any(item["name"] == "walk" for item in catalogue["verbs"]["actor"])
+    assert any(item["name"] == "cam" for item in catalogue["verbs"]["shot"])
+    assert "x" in catalogue["channels"]
+    assert "inout" in catalogue["eases"]
+
+
 def test_pinned_upstream_episode_timeline_compiles_effective_script(tmp_path, real_celstudio_project):
     from celstudio.v2 import project
     from cinestage.celstudio.native import NativeCelStudioAdapter
