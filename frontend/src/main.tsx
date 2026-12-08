@@ -1,0 +1,208 @@
+import { useEffect, useMemo, useState } from "react";
+import { createRoot } from "react-dom/client";
+import "./styles.css";
+
+type Shot = {
+  id?: string;
+  name?: string;
+  title?: string;
+  duration?: number;
+  actions?: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+};
+type Timeline = {
+  episode_id?: string;
+  revision?: number;
+  fps?: number;
+  width?: number;
+  height?: number;
+  duration?: number;
+  shots?: Shot[];
+};
+type Catalogue = {
+  verbs?: Record<string, unknown>;
+  channels?: Record<string, unknown>;
+  expressions?: unknown[];
+  eases?: unknown[];
+  [key: string]: unknown;
+};
+
+function App() {
+  const [seriesId, setSeriesId] = useState("");
+  const [episodeId, setEpisodeId] = useState("");
+  const [token, setToken] = useState("");
+  const [timeline, setTimeline] = useState<Timeline | null>(null);
+  const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
+  const [selectedShot, setSelectedShot] = useState("");
+  const [previewTime, setPreviewTime] = useState("0");
+  const [frameUrl, setFrameUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [connected, setConnected] = useState(false);
+
+  const headers = useMemo(() => token.trim()
+    ? { Authorization: `Bearer ${token.trim()}` }
+    : {}, [token]);
+
+  const request = async (url: string, init: RequestInit = {}) => {
+    const response = await fetch(url, {
+      ...init,
+      headers: { ...headers, ...init.headers },
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { detail?: unknown } | null;
+      const detail = typeof body?.detail === "string" ? body.detail : response.statusText;
+      throw new Error(`HTTP ${response.status}: ${detail}`);
+    }
+    return response;
+  };
+
+  const loadWorkspace = async () => {
+    if (!seriesId.trim() || !episodeId.trim()) {
+      setError("請輸入 Series ID 和 Episode ID。");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setFrameUrl("");
+    try {
+      const base = `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}`;
+      const [timelineResponse, catalogueResponse] = await Promise.all([
+        request(`${base}/episodes/${encodeURIComponent(episodeId.trim())}/timeline`),
+        request(`${base}/action-catalogue`),
+      ]);
+      const nextTimeline = await timelineResponse.json() as Timeline;
+      const nextCatalogue = await catalogueResponse.json() as Catalogue;
+      setTimeline(nextTimeline);
+      setCatalogue(nextCatalogue);
+      setSelectedShot(String(nextTimeline.shots?.[0]?.id ?? ""));
+      setConnected(true);
+    } catch (err) {
+      setTimeline(null);
+      setCatalogue(null);
+      setConnected(false);
+      setError(err instanceof Error ? err.message : "載入失敗");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    let objectUrl = "";
+    const loadFrame = async () => {
+      if (!seriesId || !episodeId || !selectedShot) {
+        setFrameUrl("");
+        return;
+      }
+      try {
+        const base = `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}`;
+        const query = new URLSearchParams({ t: previewTime || "0", width: "1280" });
+        const response = await request(
+          `${base}/episodes/${encodeURIComponent(episodeId.trim())}/shots/${encodeURIComponent(selectedShot)}/frame?${query}`,
+        );
+        const blob = await response.blob();
+        objectUrl = URL.createObjectURL(blob);
+        if (!cancelled) setFrameUrl(objectUrl);
+      } catch (err) {
+        if (!cancelled) {
+          setFrameUrl("");
+          setError(err instanceof Error ? err.message : "Stage 預覽載入失敗");
+        }
+      }
+    };
+    void loadFrame();
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [seriesId, episodeId, selectedShot, previewTime, token]);
+
+  const shots = timeline?.shots ?? [];
+  const selected = shots.find((shot) => String(shot.id ?? "") === selectedShot);
+  const verbs = catalogue?.verbs ?? {};
+  const verbGroups = Object.entries(verbs);
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <div className="brand"><span className="brand-mark">C</span><div><strong>CineStage</strong><small>DIRECTOR WORKSPACE</small></div></div>
+        <div className="topbar-right"><span className={connected ? "status online" : "status"}>{connected ? "NATIVE LINKED" : "NOT CONNECTED"}</span><span className="version">PREVIEW 0.1</span></div>
+      </header>
+
+      <section className="workspace">
+        <aside className="sidebar">
+          <div className="side-heading">WORKSPACE</div>
+          <div className="nav-item active"><span>▦</span> Director</div>
+          <div className="nav-item muted"><span>◈</span> Asset Bible</div>
+          <div className="nav-item muted"><span>◫</span> Generation Queue</div>
+          <div className="nav-item muted"><span>▤</span> Editorial</div>
+          <div className="sidebar-bottom"><div className="side-heading">NATIVE ENGINE</div><p>CelStudio runtime</p><span className="engine-state">● API connection on demand</span></div>
+        </aside>
+
+        <section className="main-panel">
+          <div className="page-heading"><div><div className="eyebrow">FILM PRODUCTION / DIRECTOR</div><h1>導演工作台</h1><p>以 CelStudio 原生 Project、Episode 和 Stage 作為創作基礎。</p></div><div className="heading-chip">CELSTUDIO NATIVE</div></div>
+
+          <section className="connection panel-card">
+            <div className="panel-title"><div><span className="step">01</span><strong>連接製作專案</strong></div><span className="subtle">API: /api/v1/celstudio/series</span></div>
+            <div className="connection-fields">
+              <label>Series ID<input value={seriesId} onChange={(e) => setSeriesId(e.target.value)} placeholder="例如：my-series" /></label>
+              <label>Episode ID<input value={episodeId} onChange={(e) => setEpisodeId(e.target.value)} placeholder="例如：episode-01" /></label>
+              <label className="token-field">Access token<input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="由你的登入系統提供；不會儲存" autoComplete="off" /></label>
+              <button className="primary-button" onClick={() => void loadWorkspace()} disabled={busy}>{busy ? "載入中…" : "載入 Episode ↗"}</button>
+            </div>
+            {error && <div className="error-banner" role="alert">{error}</div>}
+          </section>
+
+          <div className="production-grid">
+            <section className="panel-card stage-panel">
+              <div className="panel-title"><div><span className="step">02</span><strong>原生 Stage 預覽</strong></div><span className="subtle">{timeline ? `${timeline.width ?? "—"} × ${timeline.height ?? "—"} · ${timeline.fps ?? "—"} FPS` : "等待載入"}</span></div>
+              <div className="stage-canvas">
+                {frameUrl ? <img src={frameUrl} alt={`CelStudio Stage preview for ${selectedShot}`} /> : <div className="stage-empty"><div className="stage-icon">▣</div><strong>Stage Preview</strong><span>載入 Episode 後顯示 CelStudio 原生渲染畫面</span></div>}
+              </div>
+              <div className="stage-controls">
+                <div className="selected-shot"><small>SELECTED SHOT</small><strong>{selectedShot || "—"}</strong></div>
+                <label>時間 (秒)<input type="number" min="0" step="0.1" value={previewTime} onChange={(e) => setPreviewTime(e.target.value)} /></label>
+              </div>
+            </section>
+
+            <section className="panel-card inspector">
+              <div className="panel-title"><div><span className="step">03</span><strong>鏡頭檢視器</strong></div><span className="subtle">{shots.length} SHOTS</span></div>
+              {selected ? <div className="inspector-content">
+                <div className="inspector-id">{String(selected.id ?? "SHOT")}</div>
+                <h2>{String(selected.title ?? selected.name ?? selected.id ?? "未命名鏡頭")}</h2>
+                <div className="metric-row"><div><small>DURATION</small><strong>{Number(selected.duration ?? 0).toFixed(2)}s</strong></div><div><small>ACTIONS</small><strong>{selected.actions?.length ?? 0}</strong></div><div><small>REVISION</small><strong>{timeline?.revision ?? "—"}</strong></div></div>
+                <div className="inspector-note">目前為唯讀預覽。下一階段接入原生 action catalogue 驅動的動作編輯與 revision-safe 儲存。</div>
+              </div> : <div className="empty-inspector">載入 Episode 後選擇鏡頭。</div>}
+            </section>
+          </div>
+
+          <section className="panel-card shot-panel">
+            <div className="panel-title"><div><span className="step">04</span><strong>鏡頭時間軸</strong></div><span className="subtle">{timeline ? `${timeline.duration ?? 0}s TOTAL · REV ${timeline.revision ?? 0}` : "等待載入"}</span></div>
+            <div className="shot-list">
+              {shots.length ? shots.map((shot, index) => {
+                const id = String(shot.id ?? `shot-${index + 1}`);
+                return <button key={id} className={id === selectedShot ? "shot-card selected" : "shot-card"} onClick={() => { setSelectedShot(id); setPreviewTime("0"); }}>
+                  <span className="shot-index">{String(index + 1).padStart(2, "0")}</span><span className="shot-info"><strong>{String(shot.title ?? shot.name ?? id)}</strong><small>{id} · {shot.actions?.length ?? 0} actions</small></span><span className="shot-duration">{Number(shot.duration ?? 0).toFixed(1)}s</span>
+                </button>;
+              }) : <div className="empty-shots">Episode 載入後，鏡頭會顯示在這裡。</div>}
+            </div>
+          </section>
+
+          <section className="panel-card catalogue-panel">
+            <div className="panel-title"><div><span className="step">05</span><strong>CelStudio 原生動作目錄</strong></div><span className="subtle">{catalogue ? "LOADED FROM RUNTIME" : "等待載入"}</span></div>
+            {catalogue ? <div className="catalogue-grid">
+              {verbGroups.map(([group, entries]) => <div className="catalogue-group" key={group}><small>{group.toUpperCase()}</small><strong>{entries && typeof entries === "object" ? Object.keys(entries as object).length : 0} verbs</strong></div>)}
+              <div className="catalogue-group"><small>CHANNELS</small><strong>{Object.keys(catalogue.channels ?? {}).length}</strong></div>
+              <div className="catalogue-group"><small>EXPRESSIONS</small><strong>{catalogue.expressions?.length ?? 0}</strong></div>
+              <div className="catalogue-group"><small>EASING</small><strong>{catalogue.eases?.length ?? 0}</strong></div>
+            </div> : <div className="empty-shots">動作選單會直接讀取 CelStudio catalogue，不在 CineStage 重複硬編碼。</div>}
+          </section>
+          <footer> CINESTAGE · DIRECTOR-FIRST PRODUCTION · POWERED BY CELSTUDIO </footer>
+        </section>
+      </section>
+    </main>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<App />);
