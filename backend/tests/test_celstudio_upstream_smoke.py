@@ -167,6 +167,48 @@ def test_pinned_upstream_action_catalogue_is_authoritative(real_celstudio_projec
     assert "inout" in catalogue["eases"]
 
 
+
+def test_pinned_upstream_native_action_edit_round_trip(real_celstudio_project):
+    from celstudio.v2 import project
+    from cinestage.celstudio.native import NativeCelStudioAdapter
+
+    # Convert the complete upstream fixture so its real scenes, shots, assets and
+    # action tracks are retained under a native Series/Episode layout.
+    series_root = project.convert_series(real_celstudio_project)
+    adapter = NativeCelStudioAdapter(project)
+    before = adapter.load_episode(series_root, "ep01")
+    shot = next(item for item in before["script"]["shots"] if item["id"] == "s01")
+    original_actions = shot.get("actions", [])
+    assert original_actions
+    assert any(action.get("do") == "cam" for action in original_actions)
+
+    # This camera key uses the exact native shape already present in the pinned
+    # taller-v3 fixture; CelStudio check()/compile_script() remain authoritative.
+    camera_key = {
+        "on": "shot", "do": "cam", "t": 3.0,
+        "x": 630, "y": 395, "zoom": 1.08, "ease": "inout",
+    }
+    timeline = adapter.patch_episode_timeline(
+        series_root, "ep01",
+        [{"type": "add_action", "shot_id": "s01", "action": camera_key}],
+        expected_revision=before["revision"],
+    )
+
+    assert timeline["revision"] == before["revision"] + 1
+    after = adapter.load_episode(series_root, "ep01")
+    saved_shot = next(item for item in after["script"]["shots"] if item["id"] == "s01")
+    assert camera_key in saved_shot["actions"]
+    assert [item for item in saved_shot["actions"] if item != camera_key] == original_actions
+    assert (series_root / "episodes" / "ep01" / "script.previous.json").is_file()
+
+    # Stale writes must still be rejected by CelStudio's native revision guard.
+    with pytest.raises(project.ScriptError):
+        adapter.patch_episode_timeline(
+            series_root, "ep01",
+            [{"type": "remove_action", "shot_id": "s01", "index": 0}],
+            expected_revision=before["revision"],
+        )
+
 def test_pinned_upstream_episode_timeline_compiles_effective_script(tmp_path, real_celstudio_project):
     from celstudio.v2 import project
     from cinestage.celstudio.native import NativeCelStudioAdapter
