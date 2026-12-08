@@ -15,6 +15,7 @@ from cinestage.assets.http_api import router as assets_router
 from cinestage.assets.media import AssetMediaStore
 from cinestage.assets.repository import AssetBibleRepository
 from cinestage.celstudio.manifest_repository import CelStudioAssetManifestRepository
+from cinestage.execution.providers import ProviderRegistry
 
 
 class CompileDirectorRequest(BaseModel):
@@ -98,6 +99,16 @@ def configure_asset_services(
         execution_service.asset_bible_repository = repository
 
 
+
+def configure_generation_providers(app: FastAPI, registry: ProviderRegistry) -> None:
+    """Install the same server-side provider registry used by compilation and execution."""
+    if not isinstance(registry, ProviderRegistry):
+        raise TypeError("registry must be a ProviderRegistry with declared model capabilities")
+    app.state.generation_provider_registry = registry
+    execution_service = getattr(app.state, "execution_service", None)
+    if execution_service is not None:
+        execution_service.providers = registry
+
 def create_app() -> FastAPI:
     app = FastAPI(title="CineStage Director Core API", version="0.3.0")
     app.state.celstudio_projects = {}
@@ -108,6 +119,7 @@ def create_app() -> FastAPI:
     app.state.asset_media_service = None
     app.state.provider_media_resolver = None
     app.state.execution_authenticator = None
+    app.state.generation_provider_registry = ProviderRegistry()
 
     @app.get("/health")
     def health() -> dict[str, str]:
