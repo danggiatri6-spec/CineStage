@@ -186,7 +186,7 @@ def render_series_episode_frame(
 
 @series_router.get("/{series_id}/action-catalogue")
 def get_series_action_catalogue(series_id: str, request: Request,
-                               principal: ExecutionPrincipal = Depends(authenticate_execution)):
+                               principal: ExecutionPrincipal = Depends(require_execution_principal)):
     adapter, _root = _series(request, series_id, principal)
     try:
         return adapter.action_catalogue()
