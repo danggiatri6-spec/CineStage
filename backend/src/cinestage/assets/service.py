@@ -27,6 +27,8 @@ class AssetMediaService:
         version = next((item for item in asset.versions if item.version_id == version_id), None)
         if version is None:
             raise KeyError(f"asset version not found: {version_id}")
+        if version.locked:
+            raise ValueError("cannot add reference images to a locked asset version; create a new version")
         stored = self.store.put_image(data, mime_type=mime_type)
         existing = next((item for item in version.reference_images
                          if item.reference_id == stored.reference_id), None)
