@@ -33,11 +33,13 @@ No workflow is forced through keyframes, animation or a 3D renderer.
 
 ## Documentation
 
-Start with [Product Vision](docs/00_PRODUCT_VISION.md), [Product Specification](docs/01_PRODUCT_SPEC.md), [Architecture](docs/02_SYSTEM_ARCHITECTURE.md), [CelStudio Foundation Audit](docs/21_CELSTUDIO_FOUNDATION_AUDIT.md), and [Development Rules](docs/18_DEVELOPMENT_RULES.md).
+Start with [Product Vision](docs/00_PRODUCT_VISION.md), [Product Specification](docs/01_PRODUCT_SPEC.md), [Architecture](docs/02_SYSTEM_ARCHITECTURE.md), [CelStudio Foundation Audit](docs/21_CELSTUDIO_FOUNDATION_AUDIT.md), [Integration Gap Audit](docs/40_INTEGRATION_GAP_AUDIT.md), and [Development Rules](docs/18_DEVELOPMENT_RULES.md).
 
 ## Current status
 
-Architecture correction and source audit in progress. Existing CineStage domain modules must be integrated through the CelStudio compatibility layer before they are treated as the canonical production workflow. Provider integrations and model capabilities must be verified before production use.
+The pinned CelStudio runtime adapter, native Series/Episode APIs, revision-safe timeline/action editing, Director Intent compiler, CelStudio preview bridge, calibrated Puppet IK subset, Asset Bible/version snapshots, and authorization-gated execution/job infrastructure are implemented in the development branch. The API app factory mounts the CelStudio, Asset Bible, and execution routers.
+
+This is **not yet a complete production film-generation application**. The current frontend is primarily a CelStudio timeline/action and Asset Bible reference workspace. Verified production image/video provider transports, the end-to-end Director-to-generation UX, full multimodal QC, and finished editorial/export workflow remain outstanding. See the [Integration Gap Audit](docs/40_INTEGRATION_GAP_AUDIT.md) for evidence and MVP acceptance gates. Scorpio AI remains a reserved, fail-closed adapter until its official API contract is verified.
 
 ## Non-negotiable engineering principles
 
