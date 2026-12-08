@@ -1,3 +1,4 @@
+import pytest
 import json
 from copy import deepcopy
 from pathlib import Path
@@ -44,3 +45,34 @@ def test_compile_endpoint_reports_missing_character_asset_as_blocking():
     assert response.status_code == 200, response.text
     assert response.json()["compilation_blocked"] is True
     assert response.json()["requires_director_review"] is True
+
+
+def test_create_app_mounts_series_routes_and_configures_trusted_series(tmp_path):
+    from cinestage.director.api import create_app, configure_celstudio_series
+    from cinestage.execution.principal import ExecutionPrincipal
+
+    root = tmp_path / "series"
+    root.mkdir()
+    (root / "series.json").write_text('{"kind":"series","id":"demo"}', encoding="utf-8")
+    class Adapter:
+        def action_catalogue(self):
+            return {"verbs": {"shot": [{"name": "cam"}]}, "channels": {},
+                    "expressions": [], "eases": []}
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(user_id="u1", tenant_id="t1", project_id="demo",
+                                      scopes=frozenset({"scripts:read"}))
+    app = create_app()
+    configure_celstudio_series(app, {"demo": root}, adapter=Adapter())
+    app.state.execution_authenticator = Authenticator()
+    response = TestClient(app).get("/api/v1/celstudio/series/demo/action-catalogue")
+    assert response.status_code == 200, response.text
+    assert response.json()["verbs"]["shot"][0]["name"] == "cam"
+    assert app.state.celstudio_series["demo"] == root.resolve()
+
+
+def test_configure_celstudio_series_rejects_non_series_directory(tmp_path):
+    from cinestage.director.api import configure_celstudio_series, create_app
+    app = create_app()
+    with pytest.raises(ValueError, match="Not a CelStudio Series directory"):
+        configure_celstudio_series(app, {"demo": tmp_path}, adapter=object())
