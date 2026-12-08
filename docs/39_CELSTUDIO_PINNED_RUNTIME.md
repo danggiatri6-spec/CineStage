@@ -131,3 +131,15 @@ The React/TypeScript application lives in `frontend/` and is built independently
 The current UI connects to a trusted Series/Episode, reads the native Episode timeline and pinned action catalogue, and fetches preview frames through the CelStudio Stage endpoint. Shot duration, shot ordering, and native action add/update/remove operations are sent to the existing timeline PATCH route with the loaded Episode revision. A stale revision (HTTP 409) is surfaced as a reload-required conflict. Action parameter forms are generated from the native catalogue's introspected `params`; unknown fields on an edited action are retained.
 
 The frontend is not a replacement for CelStudio Stage and does not create a parallel Film/Script format. The optional bearer token is kept in page memory only. Production use still requires the host to configure a trusted authenticator, Series roots, pinned runtime, and any required services. Provider generation, full Asset Bible editing, Vision QC, and editorial finishing are not yet part of this frontend increment.
+## Asset Bible reference media and version lifecycle
+
+Asset Bible metadata is persisted through the project-scoped repository; binary reference images use the content-addressed media store. The authenticated routes are:
+
+- `GET /api/v1/assets/bibles/{bible_id}` — read the project Asset Bible (`assets:read`).
+- `POST /api/v1/assets/bibles/{bible_id}/assets/{asset_id}/versions/{version_id}/references?role=...&view=...` — upload JPEG/PNG/WebP reference bytes (`assets:write`, 20 MiB maximum). New references are pending review.
+- `GET /api/v1/assets/bibles/{bible_id}/media/{reference_id}` — read approved media with `assets:read`; pending media is available only to principals with `assets:review`, so reviewers can inspect before approval.
+- `POST /api/v1/assets/bibles/{bible_id}/assets/{asset_id}/versions/{version_id}/references/{reference_id}/review` — approve/revoke a reference (`assets:review`).
+- `POST /api/v1/assets/bibles/{bible_id}/assets/{asset_id}/versions` — branch a new draft from the active version (`assets:write`, mandatory `expected_revision`). The branch gets a new ID and incremented version number; appearance metadata and media references are copied, reference approvals are reset, and the new draft becomes active.
+- `POST /api/v1/assets/bibles/{bible_id}/assets/{asset_id}/versions/{version_id}/status` — approve and/or lock a version (`assets:review`, mandatory `expected_revision`). A version cannot be locked before approval; revoking version approval also unlocks it.
+
+All metadata mutations increment the Asset Bible revision exactly once and use repository optimistic concurrency; stale writes return HTTP 409. Locked versions reject reference uploads. New versions preserve the source version and rebind each copied reference to the new version, requiring explicit re-review. Generation readiness remains fail-closed: every asset's active version must be approved, and continuity-locked assets require a locked active version. This lifecycle is independent of CelStudio's native Series Library; CelStudio remains the authority for Stage assets and rendering.
