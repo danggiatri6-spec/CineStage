@@ -254,7 +254,7 @@ function App() {
     void patchTimeline([{ type: "reorder_shots", shot_ids: ids }]);
   };
   const verbs = catalogue?.verbs ?? {};
-  const verbGroups = Object.entries(verbs);
+  const catalogueVerbGroups = Object.entries(verbs);
 
   return (
     <main className="app-shell">
@@ -356,7 +356,7 @@ function App() {
           <section className="panel-card catalogue-panel">
             <div className="panel-title"><div><span className="step">06</span><strong>CelStudio 原生動作目錄</strong></div><span className="subtle">{catalogue ? "LOADED FROM RUNTIME" : "等待載入"}</span></div>
             {catalogue ? <div className="catalogue-grid">
-              {verbGroups.map(([group, entries]) => <div className="catalogue-group" key={group}><small>{group.toUpperCase()}</small><strong>{entries && typeof entries === "object" ? Object.keys(entries as object).length : 0} verbs</strong></div>)}
+              {catalogueVerbGroups.map(([group, entries]) => <div className="catalogue-group" key={group}><small>{group.toUpperCase()}</small><strong>{entries && typeof entries === "object" ? Object.keys(entries as object).length : 0} verbs</strong></div>)}
               <div className="catalogue-group"><small>CHANNELS</small><strong>{Object.keys(catalogue.channels ?? {}).length}</strong></div>
               <div className="catalogue-group"><small>EXPRESSIONS</small><strong>{catalogue.expressions?.length ?? 0}</strong></div>
               <div className="catalogue-group"><small>EASING</small><strong>{catalogue.eases?.length ?? 0}</strong></div>
