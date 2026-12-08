@@ -218,7 +218,8 @@ function App() {
       setError("請選擇動作、目標人物／道具或 shot。");
       return;
     }
-    const action: Record<string, unknown> = { on: actionTarget.trim(), do: verbName };
+    const original = editingActionIndex === null ? {} : selected?.actions?.[editingActionIndex] ?? {};
+    const action: Record<string, unknown> = { ...original, on: actionTarget.trim(), do: verbName };
     for (const param of selectedVerb.params ?? []) {
       const raw = parameterDrafts[param.name]?.trim() ?? "";
       if (!raw) {
@@ -227,6 +228,7 @@ function App() {
           return;
         }
         if (param.default !== undefined) action[param.name] = param.default;
+        else delete action[param.name];
         continue;
       }
       try { action[param.name] = JSON.parse(raw); }
