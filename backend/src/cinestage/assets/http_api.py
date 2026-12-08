@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from enum import Enum
+import hashlib
+import json
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -9,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .bible import ReferenceRole
 from .repository import AssetBibleConflictError, AssetBibleNotFoundError
 from .service import AssetMediaService
+from cinestage.director.compiler_models import AssetSnapshot
 from cinestage.execution.principal import ExecutionPrincipal, require_execution_principal
 
 router = APIRouter(prefix="/api/v1/assets", tags=["assets"])
@@ -93,6 +96,31 @@ def get_asset_bible(
     repository, _ = _services(request)
     return _bible(repository, principal, bible_id).model_dump(mode="json")
 
+
+
+
+@router.get("/bibles/{bible_id}/snapshot")
+def get_generation_asset_snapshot(
+    bible_id: str, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Return the canonical immutable generation projection of an approved Asset Bible."""
+    _scope(principal, "assets:read")
+    repository, _ = _services(request)
+    bible = _bible(repository, principal, bible_id)
+    try:
+        snapshot = AssetSnapshot.from_asset_bible(bible)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=f"Asset Bible is not generation-ready: {exc}") from exc
+    canonical = json.dumps(
+        snapshot.model_dump(mode="json", exclude_none=True),
+        sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    )
+    return {
+        "snapshot": snapshot.model_dump(mode="json", exclude_none=True),
+        "snapshot_sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        "bible_revision": bible.revision,
+    }
 
 
 @router.post("/bibles/{bible_id}/assets/{asset_id}/versions", status_code=201)
