@@ -135,3 +135,42 @@ def test_native_episode_timeline_patch_is_revision_safe_and_preserves_shots(tmp_
         adapter.patch_episode_timeline(series_root, "ep-01", [
             {"type": "set_shot_duration", "shot_id": "s1", "duration": 2.0}
         ], expected_revision=2)
+
+
+def test_native_episode_action_edits_preserve_order_and_camera_actions(tmp_path):
+    series_root = tmp_path / "series"
+    episode_root = series_root / "episodes" / "ep-01"
+    episode_root.mkdir(parents=True)
+    (series_root / "series.json").write_text('{"kind":"series","id":"series","revision":1}', encoding="utf-8")
+    script = {"kind":"script","schema_version":2,"id":"ep-01","revision":1,"fps":24,
+        "shots":[{"id":"s1","duration":4.0,"actions":[{"on":"actor","do":"wave","t":1}]}]}
+    (episode_root / "script.json").write_text(json.dumps(script), encoding="utf-8")
+    project = ModuleType("fake_action_project")
+    project.episode_ids = lambda root: ["ep-01"]
+    project.load = lambda root: json.loads((Path(root) / "script.json").read_text(encoding="utf-8"))
+    project.load_raw = project.load
+    project.check = lambda script, root: []
+    project.compile_project = lambda root: ({"shots":[]}, Path(root) / "film.json")
+    project.compile_script = lambda script, root: {"schema_version":2,"fps":24,"shots":
+        [{"id":s["id"],"duration":s["duration"],"actions":s.get("actions",[])} for s in script["shots"]]}
+    def save(root, script, expect_revision=None):
+        current = project.load_raw(root)
+        if current.get("revision",0) != expect_revision:
+            raise RuntimeError("stale revision")
+        saved = {**script,"revision":expect_revision+1}
+        (Path(root)/"script.json").write_text(json.dumps(saved),encoding="utf-8")
+        return saved
+    project.save = save
+    adapter = NativeCelStudioAdapter(project)
+    timeline = adapter.patch_episode_timeline(series_root,"ep-01",[
+        {"type":"add_action","shot_id":"s1","action":{"on":"shot","do":"cam","t":0,"x":640,"y":360,"zoom":1.2}},
+        {"type":"update_action","shot_id":"s1","index":0,"action":{"on":"actor","do":"wave","t":1.5}},
+        {"type":"remove_action","shot_id":"s1","index":1},
+    ],expected_revision=1)
+    actions = timeline["shots"][0]["actions"]
+    assert actions == [{"on":"actor","do":"wave","t":1.5}]
+    assert timeline["revision"] == 2
+    with pytest.raises(ValueError, match="action index"):
+        adapter.patch_episode_timeline(series_root,"ep-01",[
+            {"type":"remove_action","shot_id":"s1","index":9}
+        ],expected_revision=2)
