@@ -31,7 +31,7 @@ type Catalogue = {
   [key: string]: unknown;
 };
 type BibleReference = { reference_id: string; role: string; view?: string | null; approved: boolean };
-type BibleVersion = { version_id: string; version_number: number; description?: string; approved: boolean; locked: boolean; reference_images?: BibleReference[] };
+type BibleVersion = { version_id: string; version_number: number; description?: string; source_version_id?: string | null; approved: boolean; locked: boolean; reference_images?: BibleReference[] };
 type BibleAsset = { asset_id: string; entity_id: string; kind: string; canonical_name: string; description?: string; active_version_id?: string | null; versions?: BibleVersion[] };
 type AssetBibleData = { bible_id: string; project_id: string; revision: number; assets: BibleAsset[]; relationships?: Array<{ relationship_id: string; source_entity_id: string; target_entity_id: string; kind: string; required: boolean; notes?: string }> };
 
@@ -130,6 +130,39 @@ function App() {
       Object.values(urls).forEach(URL.revokeObjectURL);
     };
   }, [assetBible, token]);
+
+  const mutateAssetVersion = async (
+    assetId: string, versionId: string, action: "create" | "approve" | "lock",
+  ) => {
+    if (!assetBible) return;
+    setSaving(true);
+    setError("");
+    try {
+      const base = `/api/v1/assets/bibles/${encodeURIComponent(assetBible.bible_id)}/assets/${encodeURIComponent(assetId)}`;
+      if (action === "create") {
+        await request(`${base}/versions`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ expected_revision: assetBible.revision }),
+        });
+      } else {
+        await request(`${base}/versions/${encodeURIComponent(versionId)}/status`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            expected_revision: assetBible.revision,
+            ...(action === "approve" ? { approved: true } : { locked: true }),
+          }),
+        });
+      }
+      await loadAssetBible();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "資產版本更新失敗");
+      if (err instanceof Error && err.message.includes("HTTP 409")) {
+        setError("Asset Bible 已被其他操作修改，請重新載入後再試。");
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const uploadReference = async () => {
     if (!assetBible || !uploadAssetId || !uploadFile) {
@@ -433,6 +466,12 @@ function App() {
                     <small>{asset.entity_id} · {active ? `v${active.version_number}` : "NO ACTIVE VERSION"}</small>
                     <p>{asset.description || active?.description || "尚無描述"}</p>
                     <div className="asset-card-bottom"><span>{references.length} references</span><span>{approved} approved</span><span>{active?.locked ? "LOCKED" : "UNLOCKED"}</span></div>
+                    <div className="asset-version-actions">
+                      <span>{active?.source_version_id ? `FROM ${active.source_version_id}` : "VERSION ROOT"}</span>
+                      <button className="small-button" disabled={saving} onClick={() => void mutateAssetVersion(asset.asset_id, active?.version_id ?? "", "create")}>建立新版本</button>
+                      {active && !active.approved && <button className="small-button" disabled={saving} onClick={() => void mutateAssetVersion(asset.asset_id, active.version_id, "approve")}>批准版本</button>}
+                      {active?.approved && !active.locked && <button className="small-button" disabled={saving} onClick={() => void mutateAssetVersion(asset.asset_id, active.version_id, "lock")}>鎖定版本</button>}
+                    </div>
                     {references.length > 0 && <div className="reference-review-list">
                       {references.map((reference) => {
                         const key = `${asset.asset_id}:${active?.version_id ?? ""}:${reference.reference_id}`;
