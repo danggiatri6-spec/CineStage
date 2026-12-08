@@ -45,6 +45,9 @@ def _dependencies(request: Request):
     media_resolver = getattr(request.app.state, "provider_media_resolver", None)
     if media_resolver is not None:
         service.media_resolver = media_resolver
+    bible_repository = getattr(request.app.state, "asset_bible_repository", None)
+    if bible_repository is not None:
+        service.asset_bible_repository = bible_repository
     return service, revisions
 
 
