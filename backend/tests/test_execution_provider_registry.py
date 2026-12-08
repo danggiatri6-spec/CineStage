@@ -64,3 +64,25 @@ def test_scorpio_adapter_fails_closed_without_official_transport():
     provider = ScorpioAIProvider(model_id="scorpio-video-v1")
     with pytest.raises(ProviderConfigurationError, match="official API contract"):
         provider.submit(route="video", prompt_package={}, idempotency_key="idem-1")
+
+
+def test_execution_service_rejects_unregistered_or_stale_provider_capabilities():
+    from cinestage.execution.service import ExecutionRejectedError, ExecutionService
+
+    registry = ProviderRegistry()
+    provider = ScorpioAIProvider(model_id="scorpio-video-v1", transport=FakeScorpioTransport())
+    registry.register(provider, ProviderCapabilities(
+        provider_id="scorpio_ai", model_id="scorpio-video-v1",
+        capability_version="verified-v1", supported_modes=("video",),
+    ))
+    service = ExecutionService(store=None, providers=registry)
+
+    package = {
+        "provider_id": "scorpio_ai", "model_id": "scorpio-video-v1",
+        "capability_version": "verified-v1",
+    }
+    service._verify_provider_capabilities(package, "video")
+    with pytest.raises(ExecutionRejectedError, match="does not support the keyframe"):
+        service._verify_provider_capabilities(package, "keyframe")
+    with pytest.raises(ExecutionRejectedError, match="stale or untrusted"):
+        service._verify_provider_capabilities({**package, "capability_version": "client-invented"}, "video")
