@@ -1,5 +1,6 @@
 """Thin, version-pinned facade over the native CelStudio project compiler and renderer."""
 from __future__ import annotations
+import copy
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
