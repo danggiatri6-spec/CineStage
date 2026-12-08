@@ -104,7 +104,7 @@ The authenticated `series_router` exposes read-only inspection routes:
 - `GET /api/v1/celstudio/series/{series_id}/library/validate` — native `check_library` diagnostics.
 - `GET /api/v1/celstudio/series/{series_id}/library/{kind}/{asset_id}/usage` — native `usage_in_series` references before an asset is retired.
 
-All routes require the authenticated project scope to match the Series ID and `scripts:read`. The host application must mount `series_router` and configure the trusted `app.state.celstudio_series` mapping as described above.
+All routes require the authenticated project scope to match the Series ID and `scripts:read`. The Director Core `create_app()` now mounts both the ordinary CelStudio project router and `series_router`. During host bootstrap, call `configure_celstudio_series(app, {series_id: series_root}, adapter=...)`; it validates that every trusted root contains `series.json`, rejects path-unsafe IDs, and installs the Series root mapping and shared native adapter. `configure_celstudio_projects()` remains for standalone `script.json` projects. The Series router is therefore available in the integrated Director Core app without manually editing `app.state`.
 
 Library writes continue through the existing revision-safe Series save route (`PUT /api/v1/celstudio/series/{series_id}`), which delegates to CelStudio `save_series` and its native Library validation and backup behavior. This stage intentionally does not add direct file upload/delete endpoints: asset file lifecycle, safe replacement, and deletion protection must be designed against CelStudio's native asset conventions before exposing mutation operations.
 
