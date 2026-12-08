@@ -39,6 +39,8 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(false);
+  const [durationDraft, setDurationDraft] = useState("");
+  const [saving, setSaving] = useState(false);
 
   const headers = useMemo<HeadersInit>(() => {
     const value = new Headers();
@@ -120,6 +122,54 @@ function App() {
 
   const shots = timeline?.shots ?? [];
   const selected = shots.find((shot) => String(shot.id ?? "") === selectedShot);
+
+  useEffect(() => {
+    setDurationDraft(selected ? String(selected.duration ?? 0) : "");
+  }, [selectedShot, selected?.duration]);
+
+  const patchTimeline = async (operations: Array<Record<string, unknown>>) => {
+    if (!timeline || !seriesId.trim() || !episodeId.trim()) return;
+    setSaving(true);
+    setError("");
+    try {
+      const base = `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}`;
+      const response = await request(
+        `${base}/episodes/${encodeURIComponent(episodeId.trim())}/timeline`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ expected_revision: timeline.revision, operations }),
+        },
+      );
+      const updated = await response.json() as Timeline;
+      setTimeline(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "儲存失敗");
+      if (err instanceof Error && err.message.includes("HTTP 409")) {
+        setError("Episode 已被其他操作修改（revision conflict）。請重新載入後再編輯。");
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveDuration = () => {
+    const value = Number(durationDraft);
+    if (!Number.isFinite(value) || value < 0.05 || value > 3600) {
+      setError("鏡頭時長必須介於 0.05 到 3600 秒。");
+      return;
+    }
+    if (selectedShot) void patchTimeline([{ type: "set_shot_duration", shot_id: selectedShot, duration: value }]);
+  };
+
+  const moveSelectedShot = (direction: -1 | 1) => {
+    const index = shots.findIndex((shot) => String(shot.id ?? "") === selectedShot);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= shots.length) return;
+    const ids = shots.map((shot) => String(shot.id ?? ""));
+    [ids[index], ids[target]] = [ids[target], ids[index]];
+    void patchTimeline([{ type: "reorder_shots", shot_ids: ids }]);
+  };
   const verbs = catalogue?.verbs ?? {};
   const verbGroups = Object.entries(verbs);
 
@@ -172,7 +222,12 @@ function App() {
                 <div className="inspector-id">{String(selected.id ?? "SHOT")}</div>
                 <h2>{String(selected.title ?? selected.name ?? selected.id ?? "未命名鏡頭")}</h2>
                 <div className="metric-row"><div><small>DURATION</small><strong>{Number(selected.duration ?? 0).toFixed(2)}s</strong></div><div><small>ACTIONS</small><strong>{selected.actions?.length ?? 0}</strong></div><div><small>REVISION</small><strong>{timeline?.revision ?? "—"}</strong></div></div>
-                <div className="inspector-note">目前為唯讀預覽。下一階段接入原生 action catalogue 驅動的動作編輯與 revision-safe 儲存。</div>
+                <div className="edit-controls">
+                  <label>鏡頭時長（秒）<input type="number" min="0.05" max="3600" step="0.05" value={durationDraft} onChange={(e) => setDurationDraft(e.target.value)} /></label>
+                  <button className="small-button" onClick={saveDuration} disabled={saving}>{saving ? "儲存中…" : "儲存時長"}</button>
+                  <div className="order-buttons"><button className="small-button" onClick={() => moveSelectedShot(-1)} disabled={saving || shots.findIndex((shot) => String(shot.id ?? "") === selectedShot) <= 0}>↑ 前移</button><button className="small-button" onClick={() => moveSelectedShot(1)} disabled={saving || shots.findIndex((shot) => String(shot.id ?? "") === selectedShot) >= shots.length - 1}>↓ 後移</button></div>
+                </div>
+                <div className="inspector-note">修改會透過 CelStudio 原生 Script API 儲存，並使用 revision 樂觀鎖。若收到 409，需重新載入最新版本。</div>
               </div> : <div className="empty-inspector">載入 Episode 後選擇鏡頭。</div>}
             </section>
           </div>
