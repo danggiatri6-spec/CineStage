@@ -10,7 +10,7 @@ from .models import DirectorIntent
 from .plan_compiler import DirectorPlanCompilationError, compile_director_plan
 from .validation import validate_director_intent
 from cinestage.execution.http_api import router as execution_router
-from cinestage.celstudio.http_api import router as celstudio_router
+from cinestage.celstudio.http_api import router as celstudio_router, series_router as celstudio_series_router
 from cinestage.assets.http_api import router as assets_router
 from cinestage.assets.media import AssetMediaStore
 from cinestage.assets.repository import AssetBibleRepository
@@ -41,6 +41,25 @@ def configure_celstudio_projects(app: FastAPI, projects: Mapping[str, str | Path
     app.state.celstudio_projects = normalized
     app.state.celstudio_adapter = adapter
 
+
+
+def configure_celstudio_series(app: FastAPI, series: Mapping[str, str | Path], adapter=None) -> None:
+    """Register trusted CelStudio Series roots for native Series/Episode routes."""
+    normalized = {}
+    for series_id, root in series.items():
+        if not isinstance(series_id, str) or not series_id or "/" in series_id or "\\\\" in series_id:
+            raise ValueError("CelStudio Series IDs must be non-empty path-safe strings")
+        path = Path(root).expanduser().resolve()
+        if not path.is_dir() or not (path / "series.json").is_file():
+            raise ValueError(f"Not a CelStudio Series directory: {path}")
+        normalized[series_id] = path
+    if adapter is None:
+        adapter = getattr(app.state, "celstudio_adapter", None)
+    if adapter is None:
+        from cinestage.celstudio.native import NativeCelStudioAdapter
+        adapter = NativeCelStudioAdapter.from_installed_runtime()
+    app.state.celstudio_series = normalized
+    app.state.celstudio_adapter = adapter
 
 def configure_asset_services(
     app: FastAPI, *, repository: AssetBibleRepository, media_store: AssetMediaStore,
@@ -81,6 +100,7 @@ def configure_asset_services(
 def create_app() -> FastAPI:
     app = FastAPI(title="CineStage Director Core API", version="0.3.0")
     app.state.celstudio_projects = {}
+    app.state.celstudio_series = {}
     app.state.celstudio_adapter = None
     app.state.asset_bible_repository = None
     app.state.celstudio_asset_manifest_repository = None
@@ -107,6 +127,7 @@ def create_app() -> FastAPI:
 
     app.include_router(execution_router)
     app.include_router(celstudio_router)
+    app.include_router(celstudio_series_router)
     app.include_router(assets_router)
     return app
 
