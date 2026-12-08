@@ -348,6 +348,10 @@ class FakeSeriesAdapter(FakeAdapter):
                 "film": {"schema_version": 2, "shots": [{"id": "shot-1", "duration": 6.0}]}}
     def validate_series_library(self, root):
         return []
+    def action_catalogue(self):
+        return {"verbs": {"actor": [{"name": "wave", "params": [{"name": "t"}]}],
+                         "shot": [{"name": "cam", "params": [{"name": "t"}, {"name": "x"}]}]},
+                "channels": {"x": "numeric"}, "expressions": ["neutral"], "eases": ["inout"]}
     def series_library_catalogue(self, root, **kwargs):
         return {"items": [{"kind": "characters", "id": "mina", "episodes": {"ep-01": 2}, "uses": 2}],
                 "total": 1, "counts": {"characters": 1, "sets": 0, "props": 0}, "query": kwargs}
@@ -465,6 +469,18 @@ def test_series_library_routes_require_read_scope(tmp_path):
     base = "/api/v1/celstudio/series/demo/library"
     assert client.get(base).status_code == 403
     assert client.get(base + "/usage").status_code == 403
+
+
+def test_series_action_catalogue_endpoint_uses_native_catalogue_and_read_scope(tmp_path):
+    client = make_series_client(tmp_path)
+    response = client.get("/api/v1/celstudio/series/demo/action-catalogue")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["verbs"]["shot"][0]["name"] == "cam"
+    assert payload["channels"]["x"] == "numeric"
+    denied = make_series_client(tmp_path, scopes=frozenset()).get(
+        "/api/v1/celstudio/series/demo/action-catalogue")
+    assert denied.status_code == 403
 
 
 def test_series_episode_native_timeline_endpoint(tmp_path):
