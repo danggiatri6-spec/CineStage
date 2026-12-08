@@ -49,19 +49,19 @@ The native project API returns both the effective `script` and the persisted `st
 
 Writes through `PUT /api/v1/celstudio/projects/{project_id}` require `expected_revision`. A missing precondition is rejected by request validation; a stale revision is rejected as HTTP 409 by CelStudio's native `save(..., expect_revision=...)`. Successful saves increment the native revision and retain CelStudio's `script.previous.json` backup. CineStage does not rewrite or flatten the CelStudio schema itself.
 
-The real upstream smoke suite additionally verifies that an unknown CineStage extension object survives a native save round-trip and that a stale write is rejected. Series/Episode-specific authoring routes remain the next part of P0-2; the native runtime's `effective` / `_strip` / `create_episode` behavior has been source-audited, but is not yet exposed as a dedicated CineStage authoring API.
+The real upstream smoke suite additionally verifies that an unknown CineStage extension object survives a native save round-trip and that a stale write is rejected. Series/Episode-specific authoring routes are implemented and mounted by the Director Core application. The routes are principal-scoped and resolve Series roots only from trusted application configuration.
 
 
 ## Native Episode timeline editing
 
-`PATCH /api/v1/celstudio/series/{series_id}/episodes/{episode_id}/timeline` applies a bounded operation list to the effective CelStudio Script. The request requires `expected_revision` and `scripts:write` authorization. Supported operations in this first increment are:
+`PATCH /api/v1/celstudio/series/{series_id}/episodes/{episode_id}/timeline` applies a bounded operation list to the effective CelStudio Script. The request requires `expected_revision` and `scripts:write` authorization. Supported operations are:
 
 - `{"type":"set_shot_duration","shot_id":"s01","duration":2.5}` — updates the native `shots[].duration` field (0.05–3600 seconds).
 - `{"type":"reorder_shots","shot_ids":["s02","s01"]}` — reorders the native `shots` array and must include every existing shot ID exactly once.
 
 The adapter validates the complete effective Script with CelStudio `check()`, compiles it with `compile_script()`, and only then writes through native `save(..., expect_revision=...)`. The native optimistic lock is the final guard against concurrent edits. Unknown Script fields, action tracks, scene data, and other shot content are retained. A stale write returns HTTP 409; invalid operations or native validation errors return HTTP 422. Compiled Film is returned for read/preview, never used as the writable source of truth.
 
-Role/action and camera editing will be added as separate, schema-verified operations after the current duration/order foundation is validated against the pinned runtime.
+Action editing is implemented through `add_action`, `update_action`, and `remove_action`. The UI obtains verb and parameter definitions from the pinned `project.catalogue()` response; it does not hard-code a parallel action schema. Camera motion is authored as native `shot` actions (for example `do: "cam"`) and validated by CelStudio.
 
 
 
@@ -73,7 +73,7 @@ The CineStage native adapter now exposes `load_series`, `save_series`, `list_epi
 
 Episode reads return both CelStudio's effective merged script and its persisted `stored_script`. Episode writes go through the upstream `save(..., expect_revision=...)`, which applies CelStudio's inverse `_strip` operation so Series Library assets and inherited defaults are not flattened into the Episode file. The real-runtime smoke suite covers Series and Episode revision increments, previous-file backups, inherited defaults, unknown extension preservation, stale-write rejection, and traversal rejection.
 
-These are adapter-level operations at this stage; dedicated HTTP authoring routes and authorization policy are still pending. Do not treat the Series/Episode workflow as UI/API complete until those routes and their authorization tests are implemented.
+These adapter operations are exposed through authenticated Series/Episode HTTP routes. The first Director frontend now loads Episodes, renders native Stage frames, edits shot duration/order, and adds, updates, or removes native actions using revision-safe writes. Full Asset Bible authoring, real provider generation, Vision QC, and editorial export remain separate unfinished product milestones.
 
 
 ## Series and Episode HTTP authoring API
@@ -122,3 +122,12 @@ The native Stage preview endpoint for an Episode is `GET /api/v1/celstudio/serie
 ## Native action catalogue
 
 The read-only route `GET /api/v1/celstudio/series/{series_id}/action-catalogue` returns the pinned upstream `project.catalogue()` result: verb groups and parameter metadata, character channels, expressions, and easing names. Director UI forms must build their choices from this response rather than hard-coded or guessed verb schemas. Action writes still pass through native `check()` and `compile_script()`, which remain authoritative for target, verb, argument, channel, expression, and easing validation.
+
+
+## Director frontend vertical slice
+
+The React/TypeScript application lives in `frontend/` and is built independently by the `Director Frontend` GitHub Actions workflow. The Vite development server proxies `/api` and `/health` to the local Director Core API.
+
+The current UI connects to a trusted Series/Episode, reads the native Episode timeline and pinned action catalogue, and fetches preview frames through the CelStudio Stage endpoint. Shot duration, shot ordering, and native action add/update/remove operations are sent to the existing timeline PATCH route with the loaded Episode revision. A stale revision (HTTP 409) is surfaced as a reload-required conflict. Action parameter forms are generated from the native catalogue's introspected `params`; unknown fields on an edited action are retained.
+
+The frontend is not a replacement for CelStudio Stage and does not create a parallel Film/Script format. The optional bearer token is kept in page memory only. Production use still requires the host to configure a trusted authenticator, Series roots, pinned runtime, and any required services. Provider generation, full Asset Bible editing, Vision QC, and editorial finishing are not yet part of this frontend increment.
