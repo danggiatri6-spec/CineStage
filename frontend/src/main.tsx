@@ -309,6 +309,8 @@ function App() {
     setDurationDraft(selected ? String(selected.duration ?? 0) : "");
     setActionTarget(verbGroup === "shot" ? "shot" : targetOptions[0] ?? "");
     setEditingActionIndex(null);
+    setRawActionMode(false);
+    setRawActionDraft("");
   }, [selectedShot, selected?.duration]);
 
   useEffect(() => {
@@ -369,6 +371,8 @@ function App() {
       param.name, param.default === undefined ? "" : JSON.stringify(param.default),
     ])));
     setEditingActionIndex(null);
+    setRawActionMode(false);
+    setRawActionDraft("");
   };
 
   const editAction = (index: number, action: Record<string, unknown>) => {
@@ -384,6 +388,7 @@ function App() {
       return;
     }
     setRawActionMode(false);
+    setRawActionDraft("");
     setVerbGroup(group);
     setVerbName(String(action.do ?? ""));
     setActionTarget(String(action.on ?? ""));
@@ -611,7 +616,7 @@ function App() {
                 <div className="form-heading">{editingActionIndex === null ? "新增動作" : `編輯動作 #${editingActionIndex + 1}`}</div>
                 {rawActionMode ? <>
                   <label className="raw-action-editor">原生 CelStudio 動作 JSON<textarea rows={10} spellCheck={false} value={rawActionDraft} onChange={(e) => setRawActionDraft(e.target.value)} /></label>
-                  <div className="action-form-footer"><span>此動作不在目前 catalogue 中；保留原生欄位，直接以 JSON 編輯。</span><div><button className="small-button" onClick={() => { setEditingActionIndex(null); setRawActionMode(false); }} disabled={saving}>取消</button><button className="primary-button" onClick={saveAction} disabled={saving}>{saving ? "儲存中…" : "更新原生動作"}</button></div></div>
+                  <div className="action-form-footer"><span>此動作不在目前 catalogue 中；保留原生欄位，直接以 JSON 編輯。</span><div><button className="small-button" onClick={() => { setEditingActionIndex(null); setRawActionMode(false); setRawActionDraft(""); }} disabled={saving}>取消</button><button className="primary-button" onClick={saveAction} disabled={saving}>{saving ? "儲存中…" : "更新原生動作"}</button></div></div>
                 </> : <>
                                   <div className="action-form-grid">
                   <label>類型<select value={verbGroup} onChange={(e) => { setVerbGroup(e.target.value); setActionTarget(e.target.value === "shot" ? "shot" : ""); }}><option value="actor">Actor</option><option value="prop">Prop</option><option value="shot">Shot / Camera</option></select></label>
@@ -622,7 +627,7 @@ function App() {
                 <div className="parameter-grid">
                   {(selectedVerb?.params ?? []).map((param) => <label key={param.name}>{param.name}{param.required ? " *" : ""}<input value={parameterDrafts[param.name] ?? ""} onChange={(e) => setParameterDrafts((current) => ({ ...current, [param.name]: e.target.value }))} placeholder={param.default === undefined ? "輸入 JSON 值或文字" : `預設：${JSON.stringify(param.default)}`} /></label>)}
                 </div>
-                <div className="action-form-footer"><span>參數依 CelStudio pinned catalogue 動態產生；數字、布林、陣列請使用 JSON 格式。</span><div><button className="small-button" onClick={() => { setEditingActionIndex(null); setParameterDrafts({}); setRawActionMode(false); }} disabled={saving}>取消</button><button className="primary-button" onClick={saveAction} disabled={saving || !selectedVerb}>{saving ? "儲存中…" : editingActionIndex === null ? "新增動作" : "更新動作"}</button></div></div>
+                <div className="action-form-footer"><span>參數依 CelStudio pinned catalogue 動態產生；數字、布林、陣列請使用 JSON 格式。</span><div><button className="small-button" onClick={() => { setEditingActionIndex(null); setParameterDrafts({}); setRawActionMode(false); setRawActionDraft(""); }} disabled={saving}>取消</button><button className="primary-button" onClick={saveAction} disabled={saving || !selectedVerb}>{saving ? "儲存中…" : editingActionIndex === null ? "新增動作" : "更新動作"}</button></div></div>
                 </>}
               </div>
             </> : <div className="empty-shots">請先載入並選擇一個鏡頭。</div>}
