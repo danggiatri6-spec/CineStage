@@ -70,3 +70,24 @@ Different props may enter or leave a scene; a prop that is repeated cannot silen
 change version. Intentional scene, wardrobe, or character changes should be modeled
 as a new continuity group or an explicit future change event, not hidden by replacing
 a reference midway through a group.
+
+
+
+## Director-to-AI shot binding
+
+The Director coverage adapter accepts an optional `references_by_shot_id` mapping.
+Each entry is a list of already-resolved `ReferenceAsset` records for that exact
+shot. This is the hand-off point for the Asset Bible resolvers above: callers
+resolve approved active versions and short-lived signed media URLs first, then
+pass the resulting immutable references into the canonical Director sequence.
+
+The adapter validates that:
+- references target shot IDs present in the sequence;
+- character references belong to actors participating in that shot;
+- wardrobe references name a wearer participating in that shot;
+- no shot contains more than one scene reference;
+- duplicate asset IDs cannot carry conflicting metadata; and
+- the complete manifest sequence passes cross-shot continuity validation.
+
+This bridge does not infer assets from screenplay text, generate signed URLs,
+or submit provider jobs. Scene/wardrobe/prop selections remain explicit inputs.
