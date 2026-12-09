@@ -485,3 +485,21 @@ def test_director_native_episode_exports_h264_with_native_audio(real_celstudio_p
     assert video["width"] == 320
     assert audio_stream["codec_name"] == "aac"
     assert float(metadata["format"]["duration"]) > 0
+
+
+def test_pc_launcher_creates_series_with_real_pinned_celstudio(tmp_path):
+    """Exercise the actual first-run launcher path against the pinned engine API."""
+    import runpy
+    from celstudio.v2 import project
+
+    launcher = Path(__file__).resolve().parents[2] / "scripts" / "run_pc_mvp.py"
+    ensure_series_root = runpy.run_path(str(launcher))["ensure_series_root"]
+    target = tmp_path / "new-series"
+    created = ensure_series_root(
+        target, "new-series", "New Series",
+        create=True, project_module=project,
+    )
+    assert created == target.resolve()
+    assert (created / "series.json").is_file()
+    assert (created / "episodes").is_dir()
+    assert project.load_series(created)["id"] == "new-series"
