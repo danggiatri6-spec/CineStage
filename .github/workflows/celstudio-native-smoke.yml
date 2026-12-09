@@ -81,4 +81,4 @@ jobs:
 
       - name: Verify native project load, compile and real Stage render
         working-directory: backend
-        run: python -m pytest tests/test_celstudio_upstream_smoke.py tests/test_audio.py -q
+        run: python -m pytest tests/test_celstudio_upstream_smoke.py "$CINESTAGE_CELSTUDIO_ROOT/tests/test_audio.py" -q
