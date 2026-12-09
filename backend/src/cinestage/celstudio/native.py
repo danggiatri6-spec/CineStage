@@ -464,6 +464,23 @@ class NativeCelStudioAdapter:
         relative = f"audio/imports/{uuid.uuid4().hex}.wav"
         return audio_project.import_media(path, source, relative)
 
+    def episode_audio_media_path(self, root, episode_id, media_relative_path):
+        """Resolve one imported WAV asset without allowing paths outside its Episode."""
+        path = self._episode_root(root, episode_id)
+        if not isinstance(media_relative_path, str) or not media_relative_path:
+            raise ValueError("media_path must be a non-empty Episode-relative path")
+        candidate = Path(media_relative_path)
+        if candidate.is_absolute() or ".." in candidate.parts:
+            raise ValueError("media_path must stay inside the Episode workspace")
+        resolved = (path / candidate).resolve()
+        try:
+            resolved.relative_to(path)
+        except ValueError:
+            raise ValueError("media_path escapes the Episode workspace") from None
+        if not resolved.is_file() or resolved.suffix.lower() != ".wav":
+            raise FileNotFoundError("Episode audio media must be an imported WAV asset")
+        return resolved
+
     def create_episode(self, root, episode_id, title=""):
         path = self._series_root(root)
         creator = getattr(self._project, "create_episode", None)
