@@ -1042,7 +1042,8 @@ function App() {
                     onPointerDown={(event) => {
                       if ((event.target as HTMLElement).closest("button")) return;
                       const trimHandle = (event.target as HTMLElement).closest<HTMLElement>("[data-audio-trim]");
-                      const sourceOut = clip.source_out_sample ?? waveform?.total_samples ?? null;\n                      const mediaTotal = waveform?.total_samples ?? null;
+                      const sourceOut = clip.source_out_sample ?? waveform?.total_samples ?? null;
+                      const mediaTotal = waveform?.total_samples ?? null;
                       audioDragRef.current = {
                         trackId: track.track_id, clipId: clip.clip_id, startX: event.clientX,
                         startFrame: clip.start_frame,
