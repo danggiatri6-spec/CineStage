@@ -7,6 +7,7 @@ transactional database; this module does not pretend local SQLite is distributed
 from __future__ import annotations
 
 import hashlib
+from contextlib import closing
 import json
 import sqlite3
 import uuid
@@ -34,7 +35,7 @@ class SQLiteSpeechGenerationStore:
         self.database_path = str(database_path)
         self.lease_seconds = lease_seconds
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS speech_generation_jobs (
                     job_id TEXT PRIMARY KEY,
