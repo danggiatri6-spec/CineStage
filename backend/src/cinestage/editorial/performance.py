@@ -236,9 +236,11 @@ def phoneme_viseme_keyframes(
 
         next_event = track.phonemes[index + 1] if index + 1 < len(track.phonemes) else None
         has_silence_gap = next_event is None or next_event.start_sample > event.end_sample
-        if has_silence_gap:
+        if has_silence_gap and mouth != _VISEME_MOUTH["REST"]:
             # The shot end is an exclusive boundary too: emit a neutral key there
             # so a final open-mouth pose does not leak into the next shot/cut.
+            # A phoneme already mapped to a neutral mouth shape (for example MBP)
+            # needs no duplicate neutral key at its end boundary.
             frames[end_frame] = VisemeKeyframe(end_frame, 0.0, 1.0, 0.0)
 
     return tuple(frames[key] for key in sorted(frames))
