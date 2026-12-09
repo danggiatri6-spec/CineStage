@@ -5,7 +5,7 @@
 - Windows, macOS, or Linux with Python 3.11+, Git, FFmpeg, and ffprobe on PATH.
 - CineStage backend dependencies installed in the selected Python environment:
   `python -m pip install -e backend`
-- An existing CelStudio Series directory containing `series.json`.
+- An existing CelStudio Series directory containing `series.json`, or a new target folder when using `--create-series`.
 - Network access for the first pinned CelStudio bootstrap. Native animation, audio mixing, and MP4 export do not require an AI provider.
 
 ## Start
