@@ -64,6 +64,26 @@ def director_sequence_to_manifests(
         raise AIControlAdapterError("coverage_sequence.shots must be a non-empty list")
     if isinstance(fps, bool) or not isinstance(fps, (int, float)) or fps <= 0 or fps > 120:
         raise AIControlAdapterError("coverage_sequence.fps must be in (0, 120]")
+    timeline = coverage_sequence.get("timeline")
+    if not isinstance(timeline, Mapping) or timeline.get("unit") != "frames":
+        raise AIControlAdapterError("coverage_sequence.timeline must declare frame units")
+    total_frames = timeline.get("total_frames")
+    if isinstance(total_frames, bool) or not isinstance(total_frames, int) or total_frames <= 0:
+        raise AIControlAdapterError("coverage_sequence.timeline.total_frames must be a positive integer")
+    cursor = 0
+    for index, item in enumerate(shots):
+        if not isinstance(item, Mapping):
+            raise AIControlAdapterError(f"shots[{index}] must be an object")
+        start, end, duration = item.get("start_frame"), item.get("end_frame"), item.get("duration_frames")
+        if any(isinstance(value, bool) or not isinstance(value, int) for value in (start, end, duration)):
+            raise AIControlAdapterError(f"shots[{index}] must declare integer start_frame, end_frame, and duration_frames")
+        if start != cursor or end <= start or end - start != duration:
+            raise AIControlAdapterError(
+                f"shots[{index}] has a gap, overlap, or inconsistent exclusive frame boundary"
+            )
+        cursor = end
+    if cursor != total_frames:
+        raise AIControlAdapterError("shot sequence does not exactly cover timeline.total_frames")
     if not isinstance(asset_bindings, Mapping):
         raise AIControlAdapterError("asset_bindings must be an explicit mapping")
     manifests, seen = [], set()
