@@ -2,7 +2,7 @@ diff --git a/celstudio/v2/audio.py b/celstudio/v2/audio.py
 new file mode 100644
 --- /dev/null
 +++ b/celstudio/v2/audio.py
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,222 @@
 +"""Deterministic, AI-independent PCM WAV timeline mixing for CelStudio v2.
 +
 +This first native slice deliberately accepts PCM16 WAV at the project sample
@@ -78,10 +78,18 @@ new file mode 100644
 +        raise ValueError("frame rate and sample rate must be positive")
 +    if timeline.channels not in (1, 2):
 +        raise ValueError("only mono and stereo output are supported")
++    track_ids = set()
++    clip_ids = set()
 +    for track in timeline.tracks:
++        if not isinstance(track.track_id, str) or not track.track_id or track.track_id in track_ids:
++            raise ValueError("audio track IDs must be non-empty and unique")
++        track_ids.add(track.track_id)
 +        if not math.isfinite(track.gain_db) or not -96 <= track.gain_db <= 24:
 +            raise ValueError("track gain_db must be finite and between -96 and 24")
 +        for clip in track.clips:
++            if not isinstance(clip.clip_id, str) or not clip.clip_id or clip.clip_id in clip_ids:
++                raise ValueError("audio clip IDs must be non-empty and unique")
++            clip_ids.add(clip.clip_id)
 +            if clip.start_frame < 0 or clip.source_in_sample < 0:
 +                raise ValueError("clip positions must be non-negative")
 +            if clip.source_out_sample is not None and clip.source_out_sample <= clip.source_in_sample:
