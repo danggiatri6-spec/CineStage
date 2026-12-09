@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from .compiler_models import AssetSnapshot, CompilationRequest, DirectorExecutionPlan, ProviderCapabilities
 from .models import DirectorIntent
 from .screenplay_planner import ScreenplayPlanningError, plan_screenplay
+from .screenplay_text import ScreenplayTextError, parse_screenplay_text
 from .scene_coverage import SceneCoverageError, build_scene_coverage
 from .plan_compiler import DirectorPlanCompilationError, compile_director_plan
 from .validation import validate_director_intent
@@ -30,6 +31,17 @@ class PlanScreenplayRequest(BaseModel):
 
 class PlanScreenplayCoverageRequest(PlanScreenplayRequest):
     coverage_selection: dict[str, list[str]] | None = None
+
+
+class ParseScreenplayTextRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str
+    screenplay_id: str = "screenplay"
+    actor_id_by_name: dict[str, str]
+    set_id_by_scene: dict[str, str] | None = None
+    fps: float = 24.0
+    words_per_second: float = 2.7
+    pause_seconds: float = 0.45
 
 
 class CompileDirectorRequest(BaseModel):
@@ -140,6 +152,23 @@ def create_app() -> FastAPI:
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "service": "cinestage-director-core"}
+
+    @app.post("/api/v1/director/parse-screenplay-text")
+    def parse_screenplay_text_endpoint(payload: ParseScreenplayTextRequest) -> dict:
+        """Parse conservative screenplay text and return reviewable DirectorPlans."""
+        try:
+            screenplay = parse_screenplay_text(
+                payload.text,
+                screenplay_id=payload.screenplay_id,
+                actor_id_by_name=payload.actor_id_by_name,
+                set_id_by_scene=payload.set_id_by_scene,
+            )
+            return plan_screenplay(
+                screenplay, fps=payload.fps,
+                words_per_second=payload.words_per_second, pause_seconds=payload.pause_seconds,
+            )
+        except (ScreenplayTextError, ScreenplayPlanningError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.post("/api/v1/director/plan-screenplay")
     def plan_screenplay_endpoint(payload: PlanScreenplayRequest) -> dict:
