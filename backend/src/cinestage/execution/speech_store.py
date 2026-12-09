@@ -77,7 +77,7 @@ class SQLiteSpeechGenerationStore:
         if len(request_sha256) != 64 or any(c not in "0123456789abcdef" for c in request_sha256):
             raise ValueError("request_sha256 must be a lowercase SHA-256 digest")
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT * FROM speech_generation_jobs WHERE tenant_id=? AND project_id=? AND idempotency_key=?",
@@ -122,6 +122,23 @@ class SQLiteSpeechGenerationStore:
             claimed = db.execute("SELECT * FROM speech_generation_jobs WHERE job_id=?", (job_id,)).fetchone()
             db.commit()
             return dict(claimed)
+
+    def renew_lease(self, *, job_id: str, lease_token: str) -> bool:
+        """Extend a running job lease only while the caller still owns its token."""
+        now = datetime.now(timezone.utc)
+        expires = (now + timedelta(seconds=self.lease_seconds)).isoformat()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute(
+                """UPDATE speech_generation_jobs SET lease_expires_at=?, updated_at=?
+                WHERE job_id=? AND status='running' AND lease_token=?""",
+                (expires, now.isoformat(), job_id, lease_token),
+            )
+            if cursor.rowcount != 1:
+                db.rollback()
+                return False
+            db.commit()
+            return True
 
     def complete(self, *, job_id: str, lease_token: str, take: SpeechTake) -> dict[str, Any]:
         now = datetime.now(timezone.utc).isoformat()
