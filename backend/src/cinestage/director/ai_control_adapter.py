@@ -51,6 +51,7 @@ def director_sequence_to_manifests(
     asset_bindings: Mapping[str, Sequence[Mapping[str, Any]]],
     required_controls: frozenset[str] = frozenset(), negative_prompt: str = "",
     aspect_ratio: str = "16:9",
+    references_by_shot_id: Mapping[str, Sequence[ReferenceAsset | Mapping[str, Any]]] | None = None,
 ) -> tuple[ShotControlManifest, ...]:
     """Convert frame-based coverage shots into ordered AI manifests.
     Binding keys: actor IDs, scene:<scene_id>, prop:<entity_id>, wardrobe:<entity_id>.
@@ -87,6 +88,14 @@ def director_sequence_to_manifests(
         raise AIControlAdapterError("shot sequence does not exactly cover timeline.total_frames")
     if not isinstance(asset_bindings, Mapping):
         raise AIControlAdapterError("asset_bindings must be an explicit mapping")
+    if references_by_shot_id is None:
+        references_by_shot_id = {}
+    if not isinstance(references_by_shot_id, Mapping):
+        raise AIControlAdapterError("references_by_shot_id must be an explicit mapping")
+    shot_ids = {item.get("shot_id") for item in shots if isinstance(item, Mapping)}
+    unknown_reference_shots = set(references_by_shot_id) - shot_ids
+    if unknown_reference_shots:
+        raise AIControlAdapterError("references supplied for unknown shot IDs: " + ", ".join(sorted(map(str, unknown_reference_shots))))
     manifests, seen = [], set()
     for index, shot in enumerate(shots):
         if not isinstance(shot, Mapping):
@@ -129,11 +138,30 @@ def director_sequence_to_manifests(
         for constraint in plan.get("hard_constraints", ()):
             if isinstance(constraint, Mapping) and isinstance(constraint.get("entity_id"), str):
                 refs.extend(_binding_refs(asset_bindings, f"wardrobe:{constraint['entity_id']}"))
+        # Asset Bible references are resolved upstream from approved, pinned
+        # versions and signed provider-media URLs. This adapter validates their
+        # shot/actor scope but never resolves or fabricates those URLs itself.
+        explicit_refs = references_by_shot_id.get(shot_id, ())
+        if not isinstance(explicit_refs, (tuple, list)):
+            raise AIControlAdapterError(f"{shot_id}: explicit references must be a list")
+        for raw_ref in explicit_refs:
+            try:
+                ref = raw_ref if isinstance(raw_ref, ReferenceAsset) else ReferenceAsset.model_validate(raw_ref)
+            except (ValidationError, TypeError) as exc:
+                raise AIControlAdapterError(f"{shot_id}: invalid explicit Asset Bible reference: {exc}") from exc
+            if ref.role == "character" and ref.actor_id not in actor_ids:
+                raise AIControlAdapterError(f"{shot_id}: character reference is not bound to a shot participant")
+            if ref.role == "wardrobe" and ref.actor_id not in actor_ids:
+                raise AIControlAdapterError(f"{shot_id}: wardrobe wearer is not a shot participant")
+            refs.append(ref)
         unique = {}
         for ref in refs:
             if ref.asset_id in unique and unique[ref.asset_id] != ref:
                 raise AIControlAdapterError(f"{shot_id}: conflicting bindings for asset {ref.asset_id!r}")
             unique[ref.asset_id] = ref
+        scene_refs = [ref for ref in unique.values() if ref.role == "scene"]
+        if len(scene_refs) > 1:
+            raise AIControlAdapterError(f"{shot_id}: at most one scene reference may be bound to a shot")
         camera = plan.get("camera") or {}
         if not isinstance(camera, Mapping):
             raise AIControlAdapterError(f"{shot_id}: camera intent must be an object")
