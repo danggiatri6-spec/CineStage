@@ -23,7 +23,7 @@ def _binding_refs(bindings: Mapping[str, Sequence[Mapping[str, Any]]], key: str)
         for field in ("asset_id", "uri", "content_sha256"):
             value = item.get(field)
             if not isinstance(value, str) or not value.strip():
-                raise AIControlAdapterError(f"asset binding {key!r} requires a non-empty {field}")
+                raise AIControlAdapterError(f"invalid asset binding for {key!r}: non-empty {field} is required")
         try:
             refs.append(ReferenceAsset.model_validate(item))
         except ValidationError as exc:
