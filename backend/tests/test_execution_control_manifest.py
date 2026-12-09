@@ -55,3 +55,14 @@ def test_blank_continuity_group_and_required_control_are_rejected():
         ShotControlManifest(**base, continuity_group="   ")
     with pytest.raises(ValidationError, match="required control names"):
         ShotControlManifest(**base, required_controls=frozenset({"camera", "  "}))
+
+
+def test_camera_aspect_ratio_and_character_actor_binding_are_required():
+    with pytest.raises(ValidationError, match="positive W:H"):
+        CameraIntent(aspect_ratio="wide")
+    with pytest.raises(ValidationError, match="actor_id"):
+        ReferenceAsset(
+            asset_id="hero", role="character", content_sha256="a" * 64,
+            uri="asset://hero",
+        )
+    assert CameraIntent(aspect_ratio="9:16").aspect_ratio == "9:16"
