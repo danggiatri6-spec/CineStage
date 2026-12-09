@@ -25,7 +25,7 @@ from .manifest_repository import (
     CelStudioAssetManifestConflictError, CelStudioAssetManifestNotFoundError,
 )
 
-from .director_bridge import CelStudioDirectorMapping, CelStudioProjection, compile_director_to_celstudio_script
+from .director_bridge import (CelStudioDirectorMapping, CelStudioProjection, DirectorEpisodeImportRejected, compile_director_to_celstudio_script, import_director_plan_into_episode)
 from .native import NativeCelStudioUnavailable, NativeCelStudioRenderError
 from .intelligence import build_celstudio_intelligence
 from .storage import SeriesWorkspaceNotFound
@@ -86,6 +86,18 @@ class CreateNativeEpisodeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     episode_id: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
     title: str = Field(default="", max_length=240)
+
+
+class DirectorEpisodeImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    director_plan: dict[str, Any]
+    set_name: str = Field(min_length=1, max_length=160)
+    character_by_actor: dict[str, str]
+    projection: dict[str, Any]
+    expected_revision: int = Field(ge=0)
+    default_scale: float = Field(default=1.0, gt=0)
+    look_duration: float = Field(default=0.18, gt=0, le=10)
+    expression_duration: float = Field(default=0.28, gt=0, le=10)
 
 
 class SaveNativeEpisodeRequest(BaseModel):
@@ -206,6 +218,38 @@ def load_series_episode(series_id: str, episode_id: str, request: Request,
         return {"script": result["script"], "stored_script": result["stored_script"],
                 "revision": result["revision"]}
     except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@series_router.post("/{series_id}/episodes/{episode_id}/director-import")
+def import_director_plan_to_series_episode(
+    series_id: str, episode_id: str, payload: DirectorEpisodeImportRequest,
+    request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Commit one approved Director shot after bridge and native validation."""
+    adapter, root = _series(request, series_id, principal, write=True)
+    try:
+        mapping = CelStudioDirectorMapping(
+            set_name=payload.set_name,
+            character_by_actor=payload.character_by_actor,
+            projection=CelStudioProjection(**payload.projection),
+            default_scale=payload.default_scale,
+            look_duration=payload.look_duration,
+            expression_duration=payload.expression_duration,
+        )
+        return import_director_plan_into_episode(
+            payload.director_plan, adapter, root, episode_id, mapping,
+            expected_revision=payload.expected_revision,
+        )
+    except DirectorEpisodeImportRejected as exc:
+        detail = exc.args[0] if exc.args else str(exc)
+        if isinstance(detail, str) and "revision conflict" in detail:
+            raise HTTPException(status_code=409, detail=detail) from exc
+        raise HTTPException(status_code=422, detail=detail) from exc
+    except Exception as exc:
+        if exc.__class__.__name__ == "ScriptError":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         raise _translate(exc) from exc
 
 
