@@ -16,7 +16,7 @@ From the repository root:
 python scripts/run_pc_mvp.py --series-id my-series --series-root "D:\\Projects\\MySeries"
 ```
 
-The launcher checks the Series root, bootstraps the exact locked CelStudio revision and CineStage patches, adds the backend and patched engine to `PYTHONPATH`, creates a one-session random bearer token, and starts the API on `127.0.0.1:8000`.
+The launcher checks the Series root, bootstraps the exact locked CelStudio revision and CineStage patches, adds the backend and patched engine to `PYTHONPATH`, creates a one-session random bearer token, and starts the API on `127.0.0.1:8000`. The API also initializes local Asset Bible JSON storage, content-addressed reference-image storage, and versioned CelStudio asset-manifest storage under `<series-root>/.cinestage/`.
 
 Open the Studio at the configured frontend origin and paste the one-time token printed by the launcher into the Access token field. Use the matching Series ID and an existing Episode ID. Keep the launcher terminal open while using the Studio.
 
@@ -25,7 +25,7 @@ Open the Studio at the configured frontend origin and paste the one-time token p
 - The local desktop authenticator is opt-in. Without all three local environment variables, API authentication remains fail-closed.
 - The launcher binds the API to loopback only. The local bearer authenticator also rejects non-loopback clients.
 - The token is random per launch unless an explicit `CINESTAGE_LOCAL_ACCESS_TOKEN` is supplied. Explicit tokens must contain at least 32 characters.
-- The local principal is restricted to the configured Series ID and `scripts:read` / `scripts:write` scopes.
+- The local principal is restricted to the configured Series ID and the local Studio scopes: `scripts:read`, `scripts:write`, `assets:read`, `assets:write`, and `assets:review`.
 - Never expose port 8000 through a public reverse proxy or bind the local API to a network interface.
 - The token is a local development credential, not a production identity provider or multi-user account system.
 
