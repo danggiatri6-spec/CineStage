@@ -786,6 +786,10 @@ function App() {
                       <button className="small-button" disabled={audioBusy} onClick={() => void moveAudioClip(track.track_id, clip, 1)}>移動 1 秒 →</button>
                       <button className="small-button" disabled={audioBusy} onClick={() => trimAudioClipStart(track.track_id, clip)}>裁前 1 秒</button>
                       <button className="small-button" disabled={audioBusy} onClick={() => trimAudioClipEnd(track.track_id, clip)}>裁後 1 秒</button>
+                      <button className="small-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "set_clip", track_id: track.track_id, clip_id: clip.clip_id, gain_db: Math.max(-96, clip.gain_db - 1) }])}>片段音量 −</button>
+                      <button className="small-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "set_clip", track_id: track.track_id, clip_id: clip.clip_id, gain_db: Math.min(24, clip.gain_db + 1) }])}>片段音量 ＋</button>
+                      <button className="small-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "set_clip", track_id: track.track_id, clip_id: clip.clip_id, pan: Math.max(-1, clip.pan - 0.1) }])}>聲像 ←</button>
+                      <button className="small-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "set_clip", track_id: track.track_id, clip_id: clip.clip_id, pan: Math.min(1, clip.pan + 0.1) }])}>聲像 →</button>
                       <button className="small-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "set_clip", track_id: track.track_id, clip_id: clip.clip_id, fade_in_frames: timeline?.fps ?? 24, fade_out_frames: timeline?.fps ?? 24 }])}>淡入淡出 1 秒</button>
                       <button className="small-button" disabled={audioBusy} onClick={() => void splitAudioClip(track.track_id, clip)}>分割</button>
                       <button className="small-button danger-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "remove_clip", track_id: track.track_id, clip_id: clip.clip_id }])}>刪除片段</button>
