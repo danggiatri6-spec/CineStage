@@ -47,6 +47,8 @@ type GenerationSnapshot = { snapshot: { snapshot_id: string; assets: Array<{ ent
 function App() {
   const [seriesId, setSeriesId] = useState("");
   const [episodeId, setEpisodeId] = useState("");
+  const [episodeTitle, setEpisodeTitle] = useState("Episode 01");
+  const [creatingEpisode, setCreatingEpisode] = useState(false);
   const [token, setToken] = useState("");
   const [timeline, setTimeline] = useState<Timeline | null>(null);
   const [audioProject, setAudioProject] = useState<AudioProject | null>(null);
@@ -115,6 +117,8 @@ function App() {
   }, null, 2));
   const [screenplayPlan, setScreenplayPlan] = useState<Record<string, unknown> | null>(null);
   const [planningScreenplay, setPlanningScreenplay] = useState(false);
+  const [exportingEpisode, setExportingEpisode] = useState(false);
+  const [exportStatus, setExportStatus] = useState("");
   const [approvedCoverageShotIds, setApprovedCoverageShotIds] = useState<string[]>([]);
   const [celstudioSetName, setCelstudioSetName] = useState("");
   const [characterMappingDraft, setCharacterMappingDraft] = useState("{}");
@@ -441,6 +445,64 @@ function App() {
       setError(err instanceof Error ? err.message : "載入失敗");
     } finally {
       setBusy(false);
+    }
+  };
+
+
+  const exportEpisodeMp4 = async () => {
+    if (!connected || !timeline || !shots.length) {
+      setError("請先載入包含鏡頭的 Episode，再執行 MP4 匯出。");
+      return;
+    }
+    setExportingEpisode(true);
+    setExportStatus("");
+    setError("");
+    try {
+      const endpoint = `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}/episodes/${encodeURIComponent(episodeId.trim())}/export?include_audio=true`;
+      const response = await request(endpoint, { method: "POST" });
+      const blob = await response.blob();
+      if (!blob.size) throw new Error("匯出結果為空檔案");
+      const disposition = response.headers.get("Content-Disposition") ?? "";
+      const filename = /filename="?([^";]+)"?/i.exec(disposition)?.[1] ?? `${episodeId.trim()}.mp4`;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      const frames = response.headers.get("X-CineStage-Frames");
+      const fps = response.headers.get("X-CineStage-FPS");
+      setExportStatus(`已匯出 ${filename}${frames && fps ? ` · ${frames} frames · ${fps} FPS` : ""} · 音訊軌道存在時一併混音`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "MP4 匯出失敗");
+    } finally {
+      setExportingEpisode(false);
+    }
+  };
+
+  const createEpisode = async () => {
+    if (!seriesId.trim() || !episodeId.trim()) {
+      setError("請先輸入 Series ID 和新的 Episode ID。");
+      return;
+    }
+    setCreatingEpisode(true);
+    setError("");
+    try {
+      await request(
+        `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}/episodes`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ episode_id: episodeId.trim(), title: episodeTitle.trim() }),
+        },
+      );
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "建立 Episode 失敗");
+    } finally {
+      setCreatingEpisode(false);
     }
   };
 
@@ -1064,15 +1126,17 @@ function App() {
         </aside>
 
         <section className="main-panel">
-          <div className="page-heading"><div><div className="eyebrow">FILM PRODUCTION / DIRECTOR</div><h1>導演工作台</h1><p>以 CelStudio 原生 Project、Episode 和 Stage 作為創作基礎。</p></div><div className="heading-chip">CELSTUDIO NATIVE</div></div>
+          <div className="page-heading"><div><div className="eyebrow">FILM PRODUCTION / DIRECTOR</div><h1>導演工作台</h1><p>以 CelStudio 原生 Project、Episode 和 Stage 作為創作基礎。</p></div><div className="heading-actions">{exportStatus && <span className="export-status">{exportStatus}</span>}<button className="primary-button" onClick={() => void exportEpisodeMp4()} disabled={!connected || !shots.length || exportingEpisode}>{exportingEpisode ? "正在渲染 MP4…" : "匯出 MP4 ↓"}</button><div className="heading-chip">CELSTUDIO NATIVE</div></div></div>
 
           <section className="connection panel-card">
             <div className="panel-title"><div><span className="step">01</span><strong>連接製作專案</strong></div><span className="subtle">API: /api/v1/celstudio/series</span></div>
             <div className="connection-fields">
               <label>Series ID<input value={seriesId} onChange={(e) => setSeriesId(e.target.value)} placeholder="例如：my-series" /></label>
               <label>Episode ID<input value={episodeId} onChange={(e) => setEpisodeId(e.target.value)} placeholder="例如：episode-01" /></label>
-              <label className="token-field">Access token<input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="由你的登入系統提供；不會儲存" autoComplete="off" /></label>
-              <button className="primary-button" onClick={() => void loadWorkspace()} disabled={busy}>{busy ? "載入中…" : "載入 Episode ↗"}</button>
+              <label>Episode 標題<input value={episodeTitle} onChange={(e) => setEpisodeTitle(e.target.value)} placeholder="例如：第一集" /></label>
+              <label className="token-field">Access token<input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="由本地啟動器提供；不會儲存" autoComplete="off" /></label>
+              <button className="primary-button" onClick={() => void loadWorkspace()} disabled={busy || creatingEpisode}>{busy ? "載入中…" : "載入 Episode ↗"}</button>
+              <button className="small-button" onClick={() => void createEpisode()} disabled={busy || creatingEpisode}>{creatingEpisode ? "建立中…" : "＋ 建立 Episode"}</button>
             </div>
             {error && <div className="error-banner" role="alert">{error}</div>}
           </section>
