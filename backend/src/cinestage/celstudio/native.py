@@ -421,6 +421,18 @@ class NativeCelStudioAdapter:
         persisted = json.loads((path / "audio.json").read_text(encoding="utf-8"))
         return {"audio_project": persisted, "revision": saved.revision}
 
+    def edit_episode_audio(self, root, episode_id, operations, *, expected_revision):
+        """Apply ID-addressed native audio timeline edits with revision protection."""
+        path = self._episode_root(root, episode_id)
+        try:
+            audio_project = import_module("celstudio.v2.audio_project")
+        except ImportError as exc:
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no native audio editing API") from exc
+        saved = audio_project.edit_project(path, operations, expected_revision)
+        import json
+        persisted = json.loads((path / "audio.json").read_text(encoding="utf-8"))
+        return {"audio_project": persisted, "revision": saved.revision}
+
     def episode_audio_waveform(self, root, episode_id, media_relative_path, buckets=1000):
         """Read bounded waveform peaks for one project-owned Episode audio asset."""
         path = self._episode_root(root, episode_id)
