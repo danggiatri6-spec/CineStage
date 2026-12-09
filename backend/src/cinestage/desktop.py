@@ -12,6 +12,7 @@ from pathlib import Path
 
 from fastapi import Request
 from fastapi import HTTPException
+from fastapi.staticfiles import StaticFiles
 
 from cinestage.director.api import configure_celstudio_series, create_app
 from cinestage.execution.principal import ExecutionPrincipal
@@ -48,12 +49,19 @@ def create_desktop_app(
     token: str,
     *,
     adapter=None,
+    frontend_dist: str | Path | None = None,
 ):
     """Create an authenticated local app bound to one trusted Series directory."""
     app = create_app()
     configure_celstudio_series(app, {series_id: series_root}, adapter=adapter)
     app.state.execution_authenticator = DesktopTokenAuthenticator(token, series_id)
     app.state.desktop_local = True
+    if frontend_dist is not None:
+        frontend_path = Path(frontend_dist).expanduser().resolve()
+        if not frontend_path.is_dir() or not (frontend_path / "index.html").is_file():
+            raise ValueError("frontend_dist must contain a built index.html")
+        # Mount last so API routes and /health retain precedence.
+        app.mount("/", StaticFiles(directory=frontend_path, html=True), name="desktop-frontend")
     return app
 
 
@@ -74,7 +82,11 @@ def run() -> None:
     except ValueError as exc:
         raise SystemExit("CINESTAGE_DESKTOP_PORT must be an integer from 1 to 65535") from exc
 
-    app = create_desktop_app(series_root, series_id, token)
+    repository_root = Path(__file__).resolve().parents[3]
+    frontend_dist = repository_root / "frontend" / "dist"
+    if not (frontend_dist / "index.html").is_file():
+        raise SystemExit("Build the frontend first: cd frontend && npm install && npm run build")
+    app = create_desktop_app(series_root, series_id, token, frontend_dist=frontend_dist)
     import uvicorn
 
     # Never expose a local filesystem-backed workspace on a public interface.
