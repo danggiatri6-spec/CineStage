@@ -4,5 +4,6 @@
   "license": "MIT",
   "license_notice": "Copyright (c) 2026 Cel Studio contributors",
   "runtime_requirements": "requirements.txt",
-  "python_package": false
+  "python_package": false,
+  "patches": []
 }
