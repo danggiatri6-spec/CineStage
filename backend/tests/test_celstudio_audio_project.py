@@ -309,3 +309,27 @@ def test_native_audio_history_undo_redo_are_revisioned_and_bounded(tmp_path):
     assert load_project(tmp_path).timeline.tracks[0].clips[0].start_frame == 24
     with pytest.raises(AudioProjectError, match="revision conflict"):
         audio_project.restore_history(tmp_path, "undo", expected_revision=2)
+
+
+
+def test_native_audio_edit_batch_rolls_back_when_later_operation_is_invalid(tmp_path):
+    media = tmp_path / "rollback.wav"
+    with wave.open(str(media), "wb") as writer:
+        writer.setnchannels(2)
+        writer.setsampwidth(2)
+        writer.setframerate(48000)
+        writer.writeframes(b"\x00\x00\x00\x00" * 4800)
+    timeline = AudioTimeline(fps_num=24, tracks=(AudioTrack(
+        track_id="track-rollback",
+        clips=(AudioClip(path=media, start_frame=0, clip_id="clip-rollback"),),
+    ),))
+    save_project(tmp_path, timeline, expected_revision=0)
+    with pytest.raises(AudioProjectError, match="unsupported"):
+        edit_project(tmp_path, [
+            {"type": "move_clip", "track_id": "track-rollback",
+             "clip_id": "clip-rollback", "start_frame": 48},
+            {"type": "not_a_real_operation"},
+        ], expected_revision=1)
+    unchanged = load_project(tmp_path)
+    assert unchanged.revision == 1
+    assert unchanged.timeline.tracks[0].clips[0].start_frame == 0
