@@ -76,3 +76,44 @@ def test_configure_celstudio_series_rejects_non_series_directory(tmp_path):
     app = create_app()
     with pytest.raises(ValueError, match="Not a CelStudio Series directory"):
         configure_celstudio_series(app, {"demo": tmp_path}, adapter=object())
+
+
+
+def test_create_app_mounts_authenticated_runtime_discovery_routes():
+    from cinestage.director.api import create_app
+    app = create_app()
+    assert app.state.runtime_adapter is not None
+    paths = {route.path for route in app.routes}
+    assert "/api/v1/runtime" in paths
+    assert "/api/v1/runtime/health" in paths
+
+
+def test_configure_runtime_adapter_accepts_remote_runtime_contract():
+    from datetime import datetime, timezone
+    from cinestage.director.api import configure_runtime_adapter, create_app
+    from cinestage.runtime_contracts import RuntimeCapability, RuntimeDescriptor, RuntimeHealth
+
+    class RemoteRuntime:
+        def describe(self):
+            return RuntimeDescriptor(
+                runtime_id="cloud-worker-test", deployment="cloud_remote", version="test",
+                project_format_version="celstudio-v2",
+                capabilities=(RuntimeCapability("native_project_edit", True),),
+            )
+
+        def health(self):
+            return RuntimeHealth(healthy=True, checked_at=datetime.now(timezone.utc).isoformat())
+
+    app = create_app()
+    remote = RemoteRuntime()
+    configure_runtime_adapter(app, remote)
+    assert app.state.runtime_adapter is remote
+    assert app.state.runtime_adapter.describe().deployment == "cloud_remote"
+
+
+def test_configure_runtime_adapter_rejects_incomplete_adapter():
+    from cinestage.director.api import configure_runtime_adapter, create_app
+    import pytest
+
+    with pytest.raises(TypeError, match="RuntimeAdapter contract"):
+        configure_runtime_adapter(create_app(), object())
