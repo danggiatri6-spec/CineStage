@@ -2,7 +2,7 @@ diff --git a/celstudio/v2/audio.py b/celstudio/v2/audio.py
 new file mode 100644
 --- /dev/null
 +++ b/celstudio/v2/audio.py
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,211 @@
 +"""Deterministic, AI-independent PCM WAV timeline mixing for CelStudio v2.
 +
 +This first native slice deliberately accepts PCM16 WAV at the project sample
@@ -11,7 +11,9 @@ new file mode 100644
 +"""
 +from __future__ import annotations
 +
++from array import array
 +from dataclasses import dataclass, field
++import sys
 +import math
 +import os
 +from pathlib import Path
@@ -108,8 +110,10 @@ new file mode 100644
 +    if len(raw) != count * channels * 2:
 +        raise ValueError(f"truncated WAV media: {path}")
 +    # Explicit little-endian decoding; no host-endian assumptions.
-+    values = [int.from_bytes(raw[i:i + 2], "little", signed=True)
-+              for i in range(0, len(raw), 2)]
++    values = array("h")
++    values.frombytes(raw)
++    if sys.byteorder != "little":
++        values.byteswap()
 +    return channels, values
 +
 +
@@ -119,7 +123,7 @@ new file mode 100644
 +    total_samples = frame_to_sample(
 +        duration_frames, timeline.fps_num, timeline.fps_den, timeline.sample_rate
 +    )
-+    accum = [0.0] * (total_samples * timeline.channels)
++    accum = array("d", [0.0]) * (total_samples * timeline.channels)
 +    clip_count = 0
 +
 +    for track in timeline.tracks:
