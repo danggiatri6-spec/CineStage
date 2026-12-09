@@ -24,6 +24,7 @@ from .manifest_repository import (
 from .director_bridge import CelStudioDirectorMapping, CelStudioProjection, compile_director_to_celstudio_script
 from .native import NativeCelStudioUnavailable, NativeCelStudioRenderError
 from .intelligence import build_celstudio_intelligence
+from .storage import SeriesWorkspaceNotFound
 
 
 router = APIRouter(prefix="/api/v1/celstudio/projects", tags=["celstudio"])
@@ -100,12 +101,22 @@ def _series(request: Request, series_id: str, principal: ExecutionPrincipal, *, 
     if scope not in principal.scopes:
         raise HTTPException(status_code=403, detail=f"missing required scope: {scope}")
     adapter = getattr(request.app.state, "celstudio_adapter", None)
-    series_map = getattr(request.app.state, "celstudio_series", None)
-    if adapter is None or not isinstance(series_map, dict):
+    if adapter is None:
         raise HTTPException(status_code=503, detail="CelStudio Series runtime is not configured")
-    root = series_map.get(series_id)
-    if root is None:
-        raise HTTPException(status_code=404, detail="CelStudio Series not found")
+    workspace_provider = getattr(request.app.state, "celstudio_workspace_provider", None)
+    if workspace_provider is not None:
+        try:
+            root = workspace_provider.resolve_series(series_id)
+        except SeriesWorkspaceNotFound as exc:
+            raise HTTPException(status_code=404, detail="CelStudio Series not found") from exc
+    else:
+        # Backward-compatible fallback for older desktop configurations.
+        series_map = getattr(request.app.state, "celstudio_series", None)
+        if not isinstance(series_map, dict):
+            raise HTTPException(status_code=503, detail="CelStudio Series workspace provider is not configured")
+        root = series_map.get(series_id)
+        if root is None:
+            raise HTTPException(status_code=404, detail="CelStudio Series not found")
     return adapter, root
 
 
