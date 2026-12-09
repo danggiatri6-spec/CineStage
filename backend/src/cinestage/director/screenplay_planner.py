@@ -139,6 +139,48 @@ def plan_screenplay(
                 dialogue_text = None
                 action_text = text
 
+            # Coverage is an editorial proposal, not a claim that the native
+            # CelStudio camera has already rendered these framings. Keep it
+            # separate from the single importable DirectorPlan until a director
+            # approves a specific coverage sequence.
+            coverage = []
+            if beat["type"] == "dialogue":
+                coverage.append({
+                    "coverage_role": "speaker_close_up",
+                    "shot_size": "MCU",
+                    "subject_priority": [speaker],
+                    "dialogue_owner": speaker,
+                    "recommended": True,
+                    "reason": "Prioritize readable dialogue delivery and facial performance",
+                })
+                listeners = [actor for actor in participants if actor != speaker]
+                if listeners:
+                    coverage.append({
+                        "coverage_role": "listener_reaction",
+                        "shot_size": "CU",
+                        "subject_priority": listeners,
+                        "dialogue_owner": None,
+                        "recommended": False,
+                        "reason": "Capture the listener's response as an optional editorial insert",
+                    })
+                coverage.append({
+                    "coverage_role": "two_shot",
+                    "shot_size": "MS",
+                    "subject_priority": participants,
+                    "dialogue_owner": None,
+                    "recommended": False,
+                    "reason": "Maintain spatial relationship and screen direction",
+                })
+            else:
+                coverage.append({
+                    "coverage_role": "action_master",
+                    "shot_size": "WS" if count > 1 else "MS",
+                    "subject_priority": [initiator] if initiator else participants,
+                    "dialogue_owner": None,
+                    "recommended": True,
+                    "reason": "Keep the action and its spatial context legible",
+                })
+
             result.append({
                 "schema_version": "1.0",
                 "intent_id": _stable_id("intent", screenplay_id, scene_id, str(beat_index)),
@@ -183,5 +225,6 @@ def plan_screenplay(
                     "evidence": ["Provisional staging only; explicit CelStudio asset mapping is required"],
                 }],
                 "scene_id": scene_id, "shot_id": shot_id,
+                "coverage_options": coverage,
             })
     return {"screenplay_id": screenplay_id, "plans": result, "status": "review_required"}
