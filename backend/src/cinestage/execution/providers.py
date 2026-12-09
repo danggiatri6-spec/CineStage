@@ -143,3 +143,21 @@ class MockGenerationProvider:
 
     def cancel(self, provider_job_id: str) -> None:
         self.cancelled.add(provider_job_id)
+
+
+    def providers_for_route(self, route: str) -> tuple[tuple[GenerationProvider, ProviderCapabilities], ...]:
+        """Return registered providers that independently support one generation route.
+
+        A keyframe route never requires a video-capable provider, and a video
+        route never requires an image/keyframe provider. Hybrid orchestration
+        may query both routes separately and pin the same immutable asset snapshot.
+        """
+        if route not in {"keyframe", "video"}:
+            raise ValueError("route must be keyframe or video")
+        matches = []
+        for (provider_id, model_id), capabilities in sorted(self._capabilities.items()):
+            if route in capabilities.supported_modes:
+                provider = self.get(provider_id)
+                if provider is not None and provider.model_id == model_id:
+                    matches.append((provider, capabilities))
+        return tuple(matches)
