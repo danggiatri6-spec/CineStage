@@ -7,6 +7,8 @@ from pydantic import BaseModel, ConfigDict
 
 from .compiler_models import AssetSnapshot, CompilationRequest, DirectorExecutionPlan, ProviderCapabilities
 from .models import DirectorIntent
+from .screenplay_planner import ScreenplayPlanningError, plan_screenplay
+from .scene_coverage import SceneCoverageError, build_scene_coverage
 from .plan_compiler import DirectorPlanCompilationError, compile_director_plan
 from .validation import validate_director_intent
 from cinestage.execution.http_api import router as execution_router
@@ -16,6 +18,18 @@ from cinestage.assets.media import AssetMediaStore
 from cinestage.assets.repository import AssetBibleRepository
 from cinestage.celstudio.manifest_repository import CelStudioAssetManifestRepository
 from cinestage.execution.providers import ProviderRegistry
+
+
+class PlanScreenplayRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    screenplay: dict
+    fps: float = 24.0
+    words_per_second: float = 2.7
+    pause_seconds: float = 0.45
+
+
+class PlanScreenplayCoverageRequest(PlanScreenplayRequest):
+    coverage_selection: dict[str, list[str]] | None = None
 
 
 class CompileDirectorRequest(BaseModel):
@@ -126,6 +140,25 @@ def create_app() -> FastAPI:
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "service": "cinestage-director-core"}
+
+    @app.post("/api/v1/director/plan-screenplay")
+    def plan_screenplay_endpoint(payload: PlanScreenplayRequest) -> dict:
+        try:
+            return plan_screenplay(payload.screenplay, fps=payload.fps,
+                words_per_second=payload.words_per_second, pause_seconds=payload.pause_seconds)
+        except ScreenplayPlanningError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/director/plan-screenplay-coverage")
+    def plan_screenplay_coverage_endpoint(payload: PlanScreenplayCoverageRequest) -> dict:
+        try:
+            planned = plan_screenplay(
+                payload.screenplay, fps=payload.fps,
+                words_per_second=payload.words_per_second, pause_seconds=payload.pause_seconds,
+            )
+            return build_scene_coverage(planned, selections=payload.coverage_selection)
+        except (ScreenplayPlanningError, SceneCoverageError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.post("/api/v1/director/compile", response_model=DirectorExecutionPlan)
     def compile_endpoint(payload: CompileDirectorRequest) -> DirectorExecutionPlan:

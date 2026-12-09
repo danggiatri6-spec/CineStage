@@ -222,9 +222,45 @@ class NativeCelStudioAdapter:
         return episode
 
     def render_episode_frame(self, root, episode_id, shot_id, time_seconds=0.0, width=None):
-        """Render a Series Episode frame through the same pinned CelStudio Stage compositor."""
-        episode_root = self._episode_root(root, episode_id)
-        return self.render_frame(episode_root, shot_id, time_seconds, width)
+        """Render an Episode frame while resolving shared assets from the Series root."""
+        series_root = self._series_root(root)
+        episode_root = self._episode_root(series_root, episode_id)
+        if self._stage is None or not callable(getattr(self._stage, "Stage", None)):
+            raise NativeCelStudioUnavailable(
+                "CelStudio renderer is unavailable. Install the pinned runtime with skia-python and Pillow."
+            )
+        loaded = self.load_episode(series_root, episode_id)
+        compiler = getattr(self._project, "compile_script", None)
+        if not callable(compiler):
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no compile_script API")
+        film = compiler(loaded["script"], episode_root)
+        if not isinstance(film, dict) or not isinstance(film.get("shots"), list):
+            raise NativeCelStudioRenderError("CelStudio compiler returned an invalid Episode film")
+        shot = next((item for item in film["shots"] if isinstance(item, dict) and item.get("id") == shot_id), None)
+        if shot is None:
+            raise KeyError(f"Shot not found: {shot_id}")
+        duration = shot.get("duration")
+        if not isinstance(duration, (int, float)) or isinstance(duration, bool) or duration <= 0:
+            raise NativeCelStudioRenderError("Shot has an invalid duration")
+        if not isinstance(time_seconds, (int, float)) or isinstance(time_seconds, bool):
+            raise ValueError("time_seconds must be numeric")
+        if time_seconds < 0 or time_seconds > duration:
+            raise ValueError(f"time_seconds must be between 0 and {duration}")
+        if width is not None and (not isinstance(width, int) or isinstance(width, bool) or not 64 <= width <= 3840):
+            raise ValueError("width must be an integer between 64 and 3840")
+        try:
+            stage = self._stage.Stage(film, series_root, width=width)
+            frame = stage.frame(shot, float(time_seconds), frame_index=round(float(time_seconds) * film["fps"]))
+            encoded = frame.encodeToData()
+            if encoded is None:
+                raise NativeCelStudioRenderError("Skia failed to encode the rendered frame")
+            return bytes(encoded)
+        except (KeyError, ValueError, TypeError):
+            raise
+        except NativeCelStudioRenderError:
+            raise
+        except Exception as exc:
+            raise NativeCelStudioRenderError(f"CelStudio Episode frame render failed: {exc}") from exc
 
     def action_catalogue(self):
         """Return the pinned CelStudio verb/channel catalogue used by native Script authoring."""

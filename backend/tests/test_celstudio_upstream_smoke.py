@@ -324,3 +324,62 @@ def test_native_episode_audio_project_round_trip_and_revision_guard(tmp_path, re
         adapter.save_episode_audio(
             series_root, "episode-01", audio_data, expected_revision=0
         )
+
+
+def test_director_coverage_sequence_imports_and_renders_with_real_celstudio(real_celstudio_project):
+    from celstudio.v2 import project
+    from cinestage.celstudio.director_bridge import (
+        CelStudioDirectorMapping, CelStudioProjection,
+        import_director_sequence_into_episode,
+    )
+    from cinestage.celstudio.native import NativeCelStudioAdapter
+    from cinestage.director.screenplay_planner import plan_screenplay
+    from cinestage.director.scene_coverage import build_scene_coverage
+
+    series_root = project.convert_series(real_celstudio_project)
+    adapter = NativeCelStudioAdapter.from_installed_runtime()
+    loaded = adapter.load_episode(series_root, "ep01")
+    characters = loaded["script"].get("characters", {})
+    sets = loaded["script"].get("sets", {})
+    assert characters and sets
+    character_id = next(iter(characters))
+    set_id = next(iter(sets))
+
+    screenplay = {
+        "screenplay_id": "native-coverage-smoke",
+        "scenes": [{
+            "scene_id": "native-conversation",
+            "set_id": set_id,
+            "characters": ["speaker", "listener"],
+            "beats": [{
+                "type": "dialogue", "speaker": "speaker",
+                "text": "We need to talk.", "duration_seconds": 3.0,
+            }],
+        }],
+    }
+    planned = plan_screenplay(screenplay, fps=float(loaded["script"]["fps"]))
+    coverage = build_scene_coverage(planned)
+    assert len(coverage["shots"]) == 3
+
+    mapping = CelStudioDirectorMapping(
+        set_name=set_id,
+        character_by_actor={"speaker": character_id, "listener": character_id},
+        projection=CelStudioProjection(
+            pixels_per_meter=100, origin_x=640, ground_y=600,
+            screen_right_axis="x", depth_axis="z",
+        ),
+    )
+    imported = import_director_sequence_into_episode(
+        [item["director_plan"] for item in coverage["shots"]],
+        [item["shot_id"] for item in coverage["shots"]],
+        adapter, series_root, "ep01", mapping,
+        expected_revision=loaded["revision"],
+    )
+    assert imported["saved"] is True
+    assert imported["shot_ids"] == [item["shot_id"] for item in coverage["shots"]]
+
+    for item in coverage["shots"]:
+        png = adapter.render_episode_frame(
+            series_root, "ep01", item["shot_id"], 0.0, width=320,
+        )
+        assert png.startswith(b"\x89PNG\r\n\x1a\n")

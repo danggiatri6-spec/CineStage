@@ -76,3 +76,51 @@ def test_configure_celstudio_series_rejects_non_series_directory(tmp_path):
     app = create_app()
     with pytest.raises(ValueError, match="Not a CelStudio Series directory"):
         configure_celstudio_series(app, {"demo": tmp_path}, adapter=object())
+
+
+def test_plan_screenplay_coverage_endpoint_returns_real_frame_timed_shots():
+    screenplay = {
+        "screenplay_id": "api-coverage",
+        "scenes": [{
+            "scene_id": "office", "set_id": "office", "characters": ["speaker", "listener"],
+            "beats": [
+                {"type": "dialogue", "speaker": "speaker", "text": "We need to talk.", "duration_seconds": 3.0},
+                {"type": "action", "actor_id": "listener", "text": "The listener turns away.", "duration_seconds": 1.0},
+            ],
+        }],
+    }
+    response = TestClient(app).post(
+        "/api/v1/director/plan-screenplay-coverage",
+        json={"screenplay": screenplay, "fps": 24},
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["timeline"]["total_frames"] == 96
+    assert [shot["coverage_role"] for shot in result["shots"]] == [
+        "speaker_close_up", "listener_reaction", "two_shot", "action_master"
+    ]
+    assert result["shots"][0]["director_plan"]["camera"]["shot_size"] == "MCU"
+    assert all(shot["status"] == "review_required" for shot in result["shots"])
+
+
+def test_plan_screenplay_coverage_endpoint_rejects_unfittable_selected_cuts():
+    screenplay = {
+        "screenplay_id": "short-beat",
+        "scenes": [{
+            "scene_id": "office", "characters": ["speaker", "listener"],
+            "beats": [{"type": "dialogue", "speaker": "speaker", "text": "Stop.", "duration_seconds": 0.02}],
+        }],
+    }
+    planned = TestClient(app).post(
+        "/api/v1/director/plan-screenplay", json={"screenplay": screenplay, "fps": 24}
+    )
+    assert planned.status_code == 200
+    source_id = planned.json()["plans"][0]["shot_id"]
+    response = TestClient(app).post(
+        "/api/v1/director/plan-screenplay-coverage",
+        json={
+            "screenplay": screenplay, "fps": 24,
+            "coverage_selection": {source_id: ["speaker_close_up", "listener_reaction", "two_shot"]},
+        },
+    )
+    assert response.status_code == 422

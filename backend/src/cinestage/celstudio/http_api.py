@@ -5,10 +5,11 @@ paths supplied by HTTP request bodies.
 """
 from __future__ import annotations
 from typing import Any
+from pathlib import Path
 import os
 import tempfile
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from cinestage.execution.principal import ExecutionPrincipal, require_execution_principal
@@ -24,10 +25,11 @@ from .manifest_repository import (
     CelStudioAssetManifestConflictError, CelStudioAssetManifestNotFoundError,
 )
 
-from .director_bridge import CelStudioDirectorMapping, CelStudioProjection, compile_director_to_celstudio_script
+from .director_bridge import (CelStudioDirectorMapping, CelStudioProjection, DirectorEpisodeImportRejected, compile_director_to_celstudio_script, import_director_plan_into_episode, import_director_sequence_into_episode)
 from .native import NativeCelStudioUnavailable, NativeCelStudioRenderError
 from .intelligence import build_celstudio_intelligence
 from .storage import SeriesWorkspaceNotFound
+from .render_export import NativeEpisodeExportError, render_episode_video
 
 
 router = APIRouter(prefix="/api/v1/celstudio/projects", tags=["celstudio"])
@@ -84,6 +86,31 @@ class CreateNativeEpisodeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     episode_id: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
     title: str = Field(default="", max_length=240)
+
+
+class DirectorEpisodeImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    director_plan: dict[str, Any]
+    set_name: str = Field(min_length=1, max_length=160)
+    character_by_actor: dict[str, str]
+    projection: dict[str, Any]
+    expected_revision: int = Field(ge=0)
+    default_scale: float = Field(default=1.0, gt=0)
+    look_duration: float = Field(default=0.18, gt=0, le=10)
+    expression_duration: float = Field(default=0.28, gt=0, le=10)
+
+
+class DirectorSequenceImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    director_plans: list[dict[str, Any]] = Field(min_length=1, max_length=500)
+    approved_shot_ids: list[str] = Field(min_length=1, max_length=500)
+    set_name: str = Field(min_length=1, max_length=160)
+    character_by_actor: dict[str, str]
+    projection: dict[str, Any]
+    expected_revision: int = Field(ge=0)
+    default_scale: float = Field(default=1.0, gt=0)
+    look_duration: float = Field(default=0.18, gt=0, le=10)
+    expression_duration: float = Field(default=0.28, gt=0, le=10)
 
 
 class SaveNativeEpisodeRequest(BaseModel):
@@ -207,6 +234,70 @@ def load_series_episode(series_id: str, episode_id: str, request: Request,
         raise _translate(exc) from exc
 
 
+@series_router.post("/{series_id}/episodes/{episode_id}/director-import")
+def import_director_plan_to_series_episode(
+    series_id: str, episode_id: str, payload: DirectorEpisodeImportRequest,
+    request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Commit one approved Director shot after bridge and native validation."""
+    adapter, root = _series(request, series_id, principal, write=True)
+    try:
+        mapping = CelStudioDirectorMapping(
+            set_name=payload.set_name,
+            character_by_actor=payload.character_by_actor,
+            projection=CelStudioProjection(**payload.projection),
+            default_scale=payload.default_scale,
+            look_duration=payload.look_duration,
+            expression_duration=payload.expression_duration,
+        )
+        return import_director_plan_into_episode(
+            payload.director_plan, adapter, root, episode_id, mapping,
+            expected_revision=payload.expected_revision,
+        )
+    except DirectorEpisodeImportRejected as exc:
+        detail = exc.args[0] if exc.args else str(exc)
+        if isinstance(detail, str) and "revision conflict" in detail:
+            raise HTTPException(status_code=409, detail=detail) from exc
+        raise HTTPException(status_code=422, detail=detail) from exc
+    except Exception as exc:
+        if exc.__class__.__name__ == "ScriptError":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise _translate(exc) from exc
+
+
+@series_router.post("/{series_id}/episodes/{episode_id}/director-sequence-import")
+def import_director_sequence_to_series_episode(
+    series_id: str, episode_id: str, payload: DirectorSequenceImportRequest,
+    request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Atomically commit every explicitly approved coverage shot in one revision."""
+    adapter, root = _series(request, series_id, principal, write=True)
+    try:
+        mapping = CelStudioDirectorMapping(
+            set_name=payload.set_name,
+            character_by_actor=payload.character_by_actor,
+            projection=CelStudioProjection(**payload.projection),
+            default_scale=payload.default_scale,
+            look_duration=payload.look_duration,
+            expression_duration=payload.expression_duration,
+        )
+        return import_director_sequence_into_episode(
+            payload.director_plans, payload.approved_shot_ids, adapter, root,
+            episode_id, mapping, expected_revision=payload.expected_revision,
+        )
+    except DirectorEpisodeImportRejected as exc:
+        detail = exc.args[0] if exc.args else str(exc)
+        if isinstance(detail, str) and "revision conflict" in detail:
+            raise HTTPException(status_code=409, detail=detail) from exc
+        raise HTTPException(status_code=422, detail=detail) from exc
+    except Exception as exc:
+        if exc.__class__.__name__ == "ScriptError":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise _translate(exc) from exc
+
+
 @series_router.get("/{series_id}/episodes/{episode_id}/shots/{shot_id}/frame")
 def render_series_episode_frame(
     series_id: str, episode_id: str, shot_id: str, request: Request,
@@ -220,6 +311,32 @@ def render_series_episode_frame(
     try:
         png = renderer(root, episode_id, shot_id, t, width)
         return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@series_router.post("/{series_id}/episodes/{episode_id}/export")
+def export_series_episode_video(
+    series_id: str, episode_id: str, request: Request,
+    width: int | None = None, include_audio: bool = True,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Export a complete native Episode to MP4 without requiring any AI provider."""
+    adapter, root = _series(request, series_id, principal)
+    exporter = getattr(adapter, "render_episode_video", None)
+    try:
+        result = (
+            exporter(root, episode_id, width=width, include_audio=include_audio)
+            if callable(exporter)
+            else render_episode_video(adapter, root, episode_id, width=width, include_audio=include_audio)
+        )
+        path = Path(result["file"]).resolve()
+        episode_root = (Path(root) / "episodes" / episode_id).resolve()
+        if episode_root not in path.parents or not path.is_file() or path.suffix.lower() != ".mp4":
+            raise NativeEpisodeExportError("Export produced an invalid Episode-owned file")
+        return FileResponse(path, media_type="video/mp4", filename=result["filename"],
+                            headers={"X-CineStage-Frames": str(result["frames"]),
+                                     "X-CineStage-FPS": str(result["fps"])})
     except Exception as exc:
         raise _translate(exc) from exc
 

@@ -309,3 +309,210 @@ def test_bridge_does_not_guess_surface_or_two_hand_prop_placement():
     codes = {f["code"] for f in result.findings}
     assert "celstudio.prop_surface_anchor_unsupported" in codes
     assert "celstudio.prop_owner_anchor_incomplete" in codes
+
+
+def test_director_plan_import_saves_only_after_native_validation():
+    from types import SimpleNamespace
+    from cinestage.celstudio.director_bridge import import_director_plan_into_episode
+
+    class Adapter:
+        def __init__(self):
+            self.saved = None
+        def load_episode(self, root, episode_id):
+            return {"root": "episode-root", "script": base_script(), "revision": 4}
+        def validate(self, root, script):
+            assert root == "episode-root"
+            assert script["shots"][-1]["id"] == "shot-01"
+            return []
+        def save_episode(self, root, episode_id, script, *, expected_revision):
+            self.saved = (root, episode_id, script, expected_revision)
+            return SimpleNamespace(script=script, revision=5)
+
+    adapter = Adapter()
+    result = import_director_plan_into_episode(
+        director_plan(), adapter, "series-root", "ep01", mapping(),
+        expected_revision=4,
+    )
+    assert result["saved"] is True
+    assert result["revision"] == 5
+    assert result["shot_id"] == "shot-01"
+    assert adapter.saved[0:2] == ("series-root", "ep01")
+    assert adapter.saved[3] == 4
+
+
+def test_director_plan_import_refuses_native_diagnostics_without_writing():
+    from cinestage.celstudio.director_bridge import (
+        DirectorEpisodeImportRejected, import_director_plan_into_episode,
+    )
+
+    class Adapter:
+        saved = False
+        def load_episode(self, root, episode_id):
+            return {"root": "episode-root", "script": base_script(), "revision": 4}
+        def validate(self, root, script):
+            return ["native schema error"]
+        def save_episode(self, *args, **kwargs):
+            self.saved = True
+            raise AssertionError("must not save an invalid native script")
+
+    adapter = Adapter()
+    with pytest.raises(DirectorEpisodeImportRejected, match="native CelStudio validation failed"):
+        import_director_plan_into_episode(
+            director_plan(), adapter, "series-root", "ep01", mapping(),
+            expected_revision=4,
+        )
+    assert adapter.saved is False
+
+
+def test_director_plan_import_refuses_stale_episode_revision():
+    from cinestage.celstudio.director_bridge import (
+        DirectorEpisodeImportRejected, import_director_plan_into_episode,
+    )
+
+    class Adapter:
+        def load_episode(self, root, episode_id):
+            return {"root": "episode-root", "script": base_script(), "revision": 5}
+        def validate(self, root, script):
+            return []
+        def save_episode(self, *args, **kwargs):
+            raise AssertionError("must not save a stale revision")
+
+    with pytest.raises(DirectorEpisodeImportRejected, match="revision conflict"):
+        import_director_plan_into_episode(
+            director_plan(), Adapter(), "series-root", "ep01", mapping(),
+            expected_revision=4,
+        )
+
+
+def test_bridge_maps_director_coverage_to_native_stage_camera_keys():
+    plan = director_plan()
+    plan["camera"] = {
+        "shot_size": "MCU",
+        "coverage_role": "speaker_close_up",
+        "composition": {"subject_priority": ["alice"]},
+    }
+    result = compile_director_to_celstudio_script(plan, base_script(), mapping())
+    shot = result.script["shots"][0]
+    assert shot["camera"]["x"] == [[0.0, 540.0]]
+    assert shot["camera"]["y"] == [[0.0, 430.0]]
+    assert shot["camera"]["zoom"][0][1] > 1.0
+    assert result.findings == ()
+
+
+def test_bridge_frames_two_shot_camera_around_both_characters():
+    plan = director_plan()
+    plan["camera"] = {
+        "shot_size": "MS",
+        "coverage_role": "two_shot",
+        "composition": {"subject_priority": ["alice", "bob"]},
+    }
+    result = compile_director_to_celstudio_script(plan, base_script(), mapping())
+    camera = result.script["shots"][0]["camera"]
+    assert camera["x"] == [[0.0, 640.0]]
+    assert camera["zoom"][0][1] < 1.0
+    assert result.findings == ()
+
+
+def test_sequence_import_is_atomic_and_requires_approval_for_every_shot():
+    from types import SimpleNamespace
+    from cinestage.celstudio.director_bridge import (
+        DirectorEpisodeImportRejected, import_director_sequence_into_episode,
+    )
+
+    first = director_plan()
+    first["shot_id"] = "coverage-speaker"
+    first["camera"] = {
+        "shot_size": "MCU", "coverage_role": "speaker_close_up",
+        "composition": {"subject_priority": ["alice"]},
+    }
+    second = director_plan()
+    second["shot_id"] = "coverage-two-shot"
+    second["camera"] = {
+        "shot_size": "MS", "coverage_role": "two_shot",
+        "composition": {"subject_priority": ["alice", "bob"]},
+    }
+
+    class Adapter:
+        def __init__(self):
+            self.saved = None
+            self.validations = 0
+        def load_episode(self, root, episode_id):
+            return {"root": "episode-root", "script": base_script(), "revision": 7}
+        def validate(self, root, script):
+            self.validations += 1
+            assert [shot["id"] for shot in script["shots"]] == [
+                "coverage-speaker", "coverage-two-shot"
+            ]
+            assert all("camera" in shot for shot in script["shots"])
+            return []
+        def save_episode(self, root, episode_id, script, *, expected_revision):
+            self.saved = (root, episode_id, script, expected_revision)
+            return SimpleNamespace(script=script, revision=8)
+
+    adapter = Adapter()
+    with pytest.raises(DirectorEpisodeImportRejected, match="explicitly approved"):
+        import_director_sequence_into_episode(
+            [first, second], ["coverage-speaker"], adapter, "series-root",
+            "ep01", mapping(), expected_revision=7,
+        )
+    assert adapter.saved is None
+
+    result = import_director_sequence_into_episode(
+        [first, second], ["coverage-speaker", "coverage-two-shot"], adapter,
+        "series-root", "ep01", mapping(), expected_revision=7,
+    )
+    assert result["saved"] is True
+    assert result["revision"] == 8
+    assert result["shot_ids"] == ["coverage-speaker", "coverage-two-shot"]
+    assert adapter.validations == 1
+    assert adapter.saved[3] == 7
+
+
+def test_sequence_import_refuses_partial_save_when_any_shot_has_bridge_findings():
+    from cinestage.celstudio.director_bridge import (
+        DirectorEpisodeImportRejected, import_director_sequence_into_episode,
+    )
+    first = director_plan()
+    first["shot_id"] = "valid-shot"
+    first["camera"] = {
+        "shot_size": "MCU", "composition": {"subject_priority": ["alice"]},
+    }
+    second = director_plan()
+    second["shot_id"] = "bad-shot"
+    second["camera"] = {
+        "shot_size": "MCU", "composition": {"subject_priority": ["ghost"]},
+    }
+
+    class Adapter:
+        saved = False
+        def load_episode(self, root, episode_id):
+            return {"root": "episode-root", "script": base_script(), "revision": 1}
+        def validate(self, root, script):
+            return []
+        def save_episode(self, *args, **kwargs):
+            self.saved = True
+            raise AssertionError("invalid sequence must not be saved")
+
+    adapter = Adapter()
+    with pytest.raises(DirectorEpisodeImportRejected, match="requires review"):
+        import_director_sequence_into_episode(
+            [first, second], ["valid-shot", "bad-shot"], adapter, "series-root",
+            "ep01", mapping(), expected_revision=1,
+        )
+    assert adapter.saved is False
+
+
+def test_bridge_normalizes_integral_float_fps_for_native_celstudio():
+    plan = director_plan()
+    plan["fps"] = 24.0
+    result = compile_director_to_celstudio_script(plan, base_script(), mapping())
+    assert result.script["fps"] == 24
+    assert isinstance(result.script["fps"], int)
+    assert not result.findings
+
+
+def test_bridge_rejects_fractional_fps_that_native_celstudio_cannot_represent():
+    plan = director_plan()
+    plan["fps"] = 23.976
+    result = compile_director_to_celstudio_script(plan, base_script(), mapping())
+    assert any(item["code"] == "celstudio.fps_non_integer" for item in result.findings)
