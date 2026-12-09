@@ -111,3 +111,52 @@ def test_durable_generation_isolated_by_tenant_and_project(tmp_path):
             project_id=project, idempotency_key="same-key",
         ))
     assert provider.calls == 2
+
+
+def test_store_renews_only_the_current_running_lease(tmp_path):
+    line, voice = durable_request()
+    provider = DurableFakeProvider()
+    store = SQLiteSpeechGenerationStore(tmp_path / "speech.sqlite3", lease_seconds=10)
+    request = {
+        "line": line.model_dump(mode="json"),
+        "voice": voice.model_dump(mode="json"),
+        "provider_id": provider.capabilities.provider_id,
+        "required_controls": [],
+    }
+    job = store.create_or_get(
+        tenant_id="tenant-a", project_id="project-a",
+        idempotency_key="heartbeat", request_sha256=store.request_digest(request),
+    )
+    claimed = store.claim(job["job_id"])
+    assert claimed is not None
+    assert store.renew_lease(job_id=job["job_id"], lease_token=claimed["lease_token"])
+    assert not store.renew_lease(job_id=job["job_id"], lease_token="stale-worker-token")
+
+
+def test_expired_lease_reclaim_fences_out_previous_worker(tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    line, voice = durable_request()
+    provider = DurableFakeProvider()
+    store = SQLiteSpeechGenerationStore(tmp_path / "speech.sqlite3", lease_seconds=10)
+    request = {
+        "line": line.model_dump(mode="json"),
+        "voice": voice.model_dump(mode="json"),
+        "provider_id": provider.capabilities.provider_id,
+        "required_controls": [],
+    }
+    job = store.create_or_get(
+        tenant_id="tenant-a", project_id="project-a",
+        idempotency_key="reclaim", request_sha256=store.request_digest(request),
+    )
+    first = store.claim(job["job_id"])
+    assert first is not None
+    with store._connect() as db:
+        db.execute(
+            "UPDATE speech_generation_jobs SET lease_expires_at=? WHERE job_id=?",
+            ((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(), job["job_id"]),
+        )
+    second = store.claim(job["job_id"])
+    assert second is not None
+    assert second["lease_token"] != first["lease_token"]
+    assert not store.renew_lease(job_id=job["job_id"], lease_token=first["lease_token"])
