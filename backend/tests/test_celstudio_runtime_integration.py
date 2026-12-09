@@ -37,7 +37,6 @@ def test_pinned_native_runtime_loads_compiles_and_renders_png() -> None:
     assert marker["patches"] == [
         "0001-celstudio-native-pcm-audio-engine.patch",
         "0002-celstudio-native-audio-project-store.patch",
-        "0003-celstudio-native-audio-mux.patch",
         "0004-celstudio-render-audio-integration.patch",
     ]
     assert (source_root / "celstudio" / "v2" / "audio_project.py").is_file()
