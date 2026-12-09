@@ -578,6 +578,32 @@ function App() {
       start_frame: Math.max(0, clip.start_frame + direction * projectFps),
     }]);
 
+  const applyAudioSelection = (action: "move-back" | "move-forward" | "delete" | "gain-down" | "gain-up") => {
+    if (!audioProject || selectedAudioClipIds.length === 0) return;
+    const selected = new Set(selectedAudioClipIds);
+    const operations: Array<Record<string, unknown>> = [];
+    for (const track of audioProject.tracks) for (const clip of track.clips) {
+      if (!selected.has(clip.clip_id)) continue;
+      if (action === "delete") {
+        operations.push({ type: "remove_clip", track_id: track.track_id, clip_id: clip.clip_id });
+      } else if (action === "move-back" || action === "move-forward") {
+        const direction = action === "move-back" ? -1 : 1;
+        operations.push({
+          type: "move_clip", track_id: track.track_id, clip_id: clip.clip_id,
+          start_frame: Math.max(0, clip.start_frame + direction * projectFps),
+        });
+      } else {
+        const delta = action === "gain-down" ? -1 : 1;
+        operations.push({
+          type: "set_clip", track_id: track.track_id, clip_id: clip.clip_id,
+          gain_db: Math.max(-96, Math.min(24, clip.gain_db + delta)),
+        });
+      }
+    }
+    if (operations.length) void applyAudioOperations(operations);
+    if (action === "delete") setSelectedAudioClipIds([]);
+  };
+
   const splitAudioClip = (trackId: string, clip: AudioClip) =>
     applyAudioOperations([{
       type: "split_clip", track_id: trackId, clip_id: clip.clip_id,
@@ -1057,6 +1083,15 @@ function App() {
             </div>
             {audioMediaPath && <div className="audio-imported">已匯入：<code>{audioMediaPath}</code></div>}
             {audioProject?.tracks.length ? <div className="audio-track-list">
+              <div className="audio-selection-toolbar">
+                <strong>{selectedAudioClipIds.length ? `已選取 ${selectedAudioClipIds.length} 個片段` : "未選取片段"}</strong>
+                <button className="small-button" disabled={audioBusy || !selectedAudioClipIds.length} onClick={() => applyAudioSelection("move-back")}>整組左移 1 秒</button>
+                <button className="small-button" disabled={audioBusy || !selectedAudioClipIds.length} onClick={() => applyAudioSelection("move-forward")}>整組右移 1 秒</button>
+                <button className="small-button" disabled={audioBusy || !selectedAudioClipIds.length} onClick={() => applyAudioSelection("gain-down")}>整組音量 −1 dB</button>
+                <button className="small-button" disabled={audioBusy || !selectedAudioClipIds.length} onClick={() => applyAudioSelection("gain-up")}>整組音量 +1 dB</button>
+                <button className="small-button" disabled={audioBusy || !selectedAudioClipIds.length} onClick={() => setSelectedAudioClipIds([])}>清除選取</button>
+                <button className="small-button danger-button" disabled={audioBusy || !selectedAudioClipIds.length} onClick={() => applyAudioSelection("delete")}>刪除所選</button>
+              </div>
               <div className="audio-ruler-scroll" onClick={seekFromTimelinePointer} role="presentation"><div className="audio-ruler" style={{ width: `${Math.max(2400, audioZoom * 60)}px`, backgroundImage: `repeating-linear-gradient(90deg, transparent 0, transparent ${5 * audioZoom - 1}px, #343843 ${5 * audioZoom - 1}px, #343843 ${5 * audioZoom}px)` }}>
                 <div className="audio-playhead audio-playhead-ruler" style={{ left: `${playheadSeconds * audioZoom}px` }} />
                 {Array.from({ length: 13 }, (_, index) => <span key={index} style={{ left: `${index * 5 * audioZoom}px` }}>{index * 5}s</span>)}
