@@ -114,3 +114,19 @@ across shots share one resolution result without losing their per-shot binding.
 The legacy package-level `asset_bindings` path remains supported. This is a
 provider-neutral package contract; it does not claim a live vendor upload or
 submission API has been implemented.
+
+
+## Canonical Director route packaging
+
+The new `cinestage.director.execution_package.attach_shot_manifests` helper
+attaches the ordered output of `director_sequence_to_manifests` to the selected
+compiled video route's immutable prompt package. It revalidates every typed
+manifest, requires a single project and episode, rejects duplicate shot IDs,
+requires an enabled video route, and verifies that shot durations cover the
+compiled video duration (within half a frame). The helper returns a copied
+execution plan and does not mutate the compiled input or submit a provider job.
+
+This closes the Director-sequence-to-execution-package handoff. The existing
+receipt-based authorization and job creation APIs then freeze the enriched
+execution plan, and the worker resolves shot references before calling the
+registered provider adapter.
