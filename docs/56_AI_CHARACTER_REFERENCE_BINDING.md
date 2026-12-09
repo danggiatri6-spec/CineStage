@@ -16,3 +16,23 @@ Rules:
 This is the binding seam, not yet a complete Character Bible or asset-management
 UI. A production integration must supply catalogue records from the project
 asset store and preserve its approval/version semantics.
+
+
+## Direct Asset Bible integration
+
+The new Asset Bible adapter connects the project-scoped, revisioned Character Bible
+to AI shot references. It requires an explicit mapping from screenplay/CelStudio
+actor IDs to Asset Bible entity IDs, and accepts only the active approved version.
+When continuity is locked, the version must also be locked. Only approved reference
+images belonging to that exact version are eligible.
+
+A single approved image can be selected deterministically. If several approved
+views exist, the caller must select a reference ID; the adapter does not guess
+which angle best represents the shot. The media URL must be an HTTPS URL issued
+by the configured signed provider-media resolver. It is not constructed from a
+local path or accepted as an arbitrary client-supplied URL. The reference digest
+must match the content-addressed media ID used by the media gateway.
+
+The adapter intentionally does not choose wardrobe, infer face similarity, or
+select a camera-facing view from shot size. Those are explicit creative decisions
+or future, separately validated capabilities.
