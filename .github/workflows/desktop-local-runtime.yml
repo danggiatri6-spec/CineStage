@@ -34,3 +34,11 @@ jobs:
           python -m pip install -e "backend[dev]"
       - name: Test local desktop authentication, workspace and UI hosting
         run: python -m pytest backend/tests/test_desktop_local.py -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build the production desktop UI
+        working-directory: frontend
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
