@@ -61,3 +61,30 @@ def test_rejects_invalid_fps_and_duplicate_shot_ids():
     script["scenes"][0]["beats"][1]["shot_id"] = "same"
     with pytest.raises(ScreenplayPlanningError, match="duplicate"):
         plan_screenplay(script)
+
+
+def test_generated_director_plan_compiles_through_native_celstudio_bridge():
+    from cinestage.celstudio.director_bridge import (
+        CelStudioDirectorMapping, CelStudioProjection,
+        compile_director_to_celstudio_script,
+    )
+
+    plan = plan_screenplay(screenplay())["plans"][0]
+    native_project = {
+        "schema_version": 2, "kind": "script", "id": "pilot", "fps": 24,
+        "width": 1920, "height": 1080,
+        "characters": {"alice_rig": {}, "bob_rig": {}},
+        "sets": {"kitchen_set": {}}, "props": {}, "shots": [],
+    }
+    mapping = CelStudioDirectorMapping(
+        set_name="kitchen_set",
+        character_by_actor={"alice": "alice_rig", "bob": "bob_rig"},
+        projection=CelStudioProjection(
+            pixels_per_meter=100, origin_x=640, ground_y=600,
+            screen_right_axis="x", depth_axis="z",
+        ),
+    )
+    compiled = compile_director_to_celstudio_script(plan, native_project, mapping)
+    assert not compiled.findings
+    assert compiled.script["shots"][0]["id"] == plan["shot_id"]
+    assert len(compiled.script["shots"][0]["actors"]) == 2
