@@ -174,3 +174,14 @@ def test_native_episode_action_edits_preserve_order_and_camera_actions(tmp_path)
         adapter.patch_episode_timeline(series_root,"ep-01",[
             {"type":"remove_action","shot_id":"s1","index":9}
         ],expected_revision=2)
+
+
+def test_native_adapter_explains_missing_system_runtime_dependency(monkeypatch):
+    from cinestage.celstudio import native
+
+    def broken_import(_module_name):
+        raise ImportError("libEGL.so.1: cannot open shared object file")
+
+    monkeypatch.setattr(native, "import_module", broken_import)
+    with pytest.raises(NativeCelStudioUnavailable, match="libEGL.so.1"):
+        NativeCelStudioAdapter.from_installed_runtime()
