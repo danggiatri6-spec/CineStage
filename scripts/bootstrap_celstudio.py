@@ -71,9 +71,14 @@ def prepare_patched_source(
             upstream, staging,
             ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", ".pytest_cache"),
         )
+        # A temporary repository makes git apply reliably handle both edits and
+        # newly-added files in the generated source tree. It is removed before
+        # publishing, so the active runtime remains a plain source directory.
+        run(["git", "init", "--quiet"], cwd=staging)
         for patch_file in resolved_patches:
-            run(["git", "apply", "--no-index", "--check", str(patch_file)], cwd=staging)
-            run(["git", "apply", "--no-index", str(patch_file)], cwd=staging)
+            run(["git", "apply", "--check", str(patch_file)], cwd=staging)
+            run(["git", "apply", str(patch_file)], cwd=staging)
+        shutil.rmtree(staging / ".git")
 
         (staging / MARKER).write_text(
             json.dumps(
