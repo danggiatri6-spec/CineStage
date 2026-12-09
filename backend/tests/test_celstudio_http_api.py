@@ -383,6 +383,11 @@ class FakeSeriesAdapter(FakeAdapter):
             "channels": 2,
             "bytes_received": len(payload),
         }
+    def edit_episode_audio(self, root, episode_id, operations, *, expected_revision):
+        if expected_revision != 2:
+            raise type("AudioProjectError", (ValueError,), {})("audio project revision conflict")
+        return {"audio_project": {"schema_version": 1, "tracks": [], "revision": 3},
+                "revision": 3}
     def load_episode_audio(self, root, episode_id):
         return {
             "audio_project": {
@@ -678,4 +683,39 @@ def test_series_episode_audio_waveform_requires_read_scope_and_bounds(tmp_path):
     assert denied.get(path, params={"media_path": "audio/imports/test.wav"}).status_code == 403
 
     invalid = client.get(path, params={"media_path": "audio/imports/test.wav", "buckets": 5000})
+    assert invalid.status_code == 422
+
+
+
+def test_series_episode_audio_edit_patch_uses_stable_ids_and_revision(tmp_path):
+    client = make_series_client(tmp_path)
+    path = "/api/v1/celstudio/series/demo/episodes/ep-01/audio"
+    response = client.patch(path, json={
+        "expected_revision": 2,
+        "operations": [
+            {"type": "move_clip", "track_id": "track-1",
+             "clip_id": "clip-1", "start_frame": 48}
+        ],
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["revision"] == 3
+
+    stale = client.patch(path, json={
+        "expected_revision": 1,
+        "operations": [{"type": "remove_track", "track_id": "track-1"}],
+    })
+    assert stale.status_code == 409
+
+
+def test_series_episode_audio_edit_patch_requires_write_scope_and_valid_operations(tmp_path):
+    path = "/api/v1/celstudio/series/demo/episodes/ep-01/audio"
+    reader = make_series_client(tmp_path, scopes=frozenset({"scripts:read"}))
+    denied = reader.patch(path, json={
+        "expected_revision": 2,
+        "operations": [{"type": "remove_track", "track_id": "track-1"}],
+    })
+    assert denied.status_code == 403
+
+    writer = make_series_client(tmp_path)
+    invalid = writer.patch(path, json={"expected_revision": 2, "operations": []})
     assert invalid.status_code == 422
