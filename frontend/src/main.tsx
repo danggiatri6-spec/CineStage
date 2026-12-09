@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 
@@ -337,7 +337,7 @@ function App() {
     }
   };
 
-  const finishAudioDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+  const finishAudioDrag = (event: PointerEvent<HTMLDivElement>) => {
     const drag = audioDragRef.current;
     audioDragRef.current = null;
     if (!drag) return;
@@ -799,7 +799,7 @@ function App() {
             </div>
             {audioMediaPath && <div className="audio-imported">已匯入：<code>{audioMediaPath}</code></div>}
             {audioProject?.tracks.length ? <div className="audio-track-list">
-              <div className="audio-ruler-scroll"><div className="audio-ruler" style={{ width: `${Math.max(2400, audioZoom * 60)}px` }}>
+              <div className="audio-ruler-scroll"><div className="audio-ruler" style={{ width: `${Math.max(2400, audioZoom * 60)}px`, backgroundImage: `repeating-linear-gradient(90deg, transparent 0, transparent ${5 * audioZoom - 1}px, #343843 ${5 * audioZoom - 1}px, #343843 ${5 * audioZoom}px)` }}>
                 {Array.from({ length: 13 }, (_, index) => <span key={index} style={{ left: `${index * 5 * audioZoom}px` }}>{index * 5}s</span>)}
               </div></div>
               {audioProject.tracks.map((track, trackIndex) => <article className="audio-track" key={track.track_id}>
@@ -812,7 +812,7 @@ function App() {
                   <button className="small-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "set_track", track_id: track.track_id, gain_db: Math.min(24, track.gain_db + 1) }])}>音量 ＋</button>
                   <button className="small-button danger-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "remove_track", track_id: track.track_id }])}>刪除音軌</button>
                 </div>
-                <div className="audio-lane-scroll"><div className="audio-lane" style={{ width: `${Math.max(2400, audioZoom * 60)}px` }}>
+                <div className="audio-lane-scroll"><div className="audio-lane" style={{ width: `${Math.max(2400, audioZoom * 60)}px`, backgroundImage: `repeating-linear-gradient(90deg, transparent 0, transparent ${5 * audioZoom - 1}px, #292d36 ${5 * audioZoom - 1}px, #292d36 ${5 * audioZoom}px)` }}>
                 {track.clips.map((clip) => {
                   const waveform = audioWaveforms[clip.clip_id];
                   const sourceEnd = clip.source_out_sample ?? waveform?.total_samples ?? (clip.source_in_sample + 48000);
