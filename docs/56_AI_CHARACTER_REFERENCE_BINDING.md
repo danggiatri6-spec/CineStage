@@ -36,3 +36,13 @@ must match the content-addressed media ID used by the media gateway.
 The adapter intentionally does not choose wardrobe, infer face similarity, or
 select a camera-facing view from shot size. Those are explicit creative decisions
 or future, separately validated capabilities.
+
+
+## Approved reference integrity
+
+An approved Asset Bible reference image must now carry a valid lowercase
+64-character SHA-256 digest. Unapproved references may remain pending without a
+digest, but any supplied digest must still be well-formed. This prevents an
+approved reference from entering a generation-ready snapshot with identity
+metadata but no content-integrity anchor. The media gateway must still verify
+the actual bytes against this digest when resolving the reference for a provider.
