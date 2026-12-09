@@ -162,3 +162,81 @@ class PerformanceTrack:
     def active_acting_cues(self, frame: int) -> tuple[ActingCue, ...]:
         _require_int("frame", frame)
         return tuple(item for item in self.acting if item.start_frame <= frame < item.end_frame)
+
+
+# Canonical mouth-shape presets for phoneme aligners. Labels are explicit viseme
+# classes, not inferred from raw phoneme spelling; upstream aligners must assign
+# the viseme label before this renderer-neutral conversion.
+_VISEME_MOUTH: dict[str, tuple[float, float, float]] = {
+    "SIL": (0.0, 1.0, 0.0),
+    "REST": (0.0, 1.0, 0.0),
+    "MBP": (0.0, 1.0, 0.0),
+    "FV": (0.18, 0.62, 0.10),
+    "TH": (0.28, 0.55, 0.08),
+    "DD": (0.24, 0.78, 0.05),
+    "KG": (0.38, 0.72, 0.10),
+    "CH": (0.32, 0.58, 0.18),
+    "SS": (0.16, 0.58, 0.04),
+    "NN": (0.22, 0.82, 0.05),
+    "RR": (0.35, 0.72, 0.42),
+    "AA": (0.95, 0.52, 0.05),
+    "AE": (0.78, 0.62, 0.04),
+    "AH": (0.72, 0.65, 0.08),
+    "EH": (0.52, 0.76, 0.04),
+    "IY": (0.32, 0.92, 0.02),
+    "IH": (0.38, 0.88, 0.03),
+    "OW": (0.62, 0.62, 0.68),
+    "OH": (0.56, 0.68, 0.78),
+    "UW": (0.42, 0.72, 0.90),
+    "UH": (0.45, 0.72, 0.72),
+}
+
+
+def phoneme_viseme_keyframes(
+    track: PerformanceTrack,
+    *,
+    duration_frames: int,
+) -> tuple[VisemeKeyframe, ...]:
+    """Build a deterministic mouth curve from already-aligned phoneme/viseme events.
+
+    Phoneme timing is sample-clock based. Each event's explicit viseme label is
+    converted to a calibrated three-channel mouth preset; raw phoneme labels are
+    retained for audit but are never guessed into a mouth shape here.
+    """
+    if not isinstance(track, PerformanceTrack):
+        raise TypeError("track must be a PerformanceTrack")
+    _require_int("duration_frames", duration_frames)
+    if not track.phonemes:
+        return ()
+    if duration_frames <= 0:
+        raise ValueError("duration_frames must be positive when phonemes are present")
+
+    shot_end_sample = track.frame_to_sample(duration_frames)
+    if any(event.end_sample > shot_end_sample for event in track.phonemes):
+        raise ValueError("phoneme event lies beyond the shot duration")
+
+    frames: dict[int, VisemeKeyframe] = {}
+    neutral = VisemeKeyframe(0, 0.0, 1.0, 0.0)
+    first_start = track.sample_to_frame(track.phonemes[0].start_sample)
+    if first_start > 0:
+        frames[0] = neutral
+
+    for index, event in enumerate(track.phonemes):
+        label = event.viseme.strip().upper()
+        try:
+            mouth = _VISEME_MOUTH[label]
+        except KeyError as exc:
+            raise ValueError(f"unsupported viseme label: {event.viseme}") from exc
+        start_frame = track.sample_to_frame(event.start_sample)
+        end_frame = track.sample_to_frame(event.end_sample)
+        if start_frame >= duration_frames:
+            raise ValueError("phoneme event starts at or beyond the shot end")
+        end_frame = min(duration_frames, max(start_frame + 1, end_frame))
+        frames[start_frame] = VisemeKeyframe(start_frame, *mouth)
+
+        next_event = track.phonemes[index + 1] if index + 1 < len(track.phonemes) else None
+        has_silence_gap = next_event is None or next_event.start_sample > event.end_sample
+        if has_silence_gap and end_frame < duration_frames:
+            frames[end_frame] = VisemeKeyframe(end_frame, 0.0, 1.0, 0.0)
+
+    return tuple(frames[key] for key in sorted(frames))
