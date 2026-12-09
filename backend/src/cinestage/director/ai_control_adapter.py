@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from pydantic import ValidationError
 from cinestage.execution.control_manifest import CameraIntent, MotionIntent, ReferenceAsset, ShotControlManifest
+from cinestage.execution.continuity import validate_shot_continuity
 
 class AIControlAdapterError(ValueError):
     """A Director shot cannot be represented without guessing."""
@@ -170,4 +171,9 @@ def director_sequence_to_manifests(
         prev_id = manifests[i-1].shot_id if i and manifest.continuity_group and manifests[i-1].continuity_group == manifest.continuity_group else None
         next_id = manifests[i+1].shot_id if i+1 < len(manifests) and manifest.continuity_group and manifests[i+1].continuity_group == manifest.continuity_group else None
         linked.append(manifest.model_copy(update={"continuity_previous_shot_id":prev_id,"continuity_next_shot_id":next_id}))
-    return tuple(linked)
+    result = tuple(linked)
+    try:
+        validate_shot_continuity(result)
+    except ValueError as exc:
+        raise AIControlAdapterError(f"shot continuity validation failed: {exc}") from exc
+    return result
