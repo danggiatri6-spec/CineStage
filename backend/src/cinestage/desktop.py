@@ -56,6 +56,13 @@ def create_desktop_app(
     configure_celstudio_series(app, {series_id: series_root}, adapter=adapter)
     app.state.execution_authenticator = DesktopTokenAuthenticator(token, series_id)
     app.state.desktop_local = True
+    app.state.desktop_series_id = series_id
+
+    @app.get("/api/v1/desktop/config", include_in_schema=False)
+    def desktop_config():
+        # This reveals only the configured logical Series ID, never its filesystem path or token.
+        return {"series_id": series_id}
+
     if frontend_dist is not None:
         frontend_path = Path(frontend_dist).expanduser().resolve()
         if not frontend_path.is_dir() or not (frontend_path / "index.html").is_file():
