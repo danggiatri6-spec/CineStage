@@ -47,6 +47,8 @@ type GenerationSnapshot = { snapshot: { snapshot_id: string; assets: Array<{ ent
 function App() {
   const [seriesId, setSeriesId] = useState("");
   const [episodeId, setEpisodeId] = useState("");
+  const [newEpisodeId, setNewEpisodeId] = useState("episode-01");
+  const [newEpisodeTitle, setNewEpisodeTitle] = useState("");
   const [token, setToken] = useState("");
   const [timeline, setTimeline] = useState<Timeline | null>(null);
   const [audioProject, setAudioProject] = useState<AudioProject | null>(null);
@@ -290,7 +292,7 @@ function App() {
     }
   };
 
-  const loadWorkspace = async () => {
+  const loadWorkspace = async (requestedEpisodeId?: string) => {
     if (!seriesId.trim()) {
       setError("請輸入 Series ID。");
       return;
@@ -300,7 +302,7 @@ function App() {
     setFrameUrl("");
     try {
       const base = `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}`;
-      let targetEpisodeId = episodeId.trim();
+      let targetEpisodeId = (requestedEpisodeId ?? episodeId).trim();
       if (!targetEpisodeId) {
         const episodesResponse = await request(`${base}/episodes`);
         const episodesPayload = await episodesResponse.json() as { episodes?: Array<{ id?: string }> };
@@ -335,6 +337,30 @@ function App() {
       setConnected(false);
       setError(err instanceof Error ? err.message : "載入失敗");
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const createEpisode = async () => {
+    if (!seriesId.trim() || !newEpisodeId.trim()) {
+      setError("請先確認 Series ID，並輸入新 Episode ID。");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const base = `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}`;
+      const response = await request(`${base}/episodes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ episode_id: newEpisodeId.trim(), title: newEpisodeTitle.trim() }),
+      });
+      if (response.status !== 201) throw new Error("Episode 建立失敗。");
+      setEpisodeId(newEpisodeId.trim());
+      setBusy(false);
+      await loadWorkspace(newEpisodeId.trim());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "建立 Episode 失敗");
       setBusy(false);
     }
   };
@@ -968,6 +994,11 @@ function App() {
               <label>Episode ID<input value={episodeId} onChange={(e) => setEpisodeId(e.target.value)} placeholder="留空時自動載入第一個 Episode" /></label>
               <label className="token-field">Access token<input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="由你的登入系統提供；不會儲存" autoComplete="off" /></label>
               <button className="primary-button" onClick={() => void loadWorkspace()} disabled={busy}>{busy ? "載入中…" : "載入 Episode ↗"}</button>
+            </div>
+            <div className="connection-fields episode-create-fields">
+              <label>新 Episode ID<input value={newEpisodeId} onChange={(e) => setNewEpisodeId(e.target.value)} placeholder="episode-01" /></label>
+              <label>Episode 名稱<input value={newEpisodeTitle} onChange={(e) => setNewEpisodeTitle(e.target.value)} placeholder="第一集" /></label>
+              <button className="small-button" onClick={() => void createEpisode()} disabled={busy || !seriesId.trim()}>＋ 建立 Episode</button>
             </div>
             {error && <div className="error-banner" role="alert">{error}</div>}
           </section>
