@@ -43,3 +43,43 @@ class CloudWorkspaceStore(Protocol):
                           workspace: Path) -> None:
         """Remove only this job's temporary workspace; never project source assets."""
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class WorkspaceFile:
+    """One immutable file entry in a workspace snapshot manifest."""
+    relative_path: str
+    size_bytes: int
+    sha256: str
+
+
+def validate_workspace_manifest(entries: tuple[WorkspaceFile, ...] | list[WorkspaceFile]) -> tuple[WorkspaceFile, ...]:
+    """Validate and canonicalize file entries before materialization or publish.
+
+    Paths are portable POSIX-relative names. Reject traversal, absolute paths,
+    Windows separators, duplicate names, invalid sizes and non-SHA256 digests.
+    Storage adapters must still enforce filesystem containment while extracting.
+    """
+    import re
+
+    if not isinstance(entries, (tuple, list)):
+        raise TypeError("workspace manifest entries must be a list or tuple")
+    seen: set[str] = set()
+    normalized: list[WorkspaceFile] = []
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, WorkspaceFile):
+            raise TypeError(f"workspace manifest entry {index} must be WorkspaceFile")
+        path = entry.relative_path
+        if (not isinstance(path, str) or not path or path.startswith("/")
+                or "\\\\" in path or "\\x00" in path
+                or any(part in ("", ".", "..") for part in path.split("/"))):
+            raise ValueError(f"workspace manifest entry {index} has an unsafe relative path")
+        if path in seen:
+            raise ValueError(f"duplicate workspace path: {path}")
+        seen.add(path)
+        if not isinstance(entry.size_bytes, int) or isinstance(entry.size_bytes, bool) or entry.size_bytes < 0:
+            raise ValueError(f"workspace manifest entry {index} has an invalid size")
+        if not isinstance(entry.sha256, str) or re.fullmatch(r"[a-f0-9]{64}", entry.sha256) is None:
+            raise ValueError(f"workspace manifest entry {index} has an invalid SHA-256 digest")
+        normalized.append(entry)
+    return tuple(sorted(normalized, key=lambda item: item.relative_path))
