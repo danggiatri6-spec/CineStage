@@ -7,8 +7,8 @@ transactional database; this module does not pretend local SQLite is distributed
 from __future__ import annotations
 
 import hashlib
-from contextlib import closing
 import json
+from contextlib import closing
 import sqlite3
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -104,7 +104,7 @@ class SQLiteSpeechGenerationStore:
         now = datetime.now(timezone.utc)
         token = str(uuid.uuid4())
         expires = (now + timedelta(seconds=self.lease_seconds)).isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM speech_generation_jobs WHERE job_id=?", (job_id,)).fetchone()
             if row is None or row["status"] in {"succeeded", "failed"}:
@@ -143,7 +143,7 @@ class SQLiteSpeechGenerationStore:
     def complete(self, *, job_id: str, lease_token: str, take: SpeechTake) -> dict[str, Any]:
         now = datetime.now(timezone.utc).isoformat()
         payload = take.model_dump_json()
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             cursor = db.execute(
                 """UPDATE speech_generation_jobs SET status='succeeded', take_json=?,
@@ -160,7 +160,7 @@ class SQLiteSpeechGenerationStore:
 
     def fail(self, *, job_id: str, lease_token: str, error: str) -> dict[str, Any]:
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             cursor = db.execute(
                 """UPDATE speech_generation_jobs SET status='failed', error=?,
@@ -176,7 +176,7 @@ class SQLiteSpeechGenerationStore:
             return dict(row)
 
     def get(self, job_id: str) -> dict[str, Any] | None:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             row = db.execute("SELECT * FROM speech_generation_jobs WHERE job_id=?", (job_id,)).fetchone()
             return dict(row) if row else None
 
