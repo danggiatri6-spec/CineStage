@@ -116,3 +116,106 @@ def test_rejects_non_https_provider_media_urls():
 def test_rejects_unapproved_reference_selection():
     with pytest.raises(ValueError, match="not approved"):
         _resolve(_bible(), selected_reference_by_actor={"actor-hero": "c" * 64})
+
+
+
+def _continuity_bible(*, wardrobe_relationship=True, approved=True, locked=True, extra_reference=False):
+    from cinestage.assets.bible import AssetRelationship, AssetRelationshipKind
+
+    def record(asset_id, entity_id, kind, version_id, digest):
+        refs = [AssetReferenceImage(
+            reference_id=digest,
+            asset_version_id=version_id,
+            role=ReferenceRole.DETAIL,
+            content_sha256=digest,
+            approved=True,
+        )]
+        if extra_reference:
+            other = ("c" if digest[0] == "d" else "d") * 64
+            refs.append(AssetReferenceImage(
+                reference_id=other, asset_version_id=version_id,
+                role=ReferenceRole.FRONT, content_sha256=other, approved=True,
+            ))
+        return AssetRecord(
+            asset_id=asset_id, entity_id=entity_id, kind=kind,
+            canonical_name=entity_id.title(),
+            locks=AssetLock(continuity=True),
+            versions=(AssetVersion(
+                version_id=version_id, version_number=1,
+                approved=approved, locked=locked, reference_images=tuple(refs),
+            ),),
+            active_version_id=version_id,
+        )
+
+    assets = (
+        record("scene-asset", "scene-entity", AssetKind.ENVIRONMENT, "scene-v1", "d" * 64),
+        record("coat-asset", "coat-entity", AssetKind.WARDROBE, "coat-v1", "e" * 64),
+        record("cup-asset", "cup-entity", AssetKind.PROP, "cup-v1", "f" * 64),
+        record("hero-asset", "hero-entity", AssetKind.CHARACTER, "hero-v1", "a" * 64),
+    )
+    relationships = (
+        AssetRelationship(
+            relationship_id="wears-hero-coat",
+            source_entity_id="hero-entity",
+            target_entity_id="coat-entity",
+            kind=AssetRelationshipKind.WEARS,
+        ),
+    ) if wardrobe_relationship else ()
+    return AssetBible(project_id="p1", bible_id="b2", assets=assets, relationships=relationships)
+
+
+def test_resolves_approved_scene_wardrobe_and_prop_assets_with_explicit_wearer():
+    from cinestage.execution.character_references import build_scene_wardrobe_prop_references_from_bible
+
+    bible = _continuity_bible()
+    refs = build_scene_wardrobe_prop_references_from_bible(
+        ["scene-entity", "coat-entity", "cup-entity"],
+        bible,
+        media_uri_by_reference_id={
+            "d" * 64: "https://media.example.test/scene",
+            "e" * 64: "https://media.example.test/coat",
+            "f" * 64: "https://media.example.test/cup",
+        },
+        actor_entity_by_actor={"actor-hero": "hero-entity"},
+        wardrobe_actor_by_entity={"coat-entity": "actor-hero"},
+    )
+    assert [item.role for item in refs] == ["scene", "wardrobe", "prop"]
+    assert refs[1].actor_id == "actor-hero"
+    assert refs[0].version_id == "scene-v1"
+
+
+def test_wardrobe_requires_explicit_actor_and_bible_wears_relationship():
+    from cinestage.execution.character_references import build_scene_wardrobe_prop_references_from_bible
+
+    bible = _continuity_bible()
+    args = dict(
+        entity_ids=["coat-entity"], bible=bible,
+        media_uri_by_reference_id={"e" * 64: "https://media.example.test/coat"},
+    )
+    with pytest.raises(ValueError, match="explicit actor assignment"):
+        build_scene_wardrobe_prop_references_from_bible(**args)
+    with pytest.raises(ValueError, match="no WEARS relationship"):
+        build_scene_wardrobe_prop_references_from_bible(
+            **{**args, "actor_entity_by_actor": {"actor-hero": "hero-entity"},
+               "wardrobe_actor_by_entity": {"coat-entity": "actor-hero"}},
+            bible=_continuity_bible(wardrobe_relationship=False),
+        )
+
+
+def test_scene_wardrobe_prop_reference_selection_and_approval_fail_closed():
+    from cinestage.execution.character_references import build_scene_wardrobe_prop_references_from_bible
+
+    bible = _continuity_bible(extra_reference=True)
+    with pytest.raises(ValueError, match="select one explicitly"):
+        build_scene_wardrobe_prop_references_from_bible(
+            ["scene-entity"], bible,
+            media_uri_by_reference_id={
+                "d" * 64: "https://media.example.test/scene",
+                "c" * 64: "https://media.example.test/scene-alt",
+            },
+        )
+    with pytest.raises(ValueError, match="not locked"):
+        build_scene_wardrobe_prop_references_from_bible(
+            ["scene-entity"], _continuity_bible(locked=False),
+            media_uri_by_reference_id={"d" * 64: "https://media.example.test/scene"},
+        )
