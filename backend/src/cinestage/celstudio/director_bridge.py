@@ -125,6 +125,13 @@ def compile_director_to_celstudio_script(
     fps = float(plan["fps"])
     if duration <= 0 or fps <= 0:
         raise ValueError("DirectorPlan duration_seconds and fps must be positive")
+    if not math.isclose(fps, round(fps), rel_tol=0.0, abs_tol=1e-9):
+        findings.append({
+            "code": "celstudio.fps_non_integer",
+            "severity": "requires_director_review",
+            "path": "fps",
+            "message": "Pinned CelStudio project format requires an integer frame rate; fractional FPS cannot be imported.",
+        })
 
     blocking = _blocking_index(plan)
     actor_specs = []
@@ -590,7 +597,7 @@ def compile_director_to_celstudio_script(
             })
 
     script["shots"].append(shot)
-    script["fps"] = fps
+    script["fps"] = int(round(fps)) if math.isclose(fps, round(fps), rel_tol=0.0, abs_tol=1e-9) else fps
     return DirectorBridgeResult(script=script, findings=tuple(findings))
 
 
