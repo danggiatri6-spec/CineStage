@@ -1071,6 +1071,7 @@ function App() {
                   const clipLeft = (clip.start_frame / projectFps) * audioZoom;
                   return <div className="audio-clip" key={clip.clip_id}
                     style={{ left: `${clipLeft}px`, width: `${clipWidth}px` }}
+                    onClick={(event) => event.stopPropagation()}
                     onPointerDown={(event) => {
                       if ((event.target as HTMLElement).closest("button")) return;
                       const trimHandle = (event.target as HTMLElement).closest<HTMLElement>("[data-audio-trim]");
