@@ -99,3 +99,13 @@ def test_desktop_authenticator_rejects_non_ascii_header_without_server_error():
         "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 8000),
     })
     assert authenticator.authenticate(request) is None
+
+
+def test_desktop_bootstrap_config_exposes_series_id_but_not_local_paths_or_token(tmp_path):
+    root = make_series(tmp_path)
+    app = create_desktop_app(root, "local-series", TOKEN, adapter=FakeAdapter())
+    response = TestClient(app).get("/api/v1/desktop/config")
+    assert response.status_code == 200
+    assert response.json() == {"series_id": "local-series"}
+    assert str(root) not in response.text
+    assert TOKEN not in response.text
