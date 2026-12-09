@@ -369,6 +369,57 @@ class NativeCelStudioAdapter:
         path = self._episode_root(root, episode_id)
         return self.save(path, script, expected_revision=expected_revision)
 
+    def load_episode_audio(self, root, episode_id):
+        """Load the versioned native AudioProject for one trusted Series Episode."""
+        import json
+        from fractions import Fraction
+
+        path = self._episode_root(root, episode_id)
+        try:
+            audio_project = import_module("celstudio.v2.audio_project")
+        except ImportError as exc:
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no native audio project module") from exc
+        target = path / "audio.json"
+        if not target.is_file():
+            script = self.load_episode(root, episode_id)["script"]
+            try:
+                fps = Fraction(str(script.get("fps", 24))).limit_denominator(100000)
+            except (ValueError, ZeroDivisionError):
+                fps = Fraction(24, 1)
+            return {
+                "audio_project": {
+                    "schema_version": 1,
+                    "fps_num": fps.numerator,
+                    "fps_den": fps.denominator,
+                    "sample_rate": 48000,
+                    "channels": 2,
+                    "tracks": [],
+                },
+                "revision": 0,
+            }
+        stored = audio_project.load_project(path)
+        data = json.loads(target.read_text(encoding="utf-8"))
+        return {"audio_project": data, "revision": stored.revision}
+
+    def save_episode_audio(self, root, episode_id, audio_data, *, expected_revision):
+        """Persist an Episode AudioProject using its own optimistic revision stream."""
+        if not isinstance(audio_data, dict):
+            raise TypeError("native audio project must be an object")
+        if "revision" in audio_data:
+            raise ValueError("audio project revision is server-managed")
+        if not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 0:
+            raise ValueError("expected_revision must be a non-negative integer")
+        path = self._episode_root(root, episode_id)
+        try:
+            audio_project = import_module("celstudio.v2.audio_project")
+        except ImportError as exc:
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no native audio project module") from exc
+        timeline = audio_project._timeline_from_data(path, audio_data)
+        saved = audio_project.save_project(path, timeline, expected_revision=expected_revision)
+        import json
+        persisted = json.loads((path / "audio.json").read_text(encoding="utf-8"))
+        return {"audio_project": persisted, "revision": saved.revision}
+
     def create_episode(self, root, episode_id, title=""):
         path = self._series_root(root)
         creator = getattr(self._project, "create_episode", None)
