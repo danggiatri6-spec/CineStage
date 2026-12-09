@@ -21,6 +21,12 @@ class ReferenceAsset(ControlModel):
     uri: str = Field(min_length=1)
     actor_id: str | None = None
 
+    @model_validator(mode="after")
+    def require_character_actor_binding(self):
+        if self.role == "character" and not (self.actor_id and self.actor_id.strip()):
+            raise ValueError("character references must identify their actor_id")
+        return self
+
 
 class CameraIntent(ControlModel):
     shot_size: Literal["extreme_wide", "wide", "medium", "close_up", "extreme_close_up"] | None = None
