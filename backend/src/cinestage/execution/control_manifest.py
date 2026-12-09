@@ -1,0 +1,60 @@
+"""Vendor-neutral shot control manifest for AI video generation.
+
+The manifest describes creative intent. Provider adapters must validate every
+requested input against declared capabilities before submission; unsupported
+controls are never silently dropped or represented as guaranteed model features.
+"""
+from __future__ import annotations
+
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class ControlModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ReferenceAsset(ControlModel):
+    asset_id: str = Field(min_length=1)
+    role: Literal["character", "scene", "wardrobe", "prop", "style", "first_frame", "last_frame"]
+    content_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    uri: str = Field(min_length=1)
+    actor_id: str | None = None
+
+
+class CameraIntent(ControlModel):
+    shot_size: Literal["extreme_wide", "wide", "medium", "close_up", "extreme_close_up"] | None = None
+    movement: Literal["static", "pan", "tilt", "dolly", "tracking", "handheld", "crane"] | None = None
+    lens_mm: float | None = Field(default=None, gt=0, le=500)
+    frame_rate: float = Field(default=24, gt=0, le=120)
+    aspect_ratio: str = "16:9"
+
+
+class MotionIntent(ControlModel):
+    source_asset_id: str | None = None
+    description: str | None = None
+    strength: float = Field(default=1.0, ge=0, le=1)
+
+
+class ShotControlManifest(ControlModel):
+    schema_version: Literal[1] = 1
+    project_id: str = Field(min_length=1)
+    episode_id: str = Field(min_length=1)
+    shot_id: str = Field(min_length=1)
+    duration_seconds: float = Field(gt=0, le=60)
+    prompt: str = Field(min_length=1)
+    negative_prompt: str = ""
+    references: tuple[ReferenceAsset, ...] = ()
+    camera: CameraIntent = CameraIntent()
+    motion: MotionIntent = MotionIntent()
+    continuity_group: str | None = None
+    required_controls: frozenset[str] = frozenset()
+
+    @model_validator(mode="after")
+    def validate_unique_assets(self):
+        ids = [asset.asset_id for asset in self.references]
+        if len(ids) != len(set(ids)):
+            raise ValueError("reference asset IDs must be unique")
+        if self.motion.source_asset_id and self.motion.source_asset_id not in ids:
+            raise ValueError("motion source asset must be included in references")
+        return self
