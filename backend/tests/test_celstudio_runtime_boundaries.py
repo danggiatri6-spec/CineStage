@@ -3,9 +3,11 @@ from pathlib import Path
 import pytest
 
 from cinestage.celstudio.storage import (
-    LocalSeriesWorkspaceProvider, SeriesWorkspaceNotFound, SeriesWorkspaceProvider,
+    LocalSeriesWorkspaceProvider, TenantScopedSeriesWorkspaceProvider,
+    SeriesWorkspaceNotFound, SeriesWorkspaceProvider,
 )
 from cinestage.celstudio.runtime import require_engine_runtime
+from cinestage.execution.principal import ExecutionPrincipal
 
 
 def make_series(root: Path):
@@ -57,3 +59,59 @@ def test_engine_runtime_contract_accepts_native_adapter_shape():
         def action_catalogue(self): return {}
 
     assert require_engine_runtime(Runtime()) is not None
+
+
+
+def test_tenant_scoped_provider_resolves_only_authenticated_tenant_and_project(tmp_path):
+    tenant_a = make_series(tmp_path / "tenant-a" / "project-1")
+    tenant_b = make_series(tmp_path / "tenant-b" / "project-1")
+    provider = TenantScopedSeriesWorkspaceProvider(tmp_path)
+    principal_a = ExecutionPrincipal(
+        user_id="user-a", tenant_id="tenant-a", project_id="project-1",
+        scopes=frozenset({"scripts:read"}),
+    )
+    principal_b = ExecutionPrincipal(
+        user_id="user-b", tenant_id="tenant-b", project_id="project-1",
+        scopes=frozenset({"scripts:read"}),
+    )
+    assert provider.resolve_principal_series(principal_a) == tenant_a.resolve()
+    assert provider.resolve_principal_series(principal_b) == tenant_b.resolve()
+    assert provider.resolve_principal_series(principal_a) != provider.resolve_principal_series(principal_b)
+
+
+def test_tenant_scoped_provider_fails_closed_for_missing_or_unsafe_scope(tmp_path):
+    provider = TenantScopedSeriesWorkspaceProvider(tmp_path)
+    missing = ExecutionPrincipal(
+        user_id="user", tenant_id="tenant", project_id="missing",
+        scopes=frozenset({"scripts:read"}),
+    )
+    traversal = ExecutionPrincipal(
+        user_id="user", tenant_id="../outside", project_id="project",
+        scopes=frozenset({"scripts:read"}),
+    )
+    with pytest.raises(SeriesWorkspaceNotFound):
+        provider.resolve_principal_series(missing)
+    with pytest.raises(SeriesWorkspaceNotFound):
+        provider.resolve_principal_series(traversal)
+
+
+def test_tenant_scoped_provider_rejects_symlink_escape(tmp_path):
+    root = tmp_path / "workspaces"
+    root.mkdir()
+    outside = make_series(tmp_path / "outside")
+    tenant_root = root / "tenant"
+    tenant_root.mkdir()
+    (tenant_root / "project").symlink_to(outside, target_is_directory=True)
+    provider = TenantScopedSeriesWorkspaceProvider(root)
+    principal = ExecutionPrincipal(
+        user_id="user", tenant_id="tenant", project_id="project",
+        scopes=frozenset({"scripts:read"}),
+    )
+    with pytest.raises(SeriesWorkspaceNotFound):
+        provider.resolve_principal_series(principal)
+
+
+def test_tenant_scoped_provider_requires_principal_for_resolution(tmp_path):
+    provider = TenantScopedSeriesWorkspaceProvider(tmp_path)
+    with pytest.raises(SeriesWorkspaceNotFound, match="Tenant identity"):
+        provider.resolve_series("project")
