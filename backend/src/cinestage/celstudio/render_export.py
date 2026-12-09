@@ -38,8 +38,12 @@ def render_episode_video(adapter, series_root, episode_id: str, *, width: int | 
     stage_module = getattr(adapter, "_stage", None)
     if stage_module is None or not callable(getattr(stage_module, "Stage", None)):
         raise NativeEpisodeExportError("CelStudio Stage renderer is not installed")
+    # Episode film assets are rooted at the shared Series library, not
+    # inside episodes/<id>. CelStudio's compiler stores character/set/asset
+    # paths relative to that shared root.
+    asset_root = Path(series_root).expanduser().resolve()
     try:
-        stage = stage_module.Stage(film, episode_root, width=width)
+        stage = stage_module.Stage(film, asset_root, width=width)
     except Exception as exc:
         raise NativeEpisodeExportError(f"Could not initialize CelStudio Stage: {exc}") from exc
 
