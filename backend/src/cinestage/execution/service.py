@@ -143,6 +143,25 @@ class ExecutionService:
         task_refs = set(package.get("task_parameters", {}).get("reference_images") or [])
         if supplied_refs != task_refs:
             raise ExecutionRejectedError("prompt reference list differs from its immutable asset bindings")
+        # Shot-specific controls are independently pinned to the authoritative
+        # Asset Bible snapshot; a client cannot inject a foreign asset/version/hash.
+        by_asset_id = {asset.asset_id: asset for asset in authoritative.assets}
+        expected_types = {
+            "character": "character", "scene": "environment",
+            "wardrobe": "wardrobe", "prop": "prop",
+        }
+        for manifest in self._shot_manifests(package):
+            for reference in manifest.get("references", ()):
+                asset = by_asset_id.get(reference.get("asset_id"))
+                if asset is None:
+                    raise ExecutionRejectedError("shot reference asset is absent from the authoritative Asset Bible")
+                expected_type = expected_types.get(reference.get("role"))
+                if expected_type is not None and asset.asset_type != expected_type:
+                    raise ExecutionRejectedError("shot reference role does not match its authoritative Asset Bible asset")
+                if reference.get("version_id") != asset.version_id:
+                    raise ExecutionRejectedError("shot reference version differs from the authoritative Asset Bible")
+                if reference.get("content_sha256") not in asset.reference_images:
+                    raise ExecutionRejectedError("shot reference hash is not an approved reference in the authoritative Asset Bible")
 
     def _resolve_provider_media(self, job: ExecutionJob) -> dict[str, Any]:
         package = dict(job.input_snapshot["prompt_package"])
@@ -159,7 +178,7 @@ class ExecutionService:
             raise ExecutionRejectedError("asset snapshot identity/hash is missing from the immutable job")
         if context.get("tenant_id") != job.tenant_id or context.get("project_id") != job.project_id:
             raise ExecutionRejectedError("asset media context does not match the job tenant/project")
-        resolved = []
+        resolved_by_id: dict[str, dict[str, Any]] = {}
         now = datetime.now(timezone.utc)
         for reference_id in reference_ids:
             media = self.media_resolver.resolve(
@@ -177,15 +196,29 @@ class ExecutionService:
                 raise ExecutionRejectedError("provider media resolver returned an unsupported image MIME type")
             if len(media.content_sha256) != 64 or any(ch not in "0123456789abcdef" for ch in media.content_sha256.lower()):
                 raise ExecutionRejectedError("provider media resolver returned an invalid SHA-256 digest")
+            if media.content_sha256 != reference_id:
+                raise ExecutionRejectedError("provider media content hash does not match the pinned reference ID")
             expiry = media.expires_at
             if expiry.tzinfo is None or expiry <= now:
                 raise ExecutionRejectedError("provider media URL is expired or has no timezone")
-            resolved.append({
+            resolved_by_id[reference_id] = {
                 "reference_id": reference_id, "uri": media.uri,
                 "mime_type": media.mime_type, "content_sha256": media.content_sha256,
                 "expires_at": expiry.isoformat(),
-            })
-        package["resolved_media"] = resolved
+            }
+        package["resolved_media"] = list(resolved_by_id.values())
+        # Preserve canonical per-shot intent while attaching fresh, signed media
+        # URLs to the exact references each shot uses. Shared references resolve once.
+        shot_manifests = []
+        for manifest in self._shot_manifests(package):
+            item = dict(manifest)
+            item["resolved_references"] = [
+                {**reference, "provider_media": resolved_by_id[reference["content_sha256"]]}
+                for reference in manifest.get("references", ())
+            ]
+            shot_manifests.append(item)
+        if shot_manifests:
+            package["shot_control_manifests"] = shot_manifests
         return package
 
     def create_job(self, execution_plan: dict[str, Any], *, route: str, idempotency_key: str,
