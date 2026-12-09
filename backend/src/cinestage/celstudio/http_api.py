@@ -313,6 +313,25 @@ async def import_series_episode_audio_media(
             os.unlink(temporary)
 
 
+@series_router.get("/{series_id}/episodes/{episode_id}/audio/waveform")
+def get_series_episode_audio_waveform(
+    series_id: str, episode_id: str, request: Request,
+    media_path: str, buckets: int = 1000,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Return bounded native waveform peak data for an Episode-owned audio asset."""
+    adapter, root = _series(request, series_id, principal)
+    reader = getattr(adapter, "episode_audio_waveform", None)
+    if not callable(reader):
+        raise HTTPException(status_code=503, detail="Configured CelStudio adapter has no native waveform API")
+    if not 1 <= buckets <= 4096:
+        raise HTTPException(status_code=422, detail="buckets must be between 1 and 4096")
+    try:
+        return reader(root, episode_id, media_path, buckets=buckets)
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
 @series_router.get("/{series_id}/episodes/{episode_id}/audio")
 def load_series_episode_audio(
     series_id: str, episode_id: str, request: Request,
