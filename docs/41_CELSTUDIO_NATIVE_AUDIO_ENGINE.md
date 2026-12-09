@@ -269,3 +269,5 @@ Acceptance: regeneration of one cue does not change other selected clips or the 
 ## 11. Architectural invariant
 
 **CelStudio authors and renders the animation. The native audio engine synchronizes and mixes sound against its canonical timeline. AI may propose and generate audio assets, but never owns the timeline clock or becomes a prerequisite for film export.**
+
+- Native timeline edits now use stable track/clip IDs and revision-checked PATCH operations for track creation/removal, track gain/mute, clip insertion/removal, move, trim, split, gain, pan, and fade envelopes. Each accepted edit is validated and atomically persisted as a new audio-project revision.
