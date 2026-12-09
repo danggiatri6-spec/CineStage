@@ -47,6 +47,8 @@ type GenerationSnapshot = { snapshot: { snapshot_id: string; assets: Array<{ ent
 function App() {
   const [seriesId, setSeriesId] = useState("");
   const [episodeId, setEpisodeId] = useState("");
+  const [newEpisodeId, setNewEpisodeId] = useState("episode-01");
+  const [newEpisodeTitle, setNewEpisodeTitle] = useState("");
   const [token, setToken] = useState("");
   const [timeline, setTimeline] = useState<Timeline | null>(null);
   const [audioProject, setAudioProject] = useState<AudioProject | null>(null);
@@ -127,6 +129,21 @@ function App() {
     }
     return response;
   };
+
+  // Desktop-local builds expose only the configured logical Series ID. In the
+  // browser/Vite development workflow this endpoint is absent and stays optional.
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/v1/desktop/config")
+      .then(async (response) => response.ok ? response.json() as Promise<{ series_id?: string }> : null)
+      .then((config) => {
+        if (!cancelled && config?.series_id) {
+          setSeriesId((current) => current || config.series_id || "");
+        }
+      })
+      .catch(() => { /* regular browser development requires manual connection settings */ });
+    return () => { cancelled = true; };
+  }, []);
 
   const loadGenerationSnapshot = async () => {
     if (!assetBible) return;
@@ -275,9 +292,9 @@ function App() {
     }
   };
 
-  const loadWorkspace = async () => {
-    if (!seriesId.trim() || !episodeId.trim()) {
-      setError("請輸入 Series ID 和 Episode ID。");
+  const loadWorkspace = async (requestedEpisodeId?: string) => {
+    if (!seriesId.trim()) {
+      setError("請輸入 Series ID。");
       return;
     }
     setBusy(true);
@@ -285,7 +302,17 @@ function App() {
     setFrameUrl("");
     try {
       const base = `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}`;
-      const episodeBase = `${base}/episodes/${encodeURIComponent(episodeId.trim())}`;
+      let targetEpisodeId = (requestedEpisodeId ?? episodeId).trim();
+      if (!targetEpisodeId) {
+        const episodesResponse = await request(`${base}/episodes`);
+        const episodesPayload = await episodesResponse.json() as { episodes?: Array<{ id?: string }> };
+        targetEpisodeId = String(episodesPayload.episodes?.[0]?.id ?? "");
+        if (!targetEpisodeId) {
+          throw new Error("此 Series 尚無 Episode。請先建立 Episode，再載入工作區。");
+        }
+        setEpisodeId(targetEpisodeId);
+      }
+      const episodeBase = `${base}/episodes/${encodeURIComponent(targetEpisodeId)}`;
       const [timelineResponse, catalogueResponse, audioResponse] = await Promise.all([
         request(`${episodeBase}/timeline`),
         request(`${base}/action-catalogue`),
@@ -310,6 +337,30 @@ function App() {
       setConnected(false);
       setError(err instanceof Error ? err.message : "載入失敗");
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const createEpisode = async () => {
+    if (!seriesId.trim() || !newEpisodeId.trim()) {
+      setError("請先確認 Series ID，並輸入新 Episode ID。");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const base = `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}`;
+      const response = await request(`${base}/episodes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ episode_id: newEpisodeId.trim(), title: newEpisodeTitle.trim() }),
+      });
+      if (response.status !== 201) throw new Error("Episode 建立失敗。");
+      setEpisodeId(newEpisodeId.trim());
+      setBusy(false);
+      await loadWorkspace(newEpisodeId.trim());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "建立 Episode 失敗");
       setBusy(false);
     }
   };
@@ -940,9 +991,14 @@ function App() {
             <div className="panel-title"><div><span className="step">01</span><strong>連接製作專案</strong></div><span className="subtle">API: /api/v1/celstudio/series</span></div>
             <div className="connection-fields">
               <label>Series ID<input value={seriesId} onChange={(e) => setSeriesId(e.target.value)} placeholder="例如：my-series" /></label>
-              <label>Episode ID<input value={episodeId} onChange={(e) => setEpisodeId(e.target.value)} placeholder="例如：episode-01" /></label>
+              <label>Episode ID<input value={episodeId} onChange={(e) => setEpisodeId(e.target.value)} placeholder="留空時自動載入第一個 Episode" /></label>
               <label className="token-field">Access token<input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="由你的登入系統提供；不會儲存" autoComplete="off" /></label>
               <button className="primary-button" onClick={() => void loadWorkspace()} disabled={busy}>{busy ? "載入中…" : "載入 Episode ↗"}</button>
+            </div>
+            <div className="connection-fields episode-create-fields">
+              <label>新 Episode ID<input value={newEpisodeId} onChange={(e) => setNewEpisodeId(e.target.value)} placeholder="episode-01" /></label>
+              <label>Episode 名稱<input value={newEpisodeTitle} onChange={(e) => setNewEpisodeTitle(e.target.value)} placeholder="第一集" /></label>
+              <button className="small-button" onClick={() => void createEpisode()} disabled={busy || !seriesId.trim()}>＋ 建立 Episode</button>
             </div>
             {error && <div className="error-banner" role="alert">{error}</div>}
           </section>

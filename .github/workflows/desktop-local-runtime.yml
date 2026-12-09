@@ -1,0 +1,65 @@
+name: Desktop Local Runtime Tests # includes Windows launcher validation
+
+on:
+  push:
+    branches:
+      - work/desktop-local-launch
+  pull_request:
+    branches:
+      - feature/director-core-v1
+    paths:
+      - "backend/src/cinestage/desktop.py"
+      - "scripts/start_desktop.ps1"
+      - "backend/tests/test_desktop_local.py"
+      - "backend/pyproject.toml"
+      - "docs/54_DESKTOP_LOCAL_LAUNCH.md"
+      - ".github/workflows/desktop-local-runtime.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-local:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - name: Install backend and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "backend[dev]"
+      - name: Test local desktop authentication, workspace and UI hosting
+        run: python -m pytest backend/tests/test_desktop_local.py -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build the production desktop UI
+        working-directory: frontend
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+  windows-launcher-syntax:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate PowerShell launcher syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $env:GITHUB_WORKSPACE "scripts/start_desktop.ps1"),
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | Format-List | Out-String | Write-Error
+            exit 1
+          }
