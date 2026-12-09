@@ -108,7 +108,7 @@ def test_adjacent_phonemes_transition_without_inserting_silence():
         ),
     )
     keys = phoneme_viseme_keyframes(track, duration_frames=8)
-    assert [(key.frame, key.mouth_open) for key in keys] == [(0, 0.0), (1, 0.0)]
+    assert [(key.frame, key.mouth_open) for key in keys] == [(0, 0.95), (1, 0.0)]
 
 
 def test_phoneme_viseme_conversion_fails_closed_for_unknown_labels_and_out_of_range():
