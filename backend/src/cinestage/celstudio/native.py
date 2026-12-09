@@ -591,3 +591,58 @@ class NativeCelStudioAdapter:
         stored = self._project.load_raw(path)
         revision = stored.get("revision", 0)
         return NativeProjectResult(path, saved, revision=revision, stored_script=stored)
+
+
+    def iter_shot_frames(self, root, shot_id: str, width: int | None = None):
+        """Yield every frame of one compiled CelStudio shot as (frame_index, PNG bytes).
+
+        Compilation and Stage construction happen once per shot, not once per frame.
+        The half-open time interval [0, duration) avoids duplicating the next shot's
+        boundary frame; ceil(duration * fps) gives the correct final partial frame.
+        """
+        import math
+
+        path = self._root(root)
+        if self._stage is None or not callable(getattr(self._stage, "Stage", None)):
+            raise NativeCelStudioUnavailable(
+                "CelStudio renderer is unavailable. Install the pinned runtime with skia-python and Pillow."
+            )
+        if width is not None and (
+            not isinstance(width, int) or isinstance(width, bool) or not 64 <= width <= 3840
+        ):
+            raise ValueError("width must be an integer between 64 and 3840")
+        film, _film_path = self._project.compile_project(path)
+        if not isinstance(film, dict):
+            raise NativeCelStudioRenderError("CelStudio compiler returned a non-object film")
+        shots = film.get("shots")
+        if not isinstance(shots, list):
+            raise NativeCelStudioRenderError("Compiled CelStudio film has no shots array")
+        shot = next((item for item in shots if isinstance(item, dict) and item.get("id") == shot_id), None)
+        if shot is None:
+            raise KeyError(f"Shot not found: {shot_id}")
+        duration = shot.get("duration")
+        fps = film.get("fps")
+        if not isinstance(duration, (int, float)) or isinstance(duration, bool) or not math.isfinite(duration) or duration <= 0:
+            raise NativeCelStudioRenderError("Shot has an invalid duration")
+        if not isinstance(fps, (int, float)) or isinstance(fps, bool) or not math.isfinite(fps) or fps <= 0:
+            raise NativeCelStudioRenderError("Compiled film has an invalid FPS")
+        frame_count = math.ceil(duration * fps)
+        try:
+            stage = self._stage.Stage(film, path, width=width)
+            for frame_index in range(frame_count):
+                time_seconds = frame_index / fps
+                frame = stage.frame(shot, time_seconds, frame_index=frame_index)
+                encoded = frame.encodeToData()
+                if encoded is None:
+                    raise NativeCelStudioRenderError(
+                        f"Skia failed to encode frame {frame_index}"
+                    )
+                yield frame_index, bytes(encoded)
+        except (KeyError, ValueError, TypeError):
+            raise
+        except NativeCelStudioRenderError:
+            raise
+        except Exception as exc:
+            raise NativeCelStudioRenderError(
+                f"CelStudio shot frame render failed: {exc}"
+            ) from exc
