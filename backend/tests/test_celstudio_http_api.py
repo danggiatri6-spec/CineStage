@@ -365,6 +365,15 @@ class FakeSeriesAdapter(FakeAdapter):
             raise type("ScriptError", (Exception,), {})("stale revision")
         return SimpleNamespace(root=Path(root) / "episodes" / episode_id, script=script,
                                revision=3, stored_script={**script, "revision": 3})
+    def episode_audio_waveform(self, root, episode_id, media_relative_path, buckets=1000):
+        return {
+            "path": media_relative_path, "sample_rate": 48000, "channels": 2,
+            "total_samples": 8, "duration_seconds": 8 / 48000,
+            "bucket_count": buckets,
+            "peaks": [{"start_sample": 0, "end_sample": 8,
+                       "channels": [{"min": -1.0, "max": 1.0},
+                                    {"min": -1.0, "max": 1.0}]} for _ in range(buckets)],
+        }
     def import_episode_audio_media(self, root, episode_id, source):
         from pathlib import Path
         payload = Path(source).read_bytes()
@@ -654,3 +663,19 @@ def test_series_episode_audio_media_upload_requires_write_scope_and_nonempty_bod
     writer = make_series_client(tmp_path)
     empty = writer.post(path, content=b"")
     assert empty.status_code == 400
+
+
+
+def test_series_episode_audio_waveform_requires_read_scope_and_bounds(tmp_path):
+    client = make_series_client(tmp_path)
+    path = "/api/v1/celstudio/series/demo/episodes/ep-01/audio/waveform"
+    response = client.get(path, params={"media_path": "audio/imports/test.wav", "buckets": 20})
+    assert response.status_code == 200, response.text
+    assert response.json()["bucket_count"] == 20
+    assert response.json()["peaks"][0]["channels"][0]["max"] == 1.0
+
+    denied = make_series_client(tmp_path, scopes=frozenset())
+    assert denied.get(path, params={"media_path": "audio/imports/test.wav"}).status_code == 403
+
+    invalid = client.get(path, params={"media_path": "audio/imports/test.wav", "buckets": 5000})
+    assert invalid.status_code == 422
