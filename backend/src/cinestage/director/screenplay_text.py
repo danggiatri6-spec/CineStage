@@ -16,10 +16,6 @@ class ScreenplayTextParseError(ValueError):
     """The text does not contain enough explicit screenplay structure."""
 
 
-_SCENE = re.compile(
-    r"^(?:INT\.?|EXT\.?|INT\.?/EXT\.?|I/E\.?|内景|外景|场景|地点|日内|夜内|日外|夜外)\b?\s*(.*)$",
-    re.IGNORECASE,
-)
 _CUE_COLON = re.compile(r"^([^:：]{1,48})\s*[:：]\s*(.*)$")
 _CUE_STANDALONE = re.compile(r"^([A-Z][A-Z0-9 _.'-]{1,38})(?:\s*\([^)]*\))?$")
 
