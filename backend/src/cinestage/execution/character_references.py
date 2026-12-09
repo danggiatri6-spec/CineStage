@@ -183,3 +183,108 @@ def build_character_references_from_bible(
             version_id=version.version_id,
         ))
     return tuple(references)
+
+
+
+def build_scene_wardrobe_prop_references_from_bible(
+    entity_ids: Iterable[str],
+    bible,
+    *,
+    media_uri_by_reference_id: Mapping[str, str],
+    selected_reference_by_entity: Mapping[str, str] | None = None,
+    actor_entity_by_actor: Mapping[str, str] | None = None,
+    wardrobe_actor_by_entity: Mapping[str, str] | None = None,
+) -> tuple[ReferenceAsset, ...]:
+    """Resolve approved scene, wardrobe, and prop references from an Asset Bible.
+
+    Wardrobe references must be connected to an explicitly mapped actor by a
+    WEARS relationship. The function never infers a wearer from names or prompts.
+    """
+    from urllib.parse import urlparse
+    from cinestage.assets.bible import AssetBible, AssetKind, AssetRelationshipKind
+
+    if not isinstance(bible, AssetBible):
+        raise TypeError("bible must be an AssetBible")
+    requested = tuple(entity_ids)
+    if any(not isinstance(item, str) or not item.strip() for item in requested):
+        raise ValueError("asset entity IDs must be non-empty strings")
+    if len(requested) != len(set(requested)):
+        raise ValueError("asset entity IDs must be unique")
+    selections = dict(selected_reference_by_entity or {})
+    if set(selections) - set(requested):
+        raise ValueError("reference selections contain unknown entity IDs")
+    actors = dict(actor_entity_by_actor or {})
+    wardrobe_actors = dict(wardrobe_actor_by_entity or {})
+    if any(not actor.strip() or not entity.strip() for actor, entity in actors.items()):
+        raise ValueError("actor/entity mappings must contain non-empty strings")
+    if any(not entity.strip() or not actor.strip() for entity, actor in wardrobe_actors.items()):
+        raise ValueError("wardrobe/actor mappings must contain non-empty strings")
+
+    assets = {asset.entity_id: asset for asset in bible.assets}
+    wears = {
+        (rel.source_entity_id, rel.target_entity_id)
+        for rel in bible.relationships
+        if rel.kind == AssetRelationshipKind.WEARS
+    }
+    role_by_kind = {
+        AssetKind.ENVIRONMENT: "scene",
+        AssetKind.WARDROBE: "wardrobe",
+        AssetKind.PROP: "prop",
+    }
+    results: list[ReferenceAsset] = []
+    used_asset_ids: set[str] = set()
+    for entity_id in requested:
+        asset = assets.get(entity_id)
+        if asset is None or asset.kind not in role_by_kind:
+            raise ValueError(f"entity {entity_id!r} is not an approved scene, wardrobe, or prop asset")
+        version = asset.active_version
+        if version is None or not version.approved:
+            raise ValueError(f"asset {entity_id!r} has no approved active version")
+        if asset.locks.continuity and not version.locked:
+            raise ValueError(f"asset {entity_id!r} is continuity-locked but its version is not locked")
+        candidates = [
+            ref for ref in version.reference_images
+            if ref.approved and ref.asset_version_id == version.version_id
+            and ref.content_sha256 == ref.reference_id
+        ]
+        if not candidates:
+            raise ValueError(f"asset {entity_id!r} has no approved content-addressed reference image")
+        selected_id = selections.get(entity_id)
+        if selected_id is None:
+            if len(candidates) != 1:
+                raise ValueError(f"asset {entity_id!r} has multiple approved references; select one explicitly")
+            selected = candidates[0]
+        else:
+            matches = [ref for ref in candidates if ref.reference_id == selected_id]
+            if len(matches) != 1:
+                raise ValueError(f"selected reference {selected_id!r} is not approved for asset {entity_id!r}")
+            selected = matches[0]
+        uri = media_uri_by_reference_id.get(selected.reference_id)
+        if not isinstance(uri, str) or not uri.strip():
+            raise ValueError(f"reference {selected.reference_id!r} has no resolved provider media URL")
+        parsed = urlparse(uri)
+        if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+            raise ValueError("provider media reference URLs must be HTTPS URLs without embedded credentials")
+
+        actor_id = None
+        if asset.kind == AssetKind.WARDROBE:
+            actor_id = wardrobe_actors.get(entity_id)
+            if actor_id is None:
+                raise ValueError(f"wardrobe asset {entity_id!r} requires an explicit actor assignment")
+            actor_entity = actors.get(actor_id)
+            if actor_entity is None:
+                raise ValueError(f"wardrobe wearer {actor_id!r} has no explicit character entity mapping")
+            if (actor_entity, entity_id) not in wears:
+                raise ValueError(f"Asset Bible has no WEARS relationship for actor {actor_id!r} and wardrobe {entity_id!r}")
+        if asset.asset_id in used_asset_ids:
+            raise ValueError("duplicate Asset Bible asset binding")
+        used_asset_ids.add(asset.asset_id)
+        results.append(ReferenceAsset(
+            asset_id=asset.asset_id,
+            role=role_by_kind[asset.kind],
+            content_sha256=selected.content_sha256,
+            uri=uri,
+            actor_id=actor_id,
+            version_id=version.version_id,
+        ))
+    return tuple(results)
