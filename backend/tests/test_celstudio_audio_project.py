@@ -133,3 +133,9 @@ def test_native_audio_export_muxes_without_reencoding_picture(tmp_path):
     assert video_stream["codec_name"] == "mpeg4"
     assert audio_stream["codec_name"] == "aac"
     assert audio_stream["channels"] == 2
+
+
+def test_native_celstudio_api_module_loads_with_audio_render_integration():
+    from celstudio.v2 import api
+
+    assert api is not None
