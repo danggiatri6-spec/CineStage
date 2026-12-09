@@ -376,24 +376,51 @@ function App() {
     if (!drag) return;
     const deltaSeconds = (event.clientX - drag.startX) / audioZoom;
     const deltaFrames = Math.round(deltaSeconds * projectFps);
+    if (!audioProject) return;
+    const samplesForFrames = (frames: number) => Math.round(frames * audioProject.sample_rate / projectFps);
+    const clipDurationFrames = Math.max(1, Math.round(
+      ((drag.sourceOut ?? drag.mediaTotal ?? (drag.sourceIn + audioProject.sample_rate)) - drag.sourceIn)
+      / audioProject.sample_rate * projectFps,
+    ));
+    const snapFrame = (candidate: number) => {
+      const tolerance = Math.max(1, Math.round(8 / audioZoom * projectFps));
+      let best = Math.max(0, candidate);
+      let distance = tolerance + 1;
+      for (const track of audioProject.tracks) for (const clip of track.clips) {
+        if (clip.clip_id === drag.clipId) continue;
+        const endSample = clip.source_out_sample ?? audioWaveforms[clip.clip_id]?.total_samples;
+        const duration = endSample === undefined
+          ? projectFps
+          : Math.max(1, Math.round((endSample - clip.source_in_sample) / audioProject.sample_rate * projectFps));
+        for (const edge of [clip.start_frame, clip.start_frame + duration, 0]) {
+          const nextDistance = Math.abs(edge - candidate);
+          if (nextDistance <= tolerance && nextDistance < distance) {
+            best = edge;
+            distance = nextDistance;
+          }
+        }
+      }
+      return best;
+    };
     if (drag.mode === "move") {
-      if (Math.abs(deltaFrames) < 1) return;
+      const nextStart = snapFrame(drag.startFrame + deltaFrames);
+      if (nextStart === drag.startFrame) return;
       void applyAudioOperations([{
         type: "move_clip", track_id: drag.trackId, clip_id: drag.clipId,
-        start_frame: Math.max(0, drag.startFrame + deltaFrames),
+        start_frame: nextStart,
       }]);
       return;
     }
-    if (!audioProject || Math.abs(deltaSeconds) < 1 / audioProject.sample_rate) return;
-    const deltaSamples = Math.round(deltaSeconds * audioProject.sample_rate);
+    if (Math.abs(deltaSeconds) < 1 / audioProject.sample_rate) return;
     if (drag.mode === "trim-start") {
-      const nextSourceIn = Math.max(0, drag.sourceIn + deltaSamples);
-      const nextStartFrame = Math.max(0, drag.startFrame + deltaFrames);
+      const nextStart = snapFrame(Math.max(0, drag.startFrame + deltaFrames));
+      const snappedDelta = nextStart - drag.startFrame;
+      const nextSourceIn = Math.max(0, drag.sourceIn + samplesForFrames(snappedDelta));
       if (drag.sourceOut !== null && nextSourceIn >= drag.sourceOut) return;
-      if (nextSourceIn === drag.sourceIn && nextStartFrame === drag.startFrame) return;
+      if (nextSourceIn === drag.sourceIn && nextStart === drag.startFrame) return;
       void applyAudioOperations([{
         type: "trim_clip", track_id: drag.trackId, clip_id: drag.clipId,
-        source_in_sample: nextSourceIn, start_frame: nextStartFrame,
+        source_in_sample: nextSourceIn, start_frame: nextStart,
       }]);
       return;
     }
@@ -401,7 +428,12 @@ function App() {
       setError("波形資料尚未載入，暫時無法裁切片段尾端。");
       return;
     }
-    const nextSourceOut = Math.min(drag.mediaTotal, Math.max(drag.sourceIn + 1, drag.sourceOut + deltaSamples));
+    const currentEndFrame = drag.startFrame + clipDurationFrames;
+    const nextEndFrame = Math.max(drag.startFrame + 1, snapFrame(currentEndFrame + deltaFrames));
+    const nextSourceOut = Math.min(
+      drag.mediaTotal,
+      Math.max(drag.sourceIn + 1, drag.sourceIn + samplesForFrames(nextEndFrame - drag.startFrame)),
+    );
     if (nextSourceOut === drag.sourceOut) return;
     void applyAudioOperations([{
       type: "trim_clip", track_id: drag.trackId, clip_id: drag.clipId,
