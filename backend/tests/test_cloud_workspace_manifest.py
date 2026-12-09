@@ -1,4 +1,7 @@
-import hashlib\nfrom pathlib import Path\n\nimport pytest
+import hashlib
+from pathlib import Path
+
+import pytest
 
 from cinestage.execution.cloud_workspace import (
     WorkspaceFile, WorkspaceSnapshot, PublishedWorkspace,
