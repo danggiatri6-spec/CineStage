@@ -58,7 +58,10 @@ function App() {
   const [audioWaveforms, setAudioWaveforms] = useState<Record<string, AudioWaveform>>({});
   const [audioZoom, setAudioZoom] = useState(80);
   const [audioHistoryBusy, setAudioHistoryBusy] = useState(false);
-  const audioDragRef = useRef<{ trackId: string; clipId: string; startX: number; startFrame: number } | null>(null);
+  const audioDragRef = useRef<{
+    trackId: string; clipId: string; startX: number; startFrame: number;
+    mode: "move" | "trim-start" | "trim-end"; sourceIn: number; sourceOut: number | null;
+  } | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const audioBuffersRef = useRef<Map<string, AudioBuffer>>(new Map());
   const audioSourcesRef = useRef<AudioScheduledSourceNode[]>([]);
@@ -371,11 +374,38 @@ function App() {
     const drag = audioDragRef.current;
     audioDragRef.current = null;
     if (!drag) return;
-    const deltaFrames = Math.round(((event.clientX - drag.startX) / audioZoom) * projectFps);
-    if (Math.abs(deltaFrames) < 1) return;
+    const deltaSeconds = (event.clientX - drag.startX) / audioZoom;
+    const deltaFrames = Math.round(deltaSeconds * projectFps);
+    if (drag.mode === "move") {
+      if (Math.abs(deltaFrames) < 1) return;
+      void applyAudioOperations([{
+        type: "move_clip", track_id: drag.trackId, clip_id: drag.clipId,
+        start_frame: Math.max(0, drag.startFrame + deltaFrames),
+      }]);
+      return;
+    }
+    if (!audioProject || Math.abs(deltaSeconds) < 1 / audioProject.sample_rate) return;
+    const deltaSamples = Math.round(deltaSeconds * audioProject.sample_rate);
+    if (drag.mode === "trim-start") {
+      const nextSourceIn = Math.max(0, drag.sourceIn + deltaSamples);
+      const nextStartFrame = Math.max(0, drag.startFrame + deltaFrames);
+      if (drag.sourceOut !== null && nextSourceIn >= drag.sourceOut) return;
+      if (nextSourceIn === drag.sourceIn && nextStartFrame === drag.startFrame) return;
+      void applyAudioOperations([{
+        type: "trim_clip", track_id: drag.trackId, clip_id: drag.clipId,
+        source_in_sample: nextSourceIn, start_frame: nextStartFrame,
+      }]);
+      return;
+    }
+    if (drag.sourceOut === null) {
+      setError("波形資料尚未載入，暫時無法裁切片段尾端。");
+      return;
+    }
+    const nextSourceOut = Math.max(drag.sourceIn + 1, drag.sourceOut + deltaSamples);
+    if (nextSourceOut === drag.sourceOut) return;
     void applyAudioOperations([{
-      type: "move_clip", track_id: drag.trackId, clip_id: drag.clipId,
-      start_frame: Math.max(0, drag.startFrame + deltaFrames),
+      type: "trim_clip", track_id: drag.trackId, clip_id: drag.clipId,
+      source_out_sample: nextSourceOut,
     }]);
   };
 
@@ -1011,12 +1041,22 @@ function App() {
                     style={{ left: `${clipLeft}px`, width: `${clipWidth}px` }}
                     onPointerDown={(event) => {
                       if ((event.target as HTMLElement).closest("button")) return;
-                      audioDragRef.current = { trackId: track.track_id, clipId: clip.clip_id, startX: event.clientX, startFrame: clip.start_frame };
+                      const trimHandle = (event.target as HTMLElement).closest<HTMLElement>("[data-audio-trim]");
+                      const sourceOut = clip.source_out_sample ?? waveform?.total_samples ?? null;
+                      audioDragRef.current = {
+                        trackId: track.track_id, clipId: clip.clip_id, startX: event.clientX,
+                        startFrame: clip.start_frame,
+                        mode: trimHandle?.dataset.audioTrim === "start" ? "trim-start"
+                          : trimHandle?.dataset.audioTrim === "end" ? "trim-end" : "move",
+                        sourceIn: clip.source_in_sample, sourceOut,
+                      };
                       event.currentTarget.setPointerCapture(event.pointerId);
                     }}
                     onPointerUp={finishAudioDrag}
                     onPointerCancel={() => { audioDragRef.current = null; }}>
+                    <div className="audio-trim-handle audio-trim-start" data-audio-trim="start" title="拖動裁切片段開頭" />
                     <div className="audio-clip-meta"><strong>{clip.path.split("/").pop()}</strong><span>{clip.start_frame} f · {clip.gain_db.toFixed(1)} dB · Pan {clip.pan.toFixed(2)}</span></div>
+                    <div className="audio-trim-handle audio-trim-end" data-audio-trim="end" title="拖動裁切片段結尾" />
                     <div className="audio-waveform" aria-label="音訊波形">
                       {waveform?.peaks.map((peak, index) => {
                         const channel = peak.channels[0];
