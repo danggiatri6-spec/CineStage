@@ -1,14 +1,16 @@
-"""Trusted project workspace resolution.
+"""Trusted project workspace resolution for desktop and cloud deployments.
 
-HTTP handlers deal in logical Series IDs. Storage implementations own the mapping
-from those IDs to filesystem workspaces; request payloads never provide paths.
-A cloud deployment can implement this protocol with tenant-scoped mounted or
-materialized workspaces without changing the CelStudio HTTP handlers.
+HTTP handlers deal in authenticated logical IDs, never client-supplied paths.
+Desktop uses an explicit local registry; cloud can use a tenant-scoped mounted
+workspace root. Object-store materialization can implement the same principal-aware
+contract without changing CelStudio route handlers.
 """
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Mapping, Protocol, runtime_checkable
+
+from cinestage.execution.principal import ExecutionPrincipal
 
 
 class SeriesWorkspaceNotFound(LookupError):
@@ -18,7 +20,14 @@ class SeriesWorkspaceNotFound(LookupError):
 @runtime_checkable
 class SeriesWorkspaceProvider(Protocol):
     def resolve_series(self, series_id: str) -> Path:
-        """Resolve a logical Series ID to its trusted POSIX workspace."""
+        """Resolve a logical Series ID to a trusted local or mounted workspace."""
+        ...
+
+
+@runtime_checkable
+class PrincipalSeriesWorkspaceProvider(Protocol):
+    def resolve_principal_series(self, principal: ExecutionPrincipal) -> Path:
+        """Resolve a workspace using the complete authenticated tenant/project scope."""
         ...
 
 
@@ -43,8 +52,51 @@ class LocalSeriesWorkspaceProvider:
         root = self._roots.get(series_id)
         if root is None:
             raise SeriesWorkspaceNotFound("CelStudio Series not found")
-        # Re-check at use time: removable/mounted workspaces may disappear after startup.
         path = root.resolve()
         if not path.is_dir() or not (path / "series.json").is_file():
             raise SeriesWorkspaceNotFound("CelStudio Series workspace is unavailable")
         return path
+
+    def resolve_principal_series(self, principal: ExecutionPrincipal) -> Path:
+        if principal.project_id != principal.project_id.strip():
+            raise SeriesWorkspaceNotFound("CelStudio Series not found")
+        return self.resolve_series(principal.project_id)
+
+
+class TenantScopedSeriesWorkspaceProvider:
+    """Cloud-ready provider for tenant/project directories on a mounted volume.
+
+    Layout: <root>/<tenant_id>/<project_id>/series.json.
+    The API still passes only the trusted authenticated principal. The provider
+    rejects traversal, symlink escapes, missing workspaces, and cross-project IDs.
+    """
+
+    def __init__(self, root: str | Path):
+        self.root = Path(root).expanduser().resolve()
+        if not self.root.is_dir():
+            raise ValueError("Tenant workspace root must be an existing directory")
+
+    @staticmethod
+    def _validate_key(value: str, label: str) -> str:
+        if (not isinstance(value, str) or not value.strip()
+                or value in {".", ".."} or "/" in value or "\\" in value
+                or "\x00" in value):
+            raise SeriesWorkspaceNotFound(f"Invalid {label}")
+        return value
+
+    def resolve_principal_series(self, principal: ExecutionPrincipal) -> Path:
+        tenant_id = self._validate_key(principal.tenant_id, "tenant scope")
+        project_id = self._validate_key(principal.project_id, "project scope")
+        candidate = self.root / tenant_id / project_id
+        try:
+            path = candidate.resolve(strict=True)
+            path.relative_to(self.root)
+        except (OSError, ValueError) as exc:
+            raise SeriesWorkspaceNotFound("CelStudio Series workspace not found") from exc
+        if not path.is_dir() or not (path / "series.json").is_file():
+            raise SeriesWorkspaceNotFound("CelStudio Series workspace not found")
+        return path
+
+    def resolve_series(self, series_id: str) -> Path:
+        # Deliberately unsupported: cloud resolution must include tenant identity.
+        raise SeriesWorkspaceNotFound("Tenant identity is required to resolve cloud workspaces")
