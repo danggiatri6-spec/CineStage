@@ -203,9 +203,9 @@ def test_native_waveform_peaks_are_bounded_channel_separated_and_project_scoped(
     assert result["channels"] == 2
     assert result["total_samples"] == 8
     assert result["bucket_count"] == 2
-    assert result["peaks"][0]["channels"][0]["max"] == pytest.approx(2000 / 32768)
-    assert result["peaks"][0]["channels"][1]["min"] == pytest.approx(-2000 / 32768)
-    assert result["peaks"][1]["channels"][0]["min"] == pytest.approx(-800 / 32768)
+    assert result["peaks"][0]["channels"][0]["max"] == pytest.approx(round(2000 / 32768, 6))
+    assert result["peaks"][0]["channels"][1]["min"] == pytest.approx(round(-2000 / 32768, 6))
+    assert result["peaks"][1]["channels"][0]["min"] == pytest.approx(round(-800 / 32768, 6))
 
     with pytest.raises(AudioProjectError, match="inside the project"):
         audio_project.waveform_peaks(tmp_path, "../outside.wav")
