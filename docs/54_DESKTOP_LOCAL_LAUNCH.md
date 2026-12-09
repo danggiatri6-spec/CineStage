@@ -1,0 +1,42 @@
+# Desktop-local CineStage runtime
+
+The desktop MVP runs the same FastAPI application and pinned CelStudio engine on
+the user's PC. It does not require an AI provider for native animation editing,
+rendering, or MP4 export.
+
+## Launch configuration
+
+Install the backend and provision the pinned CelStudio runtime first. Then set:
+
+- `CINESTAGE_DESKTOP_SERIES_ROOT`: absolute path to a trusted CelStudio Series
+  directory containing `series.json`.
+- `CINESTAGE_DESKTOP_SERIES_ID`: logical project/Series ID used by API routes.
+- `CINESTAGE_DESKTOP_TOKEN`: a random secret of at least 32 characters.
+- `CINESTAGE_DESKTOP_PORT`: optional local port (default 8000).
+
+Launch with `cinestage-desktop`. The server binds exclusively to
+`127.0.0.1`; it never exposes a local filesystem workspace on a public
+network interface. The UI supplies the bearer token in its existing token
+field. Requests without the token fail closed.
+
+Example (PowerShell):
+
+```powershell
+$env:CINESTAGE_DESKTOP_SERIES_ROOT = "D:\CineStage\Projects\MySeries"
+$env:CINESTAGE_DESKTOP_SERIES_ID = "my-series"
+$env:CINESTAGE_DESKTOP_TOKEN = "replace-with-a-random-secret-of-at-least-32-characters"
+cinestage-desktop
+```
+
+Example (macOS/Linux):
+
+```bash
+export CINESTAGE_DESKTOP_SERIES_ROOT="$HOME/CineStage/Projects/MySeries"
+export CINESTAGE_DESKTOP_SERIES_ID="my-series"
+export CINESTAGE_DESKTOP_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+cinestage-desktop
+```
+
+This is a local desktop runtime entry point, not an installer or a complete
+native desktop shell. Cloud deployment must use a tenant-aware authenticator
+and workspace provider rather than this local token adapter.
