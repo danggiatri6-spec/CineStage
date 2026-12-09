@@ -48,3 +48,51 @@ def test_rejects_mixed_episode_sequence_and_duplicate_shots():
         validate_shot_continuity([shot("s1"), shot("s2", episode="ep-2")])
     with pytest.raises(ValueError, match="duplicate shot ID"):
         validate_shot_continuity([shot("s1"), shot("s1")])
+
+
+
+def continuity_ref(asset_id, role, *, actor_id=None, version_id="v1", digest="b"):
+    return ReferenceAsset(
+        asset_id=asset_id, role=role, actor_id=actor_id, version_id=version_id,
+        content_sha256=digest * 64, uri=f"project://{asset_id}.png",
+    )
+
+
+def test_rejects_wardrobe_change_for_same_actor_inside_continuity_group():
+    first = continuity_ref("coat-blue", "wardrobe", actor_id="alice")
+    second = continuity_ref("coat-red", "wardrobe", actor_id="alice", version_id="v2", digest="c")
+    with pytest.raises(ValueError, match="wardrobe reference changed"):
+        validate_shot_continuity([
+            shot("s1", refs=[first], following="s2"),
+            shot("s2", refs=[second], previous="s1"),
+        ])
+
+
+def test_rejects_scene_change_inside_continuity_group():
+    first = continuity_ref("room-a", "scene")
+    second = continuity_ref("room-b", "scene", version_id="v2", digest="c")
+    with pytest.raises(ValueError, match="scene reference changed"):
+        validate_shot_continuity([
+            shot("s1", refs=[first], following="s2"),
+            shot("s2", refs=[second], previous="s1"),
+        ])
+
+
+def test_allows_different_props_but_pins_repeated_prop_version():
+    cup = continuity_ref("cup", "prop")
+    book = continuity_ref("book", "prop", digest="c")
+    validate_shot_continuity([
+        shot("s1", refs=[cup], following="s2"),
+        shot("s2", refs=[cup, book], previous="s1"),
+    ])
+    changed_cup = continuity_ref("cup", "prop", version_id="v2", digest="d")
+    with pytest.raises(ValueError, match="prop reference changed"):
+        validate_shot_continuity([
+            shot("s1", refs=[cup], following="s2"),
+            shot("s2", refs=[changed_cup], previous="s1"),
+        ])
+
+
+def test_wardrobe_reference_requires_actor_binding():
+    with pytest.raises(ValueError, match="wardrobe references must identify"):
+        continuity_ref("coat", "wardrobe")
