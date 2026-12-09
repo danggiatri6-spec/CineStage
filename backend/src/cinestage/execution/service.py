@@ -31,6 +31,16 @@ class ExecutionService:
         self.media_resolver = media_resolver
         self.asset_bible_repository = None
 
+    def _provider_for(self, provider_id: str, model_id: str):
+        """Resolve a registered model exactly, retaining support for simple provider maps."""
+        lookup = getattr(self.providers, "provider_for", None)
+        if callable(lookup):
+            return lookup(provider_id, model_id)
+        provider = self._provider_for(provider_id, model_id)
+        if provider is None or getattr(provider, "model_id", None) != model_id:
+            return None
+        return provider
+
     @staticmethod
     def _reference_ids(package: dict[str, Any]) -> tuple[str, ...]:
         ids = []
@@ -278,7 +288,7 @@ class ExecutionService:
             job_id, tenant_id=principal.tenant_id, project_id=principal.project_id)
         provider_cancel_error = None
         if job.provider_job_id:
-            provider = self.providers.get(job.provider_id)
+            provider = self._provider_for(job.provider_id, job.model_id)
             if provider is None:
                 provider_cancel_error = f"provider {job.provider_id!r} is not registered"
             else:
