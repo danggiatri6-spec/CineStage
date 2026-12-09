@@ -33,7 +33,14 @@ CineStage now has a deterministic screenplay planning boundary:
 The response contains one DirectorPlan-compatible shot per supplied beat. Each plan
 includes stable IDs, duration and FPS, participants, provisional blocking,
 performance intent, camera coverage intent, dramatic beat metadata and unresolved
-hard constraints for asset resolution. A returned plan can be passed to the
+hard constraints for asset resolution.
+
+The current camera fields are intent metadata, not a finished coverage edit: the
+planner does not yet synthesize an establishing master, alternating over-the-shoulder
+shots, listener reaction inserts, or a continuity-checked edit sequence. Those require
+a separate scene-level coverage pass and reviewable shot-to-shot transition rules.
+Do not interpret a `coverage_role` label as proof that CelStudio has rendered that
+framing; native camera projection and composition must be verified by the bridge. A returned plan can be passed to the
 existing Episode Director import endpoint after the user supplies explicit
 actor-to-CelStudio-character mappings, a set mapping, and a calibrated projection.
 
