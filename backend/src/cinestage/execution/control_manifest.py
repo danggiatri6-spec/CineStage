@@ -20,6 +20,7 @@ class ReferenceAsset(ControlModel):
     content_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     uri: str = Field(min_length=1)
     actor_id: str | None = None
+    version_id: str | None = None
 
     @model_validator(mode="after")
     def require_character_actor_binding(self):
