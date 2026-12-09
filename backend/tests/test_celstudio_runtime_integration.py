@@ -6,6 +6,7 @@ The CI bootstrap script sets the source root and invokes pytest with a real fixt
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,12 @@ def test_pinned_native_runtime_loads_compiles_and_renders_png() -> None:
     project_root = Path(PROJECT_ROOT).resolve()
     assert (source_root / "celstudio" / "v2" / "project.py").is_file()
     assert (project_root / "script.json").is_file()
+    expected_commit = os.environ.get("CINESTAGE_CELSTUDIO_COMMIT")
+    assert expected_commit, "bootstrap must expose the verified upstream commit"
+    actual_commit = subprocess.check_output(
+        ["git", "-C", str(source_root), "rev-parse", "HEAD"], text=True
+    ).strip()
+    assert actual_commit == expected_commit
 
     adapter = NativeCelStudioAdapter.from_installed_runtime()
     module_path = Path(adapter._project.__file__).resolve()
