@@ -2,7 +2,7 @@ diff --git a/celstudio/v2/audio_project.py b/celstudio/v2/audio_project.py
 new file mode 100644
 --- /dev/null
 +++ b/celstudio/v2/audio_project.py
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,257 @@
 +"""Versioned native audio-project persistence for CelStudio v2.
 +
 +Audio is stored separately from script.json so audio edits have their own
@@ -16,9 +16,10 @@ new file mode 100644
 +import os
 +from pathlib import Path
 +import shutil
++import subprocess
 +import tempfile
 +
-+from .audio import AudioClip, AudioTimeline, AudioTrack, _validate_timeline
++from .audio import AudioClip, AudioTimeline, AudioTrack, _validate_timeline, mixdown
 +
 +
 +SCHEMA_VERSION = 1
@@ -208,3 +209,54 @@ new file mode 100644
 +            os.unlink(temporary)
 +
 +    return StoredAudioProject(timeline=timeline, revision=current + 1)
++
++def render_project_audio(
++    root: str | Path,
++    silent_video: str | Path,
++    destination: str | Path,
++    duration_frames: int,
++    ffmpeg: str | None = None,
++) -> dict:
++    """Mix the saved native audio timeline and mux it without re-encoding picture."""
++    project_root, _ = _project_file(root)
++    video = Path(silent_video).expanduser().resolve()
++    output = Path(destination).expanduser().resolve()
++    if not video.is_file():
++        raise AudioProjectError(f"silent video render does not exist: {video}")
++    if output == video:
++        raise AudioProjectError("audio mux destination must differ from the silent video")
++    executable = ffmpeg or shutil.which("ffmpeg")
++    if not executable:
++        raise AudioProjectError("FFmpeg is required to mux the native audio timeline")
++    stored = load_project(project_root)
++    output.parent.mkdir(parents=True, exist_ok=True)
++
++    with tempfile.TemporaryDirectory(prefix=".audio-mux-", dir=output.parent) as temp_dir:
++        temp_root = Path(temp_dir)
++        wav_path = temp_root / "mix.wav"
++        mux_path = temp_root / "muxed.mp4"
++        report = mixdown(stored.timeline, wav_path, duration_frames)
++        command = [
++            executable, "-hide_banner", "-loglevel", "error", "-y",
++            "-i", str(video), "-i", str(wav_path),
++            "-map", "0:v:0", "-map", "1:a:0",
++            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
++            "-movflags", "+faststart", str(mux_path),
++        ]
++        try:
++            subprocess.run(command, check=True, capture_output=True, text=True)
++        except (OSError, subprocess.CalledProcessError) as exc:
++            detail = getattr(exc, "stderr", None) or str(exc)
++            raise AudioProjectError(f"FFmpeg audio mux failed: {detail[-2000:]}") from exc
++        if not mux_path.is_file() or mux_path.stat().st_size == 0:
++            raise AudioProjectError("FFmpeg did not produce a valid muxed video")
++        os.replace(mux_path, output)
++
++    return {
++        "included": True,
++        "audio_revision": stored.revision,
++        "audio_samples": report.duration_samples,
++        "audio_sample_rate": report.sample_rate,
++        "audio_channels": report.channels,
++        "audio_clipped_values": report.clipped_values,
++    }
