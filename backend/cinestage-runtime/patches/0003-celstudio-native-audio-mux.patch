@@ -1,8 +1,212 @@
 diff --git a/celstudio/v2/audio_project.py b/celstudio/v2/audio_project.py
-new file mode 100644
---- /dev/null
+--- a/celstudio/v2/audio_project.py
 +++ b/celstudio/v2/audio_project.py
-@@ -0,0 +1,257 @@
+@@ -1,205 +1,257 @@
+-"""Versioned native audio-project persistence for CelStudio v2.
+-
+-Audio is stored separately from script.json so audio edits have their own
+-revision stream and do not trigger picture recompilation. Clip paths are always
+-project-relative in audio.json; absolute paths are resolved only at runtime.
+-"""
+-from __future__ import annotations
+-
+-from dataclasses import dataclass
+-import json
+-import os
+-from pathlib import Path
+-import shutil
+-import tempfile
+-
+-from .audio import AudioClip, AudioTimeline, AudioTrack, _validate_timeline
+-
+-
+-SCHEMA_VERSION = 1
+-PROJECT_FILE = "audio.json"
+-PREVIOUS_FILE = "audio.previous.json"
+-
+-
+-class AudioProjectError(ValueError):
+-    """Invalid or conflicting native audio project."""
+-
+-
+-@dataclass(frozen=True, slots=True)
+-class StoredAudioProject:
+-    timeline: AudioTimeline
+-    revision: int
+-
+-
+-def _project_file(root: str | Path) -> tuple[Path, Path]:
+-    project_root = Path(root).expanduser().resolve()
+-    if not project_root.is_dir():
+-        raise AudioProjectError(f"audio project directory does not exist: {project_root}")
+-    return project_root, project_root / PROJECT_FILE
+-
+-
+-def _media_path(root: Path, stored_path: str) -> Path:
+-    if not isinstance(stored_path, str) or not stored_path:
+-        raise AudioProjectError("audio clip path must be a non-empty project-relative path")
+-    candidate = Path(stored_path)
+-    if candidate.is_absolute() or ".." in candidate.parts:
+-        raise AudioProjectError(f"audio clip path must stay inside the project: {stored_path}")
+-    resolved = (root / candidate).resolve()
+-    try:
+-        resolved.relative_to(root)
+-    except ValueError:
+-        raise AudioProjectError(f"audio clip path escapes the project: {stored_path}") from None
+-    if not resolved.is_file():
+-        raise AudioProjectError(f"audio media file does not exist: {stored_path}")
+-    return resolved
+-
+-
+-def _timeline_to_data(root: Path, timeline: AudioTimeline) -> dict:
+-    _validate_timeline(timeline, 0)
+-    tracks = []
+-    for track in timeline.tracks:
+-        clips = []
+-        for clip in track.clips:
+-            raw_path = Path(clip.path).expanduser()
+-            resolved = (raw_path if raw_path.is_absolute() else root / raw_path).resolve()
+-            try:
+-                relative = resolved.relative_to(root)
+-            except ValueError:
+-                raise AudioProjectError(
+-                    f"audio media must be inside the project directory: {clip.path}"
+-                ) from None
+-            if not resolved.is_file():
+-                raise AudioProjectError(f"audio media file does not exist: {relative.as_posix()}")
+-            clips.append({
+-                "path": relative.as_posix(),
+-                "start_frame": clip.start_frame,
+-                "source_in_sample": clip.source_in_sample,
+-                "source_out_sample": clip.source_out_sample,
+-                "gain_db": clip.gain_db,
+-                "pan": clip.pan,
+-                "fade_in_frames": clip.fade_in_frames,
+-                "fade_out_frames": clip.fade_out_frames,
+-            })
+-        tracks.append({
+-            "gain_db": track.gain_db,
+-            "muted": track.muted,
+-            "clips": clips,
+-        })
+-    return {
+-        "schema_version": SCHEMA_VERSION,
+-        "fps_num": timeline.fps_num,
+-        "fps_den": timeline.fps_den,
+-        "sample_rate": timeline.sample_rate,
+-        "channels": timeline.channels,
+-        "tracks": tracks,
+-    }
+-
+-
+-def _timeline_from_data(root: Path, data: dict) -> AudioTimeline:
+-    if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
+-        raise AudioProjectError("unsupported or invalid native audio project schema")
+-    try:
+-        tracks_data = data["tracks"]
+-        if not isinstance(tracks_data, list):
+-            raise TypeError("tracks must be a list")
+-        tracks = []
+-        for track_data in tracks_data:
+-            if not isinstance(track_data, dict) or not isinstance(track_data.get("clips"), list):
+-                raise TypeError("each audio track must contain a clips list")
+-            clips = []
+-            for clip_data in track_data["clips"]:
+-                if not isinstance(clip_data, dict):
+-                    raise TypeError("each audio clip must be an object")
+-                media = _media_path(root, clip_data["path"])
+-                clips.append(AudioClip(
+-                    path=media,
+-                    start_frame=clip_data["start_frame"],
+-                    source_in_sample=clip_data.get("source_in_sample", 0),
+-                    source_out_sample=clip_data.get("source_out_sample"),
+-                    gain_db=clip_data.get("gain_db", 0.0),
+-                    pan=clip_data.get("pan", 0.0),
+-                    fade_in_frames=clip_data.get("fade_in_frames", 0),
+-                    fade_out_frames=clip_data.get("fade_out_frames", 0),
+-                ))
+-            tracks.append(AudioTrack(
+-                clips=tuple(clips),
+-                gain_db=track_data.get("gain_db", 0.0),
+-                muted=track_data.get("muted", False),
+-            ))
+-        timeline = AudioTimeline(
+-            fps_num=data["fps_num"],
+-            fps_den=data.get("fps_den", 1),
+-            sample_rate=data["sample_rate"],
+-            channels=data.get("channels", 2),
+-            tracks=tuple(tracks),
+-        )
+-        _validate_timeline(timeline, 0)
+-        return timeline
+-    except (KeyError, TypeError, ValueError) as exc:
+-        if isinstance(exc, AudioProjectError):
+-            raise
+-        raise AudioProjectError(f"invalid native audio project data: {exc}") from exc
+-
+-
+-def load_project(root: str | Path) -> StoredAudioProject:
+-    project_root, target = _project_file(root)
+-    try:
+-        data = json.loads(target.read_text(encoding="utf-8"))
+-    except FileNotFoundError:
+-        raise AudioProjectError(f"native audio project not found: {target}") from None
+-    except json.JSONDecodeError as exc:
+-        raise AudioProjectError(f"invalid audio project JSON: {exc}") from exc
+-    if not isinstance(data, dict):
+-        raise AudioProjectError("native audio project root must be an object")
+-    revision = data.get("revision")
+-    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+-        raise AudioProjectError("native audio project revision must be a positive integer")
+-    return StoredAudioProject(
+-        timeline=_timeline_from_data(project_root, data),
+-        revision=revision,
+-    )
+-
+-
+-def save_project(
+-    root: str | Path,
+-    timeline: AudioTimeline,
+-    expected_revision: int | None = None,
+-) -> StoredAudioProject:
+-    """Save audio.json atomically with optimistic revision checking and a previous copy."""
+-    project_root, target = _project_file(root)
+-    data = _timeline_to_data(project_root, timeline)
+-    current = 0
+-    if target.is_file():
+-        try:
+-            stored = json.loads(target.read_text(encoding="utf-8"))
+-        except json.JSONDecodeError as exc:
+-            raise AudioProjectError(f"invalid existing audio project JSON: {exc}") from exc
+-        current = stored.get("revision", 0) if isinstance(stored, dict) else 0
+-        if isinstance(current, bool) or not isinstance(current, int) or current < 0:
+-            raise AudioProjectError("existing audio project revision is invalid")
+-    if expected_revision is not None and expected_revision != current:
+-        raise AudioProjectError(
+-            f"audio project revision conflict: expected {expected_revision}, current {current}"
+-        )
+-
+-    data["revision"] = current + 1
+-    temporary = None
+-    try:
+-        with tempfile.NamedTemporaryFile(
+-            mode="w", encoding="utf-8", newline="\n",
+-            prefix=".audio.", suffix=".tmp", dir=project_root, delete=False,
+-        ) as handle:
+-            temporary = handle.name
+-            json.dump(data, handle, ensure_ascii=False, indent=2)
+-            handle.write("\n")
+-            handle.flush()
+-            os.fsync(handle.fileno())
+-        if target.exists():
+-            shutil.copy2(target, project_root / PREVIOUS_FILE)
+-        os.replace(temporary, target)
+-        temporary = None
+-    finally:
+-        if temporary and os.path.exists(temporary):
+-            os.unlink(temporary)
+-
+-    return StoredAudioProject(timeline=timeline, revision=current + 1)
 +"""Versioned native audio-project persistence for CelStudio v2.
 +
 +Audio is stored separately from script.json so audio edits have their own
