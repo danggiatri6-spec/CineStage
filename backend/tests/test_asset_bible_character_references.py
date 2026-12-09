@@ -79,8 +79,8 @@ def test_multiple_approved_references_require_explicit_selection():
 @pytest.mark.parametrize(
     ("bible", "message"),
     [
-        (_bible(approved=False), "no approved active version"),
-        (_bible(locked=False), "not continuity-locked"),
+        (_bible(approved=False), "not approved"),
+        (_bible(locked=False), "not locked"),
         (_bible(kind=AssetKind.PROP), "not bound to a character"),
     ],
 )
