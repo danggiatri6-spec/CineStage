@@ -48,6 +48,8 @@ function App() {
   const [seriesId, setSeriesId] = useState("");
   const [episodeId, setEpisodeId] = useState("");
   const [episodeTitle, setEpisodeTitle] = useState("Episode 01");
+  const [episodeList, setEpisodeList] = useState<Array<{ id: string; title?: string }>>([]);
+  const [loadingEpisodes, setLoadingEpisodes] = useState(false);
   const [creatingEpisode, setCreatingEpisode] = useState(false);
   const [token, setToken] = useState("");
   const [timeline, setTimeline] = useState<Timeline | null>(null);
@@ -409,6 +411,31 @@ function App() {
     }
   };
 
+  const loadEpisodeList = async () => {
+    if (!seriesId.trim()) {
+      setError("請先輸入 Series ID。");
+      return;
+    }
+    setLoadingEpisodes(true);
+    setError("");
+    try {
+      const response = await request(
+        `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}/episodes`,
+      );
+      const payload = await response.json() as { episodes: Array<{ id: string; title?: string }> };
+      const episodes = Array.isArray(payload.episodes) ? payload.episodes : [];
+      setEpisodeList(episodes);
+      if (episodeId.trim() && episodes.some((item) => item.id === episodeId.trim())) {
+        return;
+      }
+      if (episodes.length === 1) setEpisodeId(episodes[0].id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Episode 清單載入失敗");
+    } finally {
+      setLoadingEpisodes(false);
+    }
+  };
+
   const loadWorkspace = async () => {
     if (!seriesId.trim() || !episodeId.trim()) {
       setError("請輸入 Series ID 和 Episode ID。");
@@ -498,6 +525,7 @@ function App() {
           body: JSON.stringify({ episode_id: episodeId.trim(), title: episodeTitle.trim() }),
         },
       );
+      await loadEpisodeList();
       await loadWorkspace();
     } catch (err) {
       setError(err instanceof Error ? err.message : "建立 Episode 失敗");
@@ -1134,8 +1162,15 @@ function App() {
               <label>Series ID<input value={seriesId} onChange={(e) => setSeriesId(e.target.value)} placeholder="例如：my-series" /></label>
               <label>Episode ID<input value={episodeId} onChange={(e) => setEpisodeId(e.target.value)} placeholder="例如：episode-01" /></label>
               <label>Episode 標題<input value={episodeTitle} onChange={(e) => setEpisodeTitle(e.target.value)} placeholder="例如：第一集" /></label>
+              <label className="episode-picker">現有 Episode
+                <select value={episodeList.some((item) => item.id === episodeId) ? episodeId : ""} onChange={(e) => setEpisodeId(e.target.value)}>
+                  <option value="">選擇已有 Episode…</option>
+                  {episodeList.map((item) => <option key={item.id} value={item.id}>{item.title ? `${item.title} · ${item.id}` : item.id}</option>)}
+                </select>
+              </label>
               <label className="token-field">Access token<input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="由本地啟動器提供；不會儲存" autoComplete="off" /></label>
               <button className="primary-button" onClick={() => void loadWorkspace()} disabled={busy || creatingEpisode}>{busy ? "載入中…" : "載入 Episode ↗"}</button>
+              <button className="small-button" onClick={() => void loadEpisodeList()} disabled={loadingEpisodes || !seriesId.trim()}>{loadingEpisodes ? "讀取中…" : "↻ 更新 Episode 清單"}</button>
               <button className="small-button" onClick={() => void createEpisode()} disabled={busy || creatingEpisode}>{creatingEpisode ? "建立中…" : "＋ 建立 Episode"}</button>
             </div>
             {error && <div className="error-banner" role="alert">{error}</div>}
