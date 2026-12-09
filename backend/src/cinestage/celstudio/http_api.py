@@ -88,6 +88,12 @@ class SaveNativeEpisodeRequest(BaseModel):
     expected_revision: int = Field(ge=0)
 
 
+class SaveNativeEpisodeAudioRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    audio_project: dict[str, Any]
+    expected_revision: int = Field(ge=0)
+
+
 class PatchNativeEpisodeTimelineRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(ge=0)
@@ -260,6 +266,42 @@ def save_series_episode(series_id: str, episode_id: str, payload: SaveNativeEpis
         return _serialize(result)
     except Exception as exc:
         if exc.__class__.__name__ == "ScriptError":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise _translate(exc) from exc
+
+
+@series_router.get("/{series_id}/episodes/{episode_id}/audio")
+def load_series_episode_audio(
+    series_id: str, episode_id: str, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    adapter, root = _series(request, series_id, principal)
+    loader = getattr(adapter, "load_episode_audio", None)
+    if not callable(loader):
+        raise HTTPException(status_code=503, detail="Configured CelStudio adapter has no native audio project API")
+    try:
+        return loader(root, episode_id)
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@series_router.put("/{series_id}/episodes/{episode_id}/audio")
+def save_series_episode_audio(
+    series_id: str, episode_id: str, payload: SaveNativeEpisodeAudioRequest,
+    request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    adapter, root = _series(request, series_id, principal, write=True)
+    saver = getattr(adapter, "save_episode_audio", None)
+    if not callable(saver):
+        raise HTTPException(status_code=503, detail="Configured CelStudio adapter has no native audio project API")
+    try:
+        return saver(
+            root, episode_id, payload.audio_project,
+            expected_revision=payload.expected_revision,
+        )
+    except Exception as exc:
+        if exc.__class__.__name__ == "AudioProjectError" and "revision conflict" in str(exc):
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         raise _translate(exc) from exc
 
