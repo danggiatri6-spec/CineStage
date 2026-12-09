@@ -47,6 +47,8 @@ type GenerationSnapshot = { snapshot: { snapshot_id: string; assets: Array<{ ent
 function App() {
   const [seriesId, setSeriesId] = useState("");
   const [episodeId, setEpisodeId] = useState("");
+  const [episodeTitle, setEpisodeTitle] = useState("Episode 01");
+  const [creatingEpisode, setCreatingEpisode] = useState(false);
   const [token, setToken] = useState("");
   const [timeline, setTimeline] = useState<Timeline | null>(null);
   const [audioProject, setAudioProject] = useState<AudioProject | null>(null);
@@ -441,6 +443,31 @@ function App() {
       setError(err instanceof Error ? err.message : "載入失敗");
     } finally {
       setBusy(false);
+    }
+  };
+
+
+  const createEpisode = async () => {
+    if (!seriesId.trim() || !episodeId.trim()) {
+      setError("請先輸入 Series ID 和新的 Episode ID。");
+      return;
+    }
+    setCreatingEpisode(true);
+    setError("");
+    try {
+      await request(
+        `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}/episodes`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ episode_id: episodeId.trim(), title: episodeTitle.trim() }),
+        },
+      );
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "建立 Episode 失敗");
+    } finally {
+      setCreatingEpisode(false);
     }
   };
 
@@ -1071,8 +1098,10 @@ function App() {
             <div className="connection-fields">
               <label>Series ID<input value={seriesId} onChange={(e) => setSeriesId(e.target.value)} placeholder="例如：my-series" /></label>
               <label>Episode ID<input value={episodeId} onChange={(e) => setEpisodeId(e.target.value)} placeholder="例如：episode-01" /></label>
-              <label className="token-field">Access token<input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="由你的登入系統提供；不會儲存" autoComplete="off" /></label>
-              <button className="primary-button" onClick={() => void loadWorkspace()} disabled={busy}>{busy ? "載入中…" : "載入 Episode ↗"}</button>
+              <label>Episode 標題<input value={episodeTitle} onChange={(e) => setEpisodeTitle(e.target.value)} placeholder="例如：第一集" /></label>
+              <label className="token-field">Access token<input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="由本地啟動器提供；不會儲存" autoComplete="off" /></label>
+              <button className="primary-button" onClick={() => void loadWorkspace()} disabled={busy || creatingEpisode}>{busy ? "載入中…" : "載入 Episode ↗"}</button>
+              <button className="small-button" onClick={() => void createEpisode()} disabled={busy || creatingEpisode}>{creatingEpisode ? "建立中…" : "＋ 建立 Episode"}</button>
             </div>
             {error && <div className="error-banner" role="alert">{error}</div>}
           </section>
