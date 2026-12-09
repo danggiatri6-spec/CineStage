@@ -29,6 +29,13 @@ class CameraIntent(ControlModel):
     frame_rate: float = Field(default=24, gt=0, le=120)
     aspect_ratio: str = "16:9"
 
+    @model_validator(mode="after")
+    def validate_aspect_ratio(self):
+        import re
+        if re.fullmatch(r"[1-9][0-9]{0,2}:[1-9][0-9]{0,2}", self.aspect_ratio) is None:
+            raise ValueError("aspect_ratio must use a positive W:H form such as 16:9")
+        return self
+
 
 class MotionIntent(ControlModel):
     source_asset_id: str | None = None
@@ -54,6 +61,9 @@ class ShotControlManifest(ControlModel):
 
     @model_validator(mode="after")
     def validate_unique_assets(self):
+        for asset in self.references:
+            if asset.role == "character" and not (asset.actor_id and asset.actor_id.strip()):
+                raise ValueError("character references must identify their actor_id")
         ids = [asset.asset_id for asset in self.references]
         if len(ids) != len(set(ids)):
             raise ValueError("reference asset IDs must be unique")
