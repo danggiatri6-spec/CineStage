@@ -77,3 +77,20 @@ Start with M1 typed models and validators, plus provider capability contracts an
 - Do not synthesize phoneme timestamps from character count or average speaking rate.
 - Do not replace CelStudio's native animation or audio editing with an AI-only workflow.
 - Do not introduce a dependency on a specific cloud vendor or TTS provider.
+## Current implementation status
+
+The first provider-neutral dialogue slice now includes:
+- immutable voice-profile, dialogue-line, acting-direction, speech-take and sample-alignment records;
+- capability negotiation and a provider protocol that rejects unsupported required controls;
+- strict result checks for line identity, voice revision, provider identity, declared sample rate, media URI scheme and review state;
+- a SQLite job store for desktop/single-host execution, with tenant/project-scoped idempotency keys, request-digest conflict detection, lease claims, persisted takes and stale-worker fencing;
+- lease heartbeat during long-running synthesis, so a healthy worker renews ownership instead of allowing another worker to claim the job after the initial TTL;
+- fake-provider tests only. No paid TTS service is called by CI.
+
+SQLite connections are closed deterministically. SQLite remains a local/single-host implementation, not a cloud multi-worker database. Cloud deployment must implement the same atomic store contract on shared transactional storage. A provider-side idempotency key is passed through, but exactly-once billing cannot be guaranteed unless the provider itself guarantees idempotent submission.
+
+A failed job currently requires a new idempotency key. Automatic retries are deliberately not enabled until provider failure classes and provider-side idempotency semantics are defined. Lease recovery prevents stale workers from committing, but a provider request may still be in flight when a lease is lost.
+
+## Next integration boundary: native lip sync
+
+Speech alignment records currently preserve explicit sample intervals and labels; they do not guess phonemes or mouth shapes. The next integration must bind a specific alignment to the exact SpeechTake checksum and map only explicit phoneme/viseme annotations into the native PerformanceTrack. The native CelStudio mouth adapter must continue to validate against the pinned Puppet API. Until that integration is complete, generated dialogue audio is usable independently and lip sync remains pending when no valid alignment is available.
