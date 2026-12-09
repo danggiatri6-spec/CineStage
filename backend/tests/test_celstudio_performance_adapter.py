@@ -125,3 +125,16 @@ def test_phoneme_viseme_conversion_fails_closed_for_unknown_labels_and_out_of_ra
     )
     with pytest.raises(ValueError, match="beyond"):
         phoneme_viseme_keyframes(outside, duration_frames=1)
+
+
+def test_final_phoneme_closes_mouth_at_exclusive_shot_end_boundary():
+    track = PerformanceTrack(
+        actor_id="lead",
+        sample_rate=48000,
+        fps_num=24,
+        phonemes=(PhonemeEvent("AA", 0, 48000, "AA"),),
+    )
+    keys = phoneme_viseme_keyframes(track, duration_frames=24)
+    assert [(key.frame, key.mouth_open) for key in keys] == [
+        (0, 0.95), (24, 0.0),
+    ]
