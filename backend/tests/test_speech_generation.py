@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from cinestage.editorial.dialogue import (
@@ -41,27 +43,24 @@ def setup_request():
     return line, voice
 
 
-@pytest.mark.asyncio
-async def test_generate_dialogue_take_calls_provider_and_keeps_take_unapproved():
+def test_generate_dialogue_take_calls_provider_and_keeps_take_unapproved():
     line, voice = setup_request()
     provider = FakeSpeechProvider()
-    take = await generate_dialogue_take(provider, line, voice, idempotency_key="request-123", required_controls=("emotion",))
+    take = asyncio.run(generate_dialogue_take(provider, line, voice, idempotency_key="request-123", required_controls=("emotion",)))
     assert provider.calls == 1
     assert take.line_id == line.line_id
     assert take.review_status == TakeReviewStatus.NEEDS_REVIEW
 
 
-@pytest.mark.asyncio
-async def test_generation_blocks_unsupported_required_control_before_provider_call():
+def test_generation_blocks_unsupported_required_control_before_provider_call():
     line, voice = setup_request()
     provider = FakeSpeechProvider(capabilities=SpeechProviderCapabilities(provider_id='fake-tts', locales=('zh-CN',)))
     with pytest.raises(SpeechCapabilityError, match="required_control_not_supported:emotion"):
-        await generate_dialogue_take(provider, line, voice, idempotency_key="request-123", required_controls=("emotion",))
+        asyncio.run(generate_dialogue_take(provider, line, voice, idempotency_key="request-123", required_controls=("emotion",)))
     assert provider.calls == 0
 
 
-@pytest.mark.asyncio
-async def test_generation_rejects_provider_result_for_wrong_line():
+def test_generation_rejects_provider_result_for_wrong_line():
     line, voice = setup_request()
     wrong_take = SpeechTake(
         take_id='take-x', line_id='other-line', media_uri='asset://speech/take-x.wav',
@@ -70,11 +69,10 @@ async def test_generation_rejects_provider_result_for_wrong_line():
     )
     provider = FakeSpeechProvider(take_override=wrong_take)
     with pytest.raises(SpeechProviderResultError, match="line_id"):
-        await generate_dialogue_take(provider, line, voice, idempotency_key="request-123")
+        asyncio.run(generate_dialogue_take(provider, line, voice, idempotency_key="request-123"))
 
 
-@pytest.mark.asyncio
-async def test_generation_rejects_approved_provider_take_without_review():
+def test_generation_rejects_approved_provider_take_without_review():
     line, voice = setup_request()
     approved_take = SpeechTake(
         take_id='take-x', line_id='line-1', media_uri='asset://speech/take-x.wav',
@@ -86,10 +84,9 @@ async def test_generation_rejects_approved_provider_take_without_review():
         await generate_dialogue_take(provider, line, voice, idempotency_key="request-123")
 
 
-@pytest.mark.asyncio
-async def test_generation_requires_matching_character_and_voice_profile():
+def test_generation_requires_matching_character_and_voice_profile():
     line, voice = setup_request()
     provider = FakeSpeechProvider()
     with pytest.raises(Exception, match="different voice profile"):
-        await generate_dialogue_take(provider, line.model_copy(update={"voice_profile_id": "other"}), voice, idempotency_key="request-123")
+        asyncio.run(generate_dialogue_take(provider, line.model_copy(update={"voice_profile_id": "other"}), voice, idempotency_key="request-123"))
     assert provider.calls == 0
