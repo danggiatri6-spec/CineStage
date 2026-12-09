@@ -271,3 +271,17 @@ Acceptance: regeneration of one cue does not change other selected clips or the 
 **CelStudio authors and renders the animation. The native audio engine synchronizes and mixes sound against its canonical timeline. AI may propose and generate audio assets, but never owns the timeline clock or becomes a prerequisite for film export.**
 
 - Native timeline edits now use stable track/clip IDs and revision-checked PATCH operations for track creation/removal, track gain/mute, clip insertion/removal, move, trim, split, gain, pan, and fade envelopes. Each accepted edit is validated and atomically persisted as a new audio-project revision.
+
+
+## 12. Native audio editorial workspace
+
+The Director desktop workspace exposes the same native AudioProject through a multitrack editor:
+- horizontal time ruler and synchronized zoom scale;
+- waveform lanes positioned from frame-clock start positions and source sample ranges;
+- pointer drag commits a frame-quantized `move_clip` operation to the native project API;
+- clip gain, pan, trim, split, fades, track gain and mute remain ID-addressed operations;
+- undo/redo restores bounded project snapshots as new revisions, rather than rewinding revision numbers;
+- history is project-local, stores at most 50 prior snapshots per direction, and is invalidated on a new edit after undo;
+- stale revisions return conflict responses and do not overwrite newer edits.
+
+The browser only supplies interaction and visualization. It does not own authoritative clip positions or persist a second timeline. Zoom changes presentation scale; clip placement remains stored in integer CelStudio frames. Dragging is committed only after pointer release, and all server-side timeline validation still applies.
