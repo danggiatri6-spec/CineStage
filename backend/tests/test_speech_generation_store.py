@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import closing
 
 import pytest
 
@@ -151,7 +152,7 @@ def test_expired_lease_reclaim_fences_out_previous_worker(tmp_path):
     )
     first = store.claim(job["job_id"])
     assert first is not None
-    with store._connect() as db:
+    with closing(store._connect()) as db:
         db.execute(
             "UPDATE speech_generation_jobs SET lease_expires_at=? WHERE job_id=?",
             ((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(), job["job_id"]),
@@ -160,3 +161,39 @@ def test_expired_lease_reclaim_fences_out_previous_worker(tmp_path):
     assert second is not None
     assert second["lease_token"] != first["lease_token"]
     assert not store.renew_lease(job_id=job["job_id"], lease_token=first["lease_token"])
+
+
+
+def test_durable_generation_renews_lease_during_long_provider_call(tmp_path):
+    class SlowProvider(DurableFakeProvider):
+        async def synthesize(self, line, voice, *, idempotency_key):
+            await asyncio.sleep(3.6)
+            return await super().synthesize(line, voice, idempotency_key=idempotency_key)
+
+    line, voice = durable_request()
+    provider = SlowProvider()
+    store = SQLiteSpeechGenerationStore(tmp_path / "speech.sqlite3", lease_seconds=10)
+    request = {
+        "line": line.model_dump(mode="json"),
+        "voice": voice.model_dump(mode="json"),
+        "provider_id": provider.capabilities.provider_id,
+        "required_controls": [],
+    }
+    job = store.create_or_get(
+        tenant_id="tenant-a", project_id="project-a",
+        idempotency_key="long-running", request_sha256=store.request_digest(request),
+    )
+
+    async def run_and_probe():
+        task = asyncio.create_task(generate_dialogue_take_durable(
+            provider, line, voice, store=store, tenant_id="tenant-a",
+            project_id="project-a", idempotency_key="long-running",
+        ))
+        await asyncio.sleep(3.4)
+        # The heartbeat has renewed the lease; a competing worker cannot claim it.
+        assert store.claim(job["job_id"]) is None
+        return await task
+
+    take = asyncio.run(run_and_probe())
+    assert take.line_id == line.line_id
+    assert provider.calls == 1
