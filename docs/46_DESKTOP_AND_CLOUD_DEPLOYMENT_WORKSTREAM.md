@@ -77,3 +77,8 @@ capability is unavailable, and an unavailable capability must include a reason.
 This is a contract only. It does not yet discover or launch a local CelStudio
 process, connect to a remote API, synchronize projects, or provide authentication.
 The engine identity remains pinned to CelStudio; no 3D engine substitution is allowed.
+
+
+## Runtime contract validation increment
+
+Runtime descriptors now reject unknown deployment kinds, non-tuple capability collections, and invalid health timestamps. This strengthens the shared contract; concrete local process discovery and remote health adapters remain separate implementation tasks.
