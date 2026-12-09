@@ -128,7 +128,11 @@ def render_episode_video(adapter, series_root, episode_id: str, *, width: int | 
                 process.kill()
                 process.wait()
             if process.stdin is not None and not process.stdin.closed:
-                process.stdin.close()
+                try:
+                    process.stdin.close()
+                except OSError:
+                    # FFmpeg may already have exited and closed its input pipe.
+                    pass
         destination.unlink(missing_ok=True)
         silent.unlink(missing_ok=True)
         if isinstance(exc, (ValueError, NativeEpisodeExportError)):
