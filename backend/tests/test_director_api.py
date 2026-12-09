@@ -124,3 +124,28 @@ def test_plan_screenplay_coverage_endpoint_rejects_unfittable_selected_cuts():
         },
     )
     assert response.status_code == 422
+
+
+def test_parse_screenplay_text_endpoint_returns_reviewable_structure():
+    response = TestClient(app).post(
+        "/api/v1/director/parse-screenplay-text",
+        json={
+            "screenplay_id": "pilot",
+            "text": "INT. KITCHEN - NIGHT\\nALICE: Where were you?\\nBOB: At home.\\n"
+                    "内景：客厅 - 夜\\n张三：你去哪了？",
+        },
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["parse_metadata"]["status"] == "review_required"
+    assert len(data["scenes"]) == 2
+    assert data["scenes"][0]["beats"][0]["type"] == "dialogue"
+    assert data["scenes"][1]["beats"][0]["text"] == "你去哪了？"
+
+
+def test_parse_screenplay_text_endpoint_rejects_ambiguous_unstructured_text():
+    response = TestClient(app).post(
+        "/api/v1/director/parse-screenplay-text",
+        json={"text": "A person enters. Then they speak."},
+    )
+    assert response.status_code == 422
