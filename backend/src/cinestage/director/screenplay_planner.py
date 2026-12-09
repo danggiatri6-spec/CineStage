@@ -92,7 +92,7 @@ def plan_screenplay(
             speaker = beat.get("speaker") if beat["type"] == "dialogue" else beat.get("actor_id")
             if beat["type"] == "dialogue" and speaker not in actors:
                 raise ScreenplayPlanningError(f"{scene_id}.beats[{beat_index}]: dialogue speaker must be a scene character")
-            duration = _duration(beat, len(re.findall(r"\S+", text)), float(pause_seconds))
+            duration = _duration(beat, len(re.findall(r"\\S+", text)), float(words_per_second), float(pause_seconds))
             shot_id = str(beat.get("shot_id") or _stable_id("shot", screenplay_id, scene_id, str(beat_index), text))
             if shot_id in used_shot_ids:
                 raise ScreenplayPlanningError(f"duplicate generated shot_id: {shot_id}")
@@ -118,7 +118,7 @@ def plan_screenplay(
                 })
                 performance = {"actor_id": actor_id}
                 if beat["type"] == "dialogue" and actor_id == speaker:
-                    if beat.get("emotion"):\n                        performance["emotional_state"] = beat["emotion"]
+                    if beat.get("emotion"):
                     performance["performance_notes"] = beat.get("delivery") or "Deliver the supplied line naturally"
                 elif beat["type"] == "dialogue":
                     performance["gaze_target"] = {"entity": {"entity_id": speaker}}
