@@ -86,7 +86,7 @@ def validate_workspace_manifest(entries: tuple[WorkspaceFile, ...] | list[Worksp
         if not isinstance(entry, WorkspaceFile):
             raise TypeError(f"workspace manifest entry {index} must be WorkspaceFile")
         path = entry.relative_path
-        if (not isinstance(path, str) or not path or path.startswith("/")
+        if (not isinstance(path, str) or not path or path.startswith("/") or (len(path) >= 2 and path[0].isalpha() and path[1] == ":")
                 or "\\" in path or "\x00" in path
                 or any(part in ("", ".", "..") for part in path.split("/"))):
             raise ValueError(f"workspace manifest entry {index} has an unsafe relative path")
@@ -110,3 +110,52 @@ def workspace_manifest_sha256(entries: tuple[WorkspaceFile, ...] | list[Workspac
     ]
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+
+def verify_workspace_contents(
+    root: Path,
+    entries: tuple[WorkspaceFile, ...] | list[WorkspaceFile],
+) -> tuple[WorkspaceFile, ...]:
+    """Verify an extracted workspace exactly matches its immutable manifest.
+
+    Symlinks, non-regular files, path escapes, missing files, extra files, size
+    drift and digest drift are rejected. Hashing is streamed with bounded memory.
+    """
+    canonical = validate_workspace_manifest(entries)
+    root_path = Path(root).resolve(strict=True)
+    if not root_path.is_dir():
+        raise ValueError("workspace root must be a directory")
+    expected = {item.relative_path: item for item in canonical}
+    observed: set[str] = set()
+
+    for candidate in root_path.rglob("*"):
+        if candidate.is_symlink():
+            raise ValueError(f"workspace contains a symbolic link: {candidate.relative_to(root_path).as_posix()}")
+        if candidate.is_dir():
+            continue
+        if not candidate.is_file():
+            raise ValueError(f"workspace contains a non-regular file: {candidate.relative_to(root_path).as_posix()}")
+        resolved = candidate.resolve(strict=True)
+        try:
+            resolved.relative_to(root_path)
+        except ValueError:
+            raise ValueError("workspace file escapes the workspace root") from None
+        relative = candidate.relative_to(root_path).as_posix()
+        if relative not in expected:
+            raise ValueError(f"workspace contains an unmanifested file: {relative}")
+        item = expected[relative]
+        if candidate.stat().st_size != item.size_bytes:
+            raise ValueError(f"workspace file size mismatch: {relative}")
+        digest = hashlib.sha256()
+        with candidate.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != item.sha256:
+            raise ValueError(f"workspace file SHA-256 mismatch: {relative}")
+        observed.add(relative)
+
+    missing = sorted(set(expected) - observed)
+    if missing:
+        raise ValueError("workspace is missing manifested files: " + ", ".join(missing))
+    return canonical
