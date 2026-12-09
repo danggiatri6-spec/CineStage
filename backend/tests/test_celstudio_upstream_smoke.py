@@ -368,3 +368,54 @@ def test_performance_visemes_compile_into_native_puppet_channels(real_celstudio_
         [1.0, 0.9, "linear"],
         [6.0, 1.0, "linear"],
     ]
+
+
+def test_aligned_phonemes_generate_real_celstudio_puppet_mouth_channels(real_celstudio_project):
+    from celstudio.v2 import project
+    from cinestage.celstudio.performance_adapter import viseme_actions_for_celstudio
+    from cinestage.editorial.performance import (
+        PerformanceTrack, PhonemeEvent, phoneme_viseme_keyframes,
+    )
+
+    root = real_celstudio_project
+    script = project.load(root)
+    shot = next(item for item in script["shots"] if item["id"] == "s01")
+    actor_id = shot["actors"][0]["id"]
+    duration_frames = int(round(shot["duration"] * script["fps"]))
+    assert duration_frames > 36
+
+    track = PerformanceTrack(
+        actor_id=actor_id,
+        sample_rate=48000,
+        fps_num=int(script["fps"]),
+        phonemes=(
+            PhonemeEvent("AA", 0, 24000, "AA"),
+            PhonemeEvent("M", 48000, 72000, "MBP"),
+        ),
+    )
+    visemes = phoneme_viseme_keyframes(track, duration_frames=duration_frames)
+    assert [(key.frame, key.mouth_open) for key in visemes[:4]] == [
+        (0, 0.95), (12, 0.0), (24, 0.0), (36, 0.0),
+    ]
+    actions = viseme_actions_for_celstudio(
+        PerformanceTrack(
+            actor_id=actor_id,
+            sample_rate=track.sample_rate,
+            fps_num=track.fps_num,
+            fps_den=track.fps_den,
+            visemes=visemes,
+        ),
+        duration_frames=duration_frames,
+    )
+    shot.setdefault("actions", []).extend(actions)
+
+    assert project.check(script, root) == []
+    compiled = project.compile_script(script, root)
+    compiled_shot = next(item for item in compiled["shots"] if item["id"] == "s01")
+    compiled_actor = next(item for item in compiled_shot["actors"] if item["id"] == actor_id)
+    assert compiled_actor["channels"]["mouth_open"][:4] == [
+        [0.0, 0.95, "linear"],
+        [0.5, 0.0, "linear"],
+        [1.0, 0.0, "linear"],
+        [1.5, 0.0, "linear"],
+    ]
