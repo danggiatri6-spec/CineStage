@@ -28,7 +28,7 @@ class LocalDesktopBearerAuthenticator:
             tenant_id="local-desktop",
             project_id=project_id,
             roles={"director"},
-            scopes={"scripts:read", "scripts:write"},
+            scopes={"scripts:read", "scripts:write", "assets:read", "assets:write", "assets:review"},
         )
 
     def authenticate(self, request: Request) -> ExecutionPrincipal | None:
