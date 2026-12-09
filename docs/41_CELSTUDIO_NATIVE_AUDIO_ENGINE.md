@@ -21,6 +21,7 @@ The first native implementation slices are being maintained as ordered patches a
 - CelStudio's full-film render path now detects a saved `audio.json`, renders picture to a temporary silent MP4, mixes the native timeline to WAV and muxes AAC audio with FFmpeg while stream-copying the video. Single-shot renders remain silent by design because their local frame origin is not yet mapped to the full-project audio clock.
 - CineStage's authenticated Series/Episode API now exposes GET/PUT audio-project endpoints, backed by the same native CelStudio `audio.json` store and its independent revision guard.
 - The Series/Episode API also accepts bounded raw-body media uploads (100 MiB maximum) and normalizes supported FFmpeg-readable audio into project-owned 48 kHz stereo PCM16 WAV assets. The native import utility rejects path traversal and overwrite of an existing destination.
+- The native audio-project module exposes bounded, channel-separated PCM16 waveform peak extraction (up to 4,096 buckets) for project-owned Episode media; the authenticated Series/Episode API serves this data for editor waveform rendering without exposing filesystem paths outside the Episode workspace.
 
 This is a working first vertical slice, not completion of P0. Current limits: PCM16 WAV only, source sample rate must already match the project rate, mono/stereo only, no resampler/prober, no waveform cache, no bus/automation system, and no media-import UI or loudness/export validation report yet.
 
