@@ -159,3 +159,18 @@ def verify_workspace_contents(
     if missing:
         raise ValueError("workspace is missing manifested files: " + ", ".join(missing))
     return canonical
+
+
+
+def verify_workspace_snapshot(
+    root: Path,
+    snapshot: WorkspaceSnapshot,
+    entries: tuple[WorkspaceFile, ...] | list[WorkspaceFile],
+) -> tuple[WorkspaceFile, ...]:
+    """Verify both the snapshot's canonical manifest identity and its files."""
+    if not isinstance(snapshot, WorkspaceSnapshot):
+        raise TypeError("snapshot must be a WorkspaceSnapshot")
+    actual_manifest_digest = workspace_manifest_sha256(entries)
+    if actual_manifest_digest != snapshot.manifest_sha256:
+        raise ValueError("workspace manifest digest does not match the requested snapshot")
+    return verify_workspace_contents(root, entries)
