@@ -75,7 +75,9 @@ class RuntimeHealth:
         if not isinstance(self.healthy, bool):
             raise TypeError("healthy must be a boolean")
         try:
-            datetime.fromisoformat(self.checked_at.replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(self.checked_at.replace("Z", "+00:00"))
+            if parsed.tzinfo is None or parsed.utcoffset() is None:
+                raise ValueError("timestamp must include a timezone offset")
         except (AttributeError, ValueError) as exc:
             raise ValueError("checked_at must be an ISO-8601 timestamp") from exc
 
