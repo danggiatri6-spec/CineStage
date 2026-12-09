@@ -210,3 +210,64 @@ def test_native_waveform_peaks_are_bounded_channel_separated_and_project_scoped(
         audio_project.waveform_peaks(tmp_path, "../outside.wav")
     with pytest.raises(AudioProjectError, match="between 1 and 4096"):
         audio_project.waveform_peaks(tmp_path, "audio/imports/stereo.wav", buckets=5000)
+
+
+
+def test_native_audio_edit_operations_move_trim_split_and_persist_stable_ids(tmp_path):
+    media = tmp_path / "source.wav"
+    with wave.open(str(media), "wb") as writer:
+        writer.setnchannels(2)
+        writer.setsampwidth(2)
+        writer.setframerate(48000)
+        writer.writeframes(b"".join(
+            int(1000).to_bytes(2, "little", signed=True) for _ in range(48000 * 2)
+        ))
+    track_id = "track-main"
+    clip_id = "clip-main"
+    timeline = AudioTimeline(
+        fps_num=24,
+        tracks=(AudioTrack(
+            track_id=track_id,
+            clips=(AudioClip(path=media, start_frame=0, clip_id=clip_id),),
+        ),),
+    )
+    initial = save_project(tmp_path, timeline, expected_revision=0)
+    moved = edit_project(tmp_path, [
+        {"type": "move_clip", "track_id": track_id, "clip_id": clip_id, "start_frame": 12},
+        {"type": "set_clip", "track_id": track_id, "clip_id": clip_id,
+         "gain_db": -6.0, "fade_in_frames": 3, "fade_out_frames": 4},
+    ], expected_revision=initial.revision)
+    assert moved.revision == 2
+    stored = load_project(tmp_path)
+    clip = stored.timeline.tracks[0].clips[0]
+    assert clip.clip_id == clip_id
+    assert clip.start_frame == 12
+    assert clip.gain_db == -6.0
+    assert clip.fade_in_frames == 3
+
+    split = edit_project(tmp_path, [
+        {"type": "split_clip", "track_id": track_id, "clip_id": clip_id, "at_frame": 36}
+    ], expected_revision=2)
+    assert split.revision == 3
+    clips = load_project(tmp_path).timeline.tracks[0].clips
+    assert len(clips) == 2
+    assert clips[0].clip_id == clip_id
+    assert clips[1].clip_id != clip_id
+    assert clips[1].start_frame == 36
+    assert clips[0].source_out_sample == clips[1].source_in_sample
+
+
+def test_native_audio_edit_operations_reject_invalid_and_stale_edits(tmp_path):
+    media = tmp_path / "source.wav"
+    with wave.open(str(media), "wb") as writer:
+        writer.setnchannels(2)
+        writer.setsampwidth(2)
+        writer.setframerate(48000)
+        writer.writeframes(b"\x00\x00\x00\x00" * 4800)
+    timeline = AudioTimeline(fps_num=24, tracks=(AudioTrack(
+        clips=(AudioClip(path=media, start_frame=0),)),))
+    save_project(tmp_path, timeline, expected_revision=0)
+    with pytest.raises(AudioProjectError, match="revision conflict"):
+        edit_project(tmp_path, [{"type": "add_track"}], expected_revision=0)
+    with pytest.raises(AudioProjectError, match="unsupported"):
+        edit_project(tmp_path, [{"type": "teleport_clip"}], expected_revision=1)
