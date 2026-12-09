@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
-import shutil
 
 import pytest
 
@@ -14,7 +14,7 @@ assert SPEC.loader is not None
 SPEC.loader.exec_module(BOOTSTRAP)
 
 
-def test_patched_source_overlay_keeps_upstream_pristine_and_is_repeatable(tmp_path):
+def make_patch_tree(tmp_path: Path):
     upstream = tmp_path / "upstream"
     upstream.mkdir()
     (upstream / "module.py").write_text("value = 'upstream'\n", encoding="utf-8")
@@ -29,46 +29,84 @@ def test_patched_source_overlay_keeps_upstream_pristine_and_is_repeatable(tmp_pa
         "+value = 'enhanced'\n",
         encoding="utf-8",
     )
+    return upstream, patch_root, patch
+
+
+def test_overlay_is_pristine_repeatable_and_records_patch_set(tmp_path):
+    upstream, patch_root, _ = make_patch_tree(tmp_path)
     output = tmp_path / "generated" / "celstudio"
     patches = ["0001-native-enhancement.patch"]
 
-    result = BOOTSTRAP.prepare_patched_source(
-        upstream, output, patch_root, patches, "pinned-commit"
-    )
+    result = BOOTSTRAP.prepare_patched_source(upstream, output, patch_root, patches, "pinned")
     assert result == output.resolve()
     assert (upstream / "module.py").read_text(encoding="utf-8") == "value = 'upstream'\n"
     assert (output / "module.py").read_text(encoding="utf-8") == "value = 'enhanced'\n"
+    assert json.loads((output / BOOTSTRAP.MARKER).read_text())["patches"] == patches
 
-    # A second bootstrap rebuilds from pristine source rather than double-applying.
-    BOOTSTRAP.prepare_patched_source(upstream, output, patch_root, patches, "pinned-commit")
+    BOOTSTRAP.prepare_patched_source(upstream, output, patch_root, patches, "pinned")
     assert (output / "module.py").read_text(encoding="utf-8") == "value = 'enhanced'\n"
 
 
-def test_patched_source_refuses_to_replace_unmarked_directory(tmp_path):
-    upstream = tmp_path / "upstream"
-    upstream.mkdir()
+def test_overlay_rebuilds_when_patch_set_changes(tmp_path):
+    upstream, patch_root, _ = make_patch_tree(tmp_path)
+    output = tmp_path / "output"
+    BOOTSTRAP.prepare_patched_source(
+        upstream, output, patch_root, ["0001-native-enhancement.patch"], "pinned"
+    )
+    second = patch_root / "0002-second.patch"
+    second.write_text(
+        "--- a/module.py\n+++ b/module.py\n@@ -1 +1 @@\n"
+        "-value = 'enhanced'\n+value = 'second'\n",
+        encoding="utf-8",
+    )
+    BOOTSTRAP.prepare_patched_source(
+        upstream, output, patch_root,
+        ["0001-native-enhancement.patch", "0002-second.patch"], "pinned"
+    )
+    marker = json.loads((output / BOOTSTRAP.MARKER).read_text())
+    assert marker["patches"] == ["0001-native-enhancement.patch", "0002-second.patch"]
+    assert (output / "module.py").read_text(encoding="utf-8") == "value = 'second'\n"
+
+
+def test_failed_patch_keeps_previous_overlay_intact(tmp_path):
+    upstream, patch_root, _ = make_patch_tree(tmp_path)
+    output = tmp_path / "output"
+    BOOTSTRAP.prepare_patched_source(
+        upstream, output, patch_root, ["0001-native-enhancement.patch"], "pinned"
+    )
+    broken = patch_root / "broken.patch"
+    broken.write_text("not a patch\n", encoding="utf-8")
+
+    with pytest.raises(Exception):
+        BOOTSTRAP.prepare_patched_source(
+            upstream, output, patch_root,
+            ["0001-native-enhancement.patch", "broken.patch"], "pinned"
+        )
+    assert (output / "module.py").read_text(encoding="utf-8") == "value = 'enhanced'\n"
+
+
+def test_refuses_to_replace_unmarked_directory(tmp_path):
+    upstream, patch_root, _ = make_patch_tree(tmp_path)
     output = tmp_path / "output"
     output.mkdir()
     (output / "user-data.txt").write_text("keep", encoding="utf-8")
-    patch_root = tmp_path / "patches"
-    patch_root.mkdir()
 
     with pytest.raises(SystemExit, match="unmarked directory"):
         BOOTSTRAP.prepare_patched_source(
-            upstream, output, patch_root, ["missing.patch"], "pinned-commit"
+            upstream, output, patch_root, ["missing.patch"], "pinned"
         )
     assert (output / "user-data.txt").read_text(encoding="utf-8") == "keep"
 
 
-def test_patch_paths_cannot_escape_patch_root(tmp_path):
-    upstream = tmp_path / "upstream"
-    upstream.mkdir()
-    patch_root = tmp_path / "patches"
-    patch_root.mkdir()
+def test_patch_paths_and_symlinks_cannot_escape_patch_root(tmp_path):
+    upstream, patch_root, _ = make_patch_tree(tmp_path)
     outside = tmp_path / "outside.patch"
     outside.write_text("not a patch", encoding="utf-8")
+    (patch_root / "escape.patch").symlink_to(outside)
 
-    with pytest.raises(SystemExit, match="Invalid or missing"):
-        BOOTSTRAP.prepare_patched_source(
-            upstream, tmp_path / "output", patch_root, ["../outside.patch"], "pinned-commit"
-        )
+    for relative in ("../outside.patch", "escape.patch"):
+        with pytest.raises(SystemExit, match="Invalid or missing"):
+            BOOTSTRAP.prepare_patched_source(
+                upstream, tmp_path / f"output-{relative.replace('/', '-')}",
+                patch_root, [relative], "pinned"
+            )
