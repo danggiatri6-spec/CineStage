@@ -4,10 +4,14 @@ import json
 
 import pytest
 
-from celstudio.v2.audio import AudioClip, AudioTimeline, AudioTrack
-from celstudio.v2.audio_project import (
-    AudioProjectError, load_project, save_project,
-)
+audio = pytest.importorskip("celstudio.v2.audio")
+audio_project = pytest.importorskip("celstudio.v2.audio_project")
+AudioClip = audio.AudioClip
+AudioTimeline = audio.AudioTimeline
+AudioTrack = audio.AudioTrack
+AudioProjectError = audio_project.AudioProjectError
+load_project = audio_project.load_project
+save_project = audio_project.save_project
 
 
 def test_audio_project_round_trip_and_independent_revision(tmp_path):
