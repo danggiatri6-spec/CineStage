@@ -6,6 +6,7 @@ This module owns validation and result acceptance, not network transport or secr
 from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
+from urllib.parse import urlsplit
 
 from cinestage.editorial.dialogue import (
     DialogueLine, SpeechProviderCapabilities, SpeechTake, VoiceProfile,
@@ -55,6 +56,8 @@ async def generate_dialogue_take(
         raise SpeechGenerationError("dialogue line references a different voice profile")
     if line.character_id != voice.character_id:
         raise SpeechGenerationError("dialogue speaker does not match voice profile character")
+    if line.locale != voice.locale:
+        raise SpeechGenerationError("dialogue locale does not match voice profile locale")
 
     capabilities = provider.capabilities
     decision = negotiate_speech_capabilities(line, voice, capabilities)
@@ -71,6 +74,17 @@ async def generate_dialogue_take(
         raise SpeechProviderResultError("provider take voice profile revision does not match request")
     if take.provider_id != capabilities.provider_id:
         raise SpeechProviderResultError("provider take provider_id does not match adapter capabilities")
+    if capabilities.output_sample_rates and take.sample_rate not in capabilities.output_sample_rates:
+        raise SpeechProviderResultError("provider take sample_rate was not declared by adapter capabilities")
+    parsed_uri = urlsplit(take.media_uri)
+    if parsed_uri.scheme == "https":
+        if not parsed_uri.hostname or parsed_uri.username is not None or parsed_uri.password is not None:
+            raise SpeechProviderResultError("provider media URI must be a valid HTTPS URL without userinfo")
+    elif parsed_uri.scheme == "asset":
+        if not parsed_uri.netloc or not parsed_uri.path or any(part in {".", ".."} for part in parsed_uri.path.split("/")):
+            raise SpeechProviderResultError("provider media asset URI is malformed")
+    else:
+        raise SpeechProviderResultError("provider media URI must use HTTPS or an asset URI")
     if take.review_status.value != "needs_review":
         raise SpeechProviderResultError("generated takes must enter review as needs_review")
     return take
