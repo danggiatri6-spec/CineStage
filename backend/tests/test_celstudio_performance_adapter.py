@@ -72,3 +72,56 @@ def test_viseme_projection_rejects_keys_that_celstudio_would_round_together():
     )
     with pytest.raises(ValueError, match="collapse to the same"):
         viseme_actions_for_celstudio(track, duration_frames=2)
+
+
+from cinestage.editorial.performance import PhonemeEvent, phoneme_viseme_keyframes
+
+
+def test_aligned_phonemes_generate_sample_clock_viseme_curve_with_silence_gaps():
+    track = PerformanceTrack(
+        actor_id="lead",
+        sample_rate=48000,
+        fps_num=24,
+        phonemes=(
+            PhonemeEvent("AH", 2000, 6000, "AA"),
+            PhonemeEvent("M", 8000, 10000, "MBP"),
+        ),
+    )
+    keys = phoneme_viseme_keyframes(track, duration_frames=12)
+    assert [(key.frame, key.mouth_open, key.mouth_w, key.mouth_round) for key in keys] == [
+        (0, 0.0, 1.0, 0.0),
+        (1, 0.95, 0.52, 0.05),
+        (3, 0.0, 1.0, 0.0),
+        (4, 0.0, 1.0, 0.0),
+        (5, 0.0, 1.0, 0.0),
+    ]
+
+
+def test_adjacent_phonemes_transition_without_inserting_silence():
+    track = PerformanceTrack(
+        actor_id="lead",
+        sample_rate=48000,
+        fps_num=24,
+        phonemes=(
+            PhonemeEvent("AH", 0, 2000, "AA"),
+            PhonemeEvent("M", 2000, 4000, "MBP"),
+        ),
+    )
+    keys = phoneme_viseme_keyframes(track, duration_frames=8)
+    assert [(key.frame, key.mouth_open) for key in keys] == [(0, 0.0), (1, 0.0)]
+
+
+def test_phoneme_viseme_conversion_fails_closed_for_unknown_labels_and_out_of_range():
+    unknown = PerformanceTrack(
+        actor_id="lead", sample_rate=48000, fps_num=24,
+        phonemes=(PhonemeEvent("X", 0, 2000, "unmapped"),),
+    )
+    with pytest.raises(ValueError, match="unsupported viseme"):
+        phoneme_viseme_keyframes(unknown, duration_frames=8)
+
+    outside = PerformanceTrack(
+        actor_id="lead", sample_rate=48000, fps_num=24,
+        phonemes=(PhonemeEvent("AA", 0, 2001, "AA"),),
+    )
+    with pytest.raises(ValueError, match="beyond"):
+        phoneme_viseme_keyframes(outside, duration_frames=1)
