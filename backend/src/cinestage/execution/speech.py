@@ -5,6 +5,7 @@ This module owns validation and result acceptance, not network transport or secr
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Protocol, runtime_checkable
 from urllib.parse import urlsplit
 
@@ -136,14 +137,34 @@ async def generate_dialogue_take_durable(
     if claimed is None:
         raise SpeechJobInProgress("speech generation is already running under another worker lease")
     lease_token = claimed["lease_token"]
+    stop_heartbeat = asyncio.Event()
+
+    async def renew_until_stopped() -> None:
+        interval = max(1.0, float(store.lease_seconds) / 3.0)
+        while True:
+            try:
+                await asyncio.wait_for(stop_heartbeat.wait(), timeout=interval)
+                return
+            except asyncio.TimeoutError:
+                if not store.renew_lease(job_id=job["job_id"], lease_token=lease_token):
+                    raise SpeechJobInProgress("speech generation lease was lost while provider work was running")
+
+    heartbeat = asyncio.create_task(renew_until_stopped())
     try:
         take = await generate_dialogue_take(
             provider, line, voice, idempotency_key=idempotency_key,
             required_controls=required_controls,
         )
+        stop_heartbeat.set()
+        await heartbeat
         store.complete(job_id=job["job_id"], lease_token=lease_token, take=take)
         return take
     except Exception as exc:
+        stop_heartbeat.set()
+        try:
+            await heartbeat
+        except Exception:
+            pass
         try:
             store.fail(
                 job_id=job["job_id"], lease_token=lease_token,
