@@ -88,3 +88,68 @@ async def generate_dialogue_take(
     if take.review_status.value != "needs_review":
         raise SpeechProviderResultError("generated takes must enter review as needs_review")
     return take
+
+
+
+class SpeechJobInProgress(SpeechGenerationError):
+    """Another worker currently owns the generation lease."""
+
+
+async def generate_dialogue_take_durable(
+    provider: SpeechProvider,
+    line: DialogueLine,
+    voice: VoiceProfile,
+    *,
+    store,
+    tenant_id: str,
+    project_id: str,
+    idempotency_key: str,
+    required_controls: tuple[str, ...] = (),
+) -> SpeechTake:
+    """Generate through a durable idempotency store.
+
+    A succeeded retry returns the persisted take without calling the provider.
+    A crashed worker's lease can be reclaimed after expiry using the same
+    provider idempotency key. The store must provide atomic claim/complete methods.
+    """
+    import asyncio
+    from cinestage.execution.speech_store import SpeechJobStateError
+
+    request = {
+        "line": line.model_dump(mode="json"),
+        "voice": voice.model_dump(mode="json"),
+        "provider_id": provider.capabilities.provider_id,
+        "required_controls": sorted(set(required_controls)),
+    }
+    digest = store.request_digest(request)
+    job = store.create_or_get(
+        tenant_id=tenant_id, project_id=project_id,
+        idempotency_key=idempotency_key, request_sha256=digest,
+    )
+    if job["status"] == "succeeded":
+        take = store.take_from_job(job)
+        if take is None:
+            raise SpeechProviderResultError("succeeded speech job has no persisted take")
+        return take
+    if job["status"] == "failed":
+        raise SpeechGenerationError("speech generation previously failed; use a new idempotency key")
+    claimed = store.claim(job["job_id"])
+    if claimed is None:
+        raise SpeechJobInProgress("speech generation is already running under another worker lease")
+    lease_token = claimed["lease_token"]
+    try:
+        take = await generate_dialogue_take(
+            provider, line, voice, idempotency_key=idempotency_key,
+            required_controls=required_controls,
+        )
+        store.complete(job_id=job["job_id"], lease_token=lease_token, take=take)
+        return take
+    except Exception as exc:
+        try:
+            store.fail(
+                job_id=job["job_id"], lease_token=lease_token,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+        except SpeechJobStateError:
+            pass
+        raise
