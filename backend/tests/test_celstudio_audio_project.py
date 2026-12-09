@@ -247,14 +247,14 @@ def test_native_audio_edit_operations_move_trim_split_and_persist_stable_ids(tmp
     assert clip.fade_in_frames == 3
 
     split = edit_project(tmp_path, [
-        {"type": "split_clip", "track_id": track_id, "clip_id": clip_id, "at_frame": 36}
+        {"type": "split_clip", "track_id": track_id, "clip_id": clip_id, "at_frame": 24}
     ], expected_revision=2)
     assert split.revision == 3
     clips = load_project(tmp_path).timeline.tracks[0].clips
     assert len(clips) == 2
     assert clips[0].clip_id == clip_id
     assert clips[1].clip_id != clip_id
-    assert clips[1].start_frame == 36
+    assert clips[1].start_frame == 24
     assert clips[0].source_out_sample == clips[1].source_in_sample
 
 
