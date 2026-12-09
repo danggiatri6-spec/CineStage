@@ -318,7 +318,7 @@ class ExecutionService:
         job = self.store.claim_next(worker_id, lease_seconds)
         if job is None:
             return None
-        provider = self.providers.get(job.provider_id)
+        provider = self._provider_for(job.provider_id, job.model_id)
         if provider is None:
             return self.store.finish_attempt(
                 job.job_id, worker_id, success=False, error=f"provider {job.provider_id!r} is not registered")
