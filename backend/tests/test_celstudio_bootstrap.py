@@ -110,3 +110,26 @@ def test_patch_paths_and_symlinks_cannot_escape_patch_root(tmp_path):
                 upstream, tmp_path / f"output-{relative.replace('/', '-')}",
                 patch_root, [relative], "pinned"
             )
+
+
+def test_overlay_applies_new_files_and_removes_temporary_git_metadata(tmp_path):
+    upstream, patch_root, _ = make_patch_tree(tmp_path)
+    patch = patch_root / "0002-add-module.patch"
+    patch.write_text(
+        "diff --git a/new_module.py b/new_module.py\\n"
+        "new file mode 100644\\n"
+        "--- /dev/null\\n"
+        "+++ b/new_module.py\\n"
+        "@@ -0,0 +1,2 @@\\n"
+        "+def answer():\\n"
+        "+    return 42\\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "output"
+    BOOTSTRAP.prepare_patched_source(
+        upstream, output, patch_root, ["0002-add-module.patch"], "pinned"
+    )
+    assert (output / "new_module.py").read_text(encoding="utf-8") == (
+        "def answer():\\n    return 42\\n"
+    )
+    assert not (output / ".git").exists()
