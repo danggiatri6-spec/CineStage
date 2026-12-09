@@ -487,7 +487,7 @@ def test_director_native_episode_exports_h264_with_native_audio(real_celstudio_p
     assert float(metadata["format"]["duration"]) > 0
 
 
-def test_pc_launcher_creates_series_with_real_pinned_celstudio(tmp_path):
+def test_pc_launcher_creates_series_with_real_pinned_celstudio(tmp_path, real_celstudio_project):
     """Exercise the actual first-run launcher path against the pinned engine API."""
     import runpy
     from celstudio.v2 import project
