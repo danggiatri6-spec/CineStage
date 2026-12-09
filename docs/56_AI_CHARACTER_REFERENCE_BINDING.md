@@ -46,3 +46,27 @@ digest, but any supplied digest must still be well-formed. This prevents an
 approved reference from entering a generation-ready snapshot with identity
 metadata but no content-integrity anchor. The media gateway must still verify
 the actual bytes against this digest when resolving the reference for a provider.
+
+
+## Scene, wardrobe, and prop continuity
+
+`build_scene_wardrobe_prop_references_from_bible` resolves environment, wardrobe,
+and prop references from approved active Asset Bible versions. It applies the same
+content-addressed reference and HTTPS provider-media requirements as character
+references. Multiple approved views require an explicit reference selection.
+
+Wardrobe is actor-bound: the caller must provide an explicit actor-to-character
+entity mapping and wardrobe-to-actor assignment, and the Asset Bible must contain
+the corresponding `WEARS` relationship. The adapter does not infer who wears
+an item from names, dialogue, or visual prompts.
+
+Cross-shot continuity validation now pins:
+- the character asset/version/reference for each actor;
+- the wardrobe asset/version/reference for each actor;
+- the scene reference within a continuity group;
+- the version/reference of any prop that reappears in that group.
+
+Different props may enter or leave a scene; a prop that is repeated cannot silently
+change version. Intentional scene, wardrobe, or character changes should be modeled
+as a new continuity group or an explicit future change event, not hidden by replacing
+a reference midway through a group.
