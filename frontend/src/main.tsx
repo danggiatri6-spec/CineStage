@@ -118,10 +118,7 @@ function App() {
   const [approvedCoverageShotIds, setApprovedCoverageShotIds] = useState<string[]>([]);
   const [celstudioSetName, setCelstudioSetName] = useState("");
   const [characterMappingDraft, setCharacterMappingDraft] = useState("{}");
-  const [projectionDraft, setProjectionDraft] = useState(JSON.stringify({
-    pixels_per_meter: 100, origin_x: 960, ground_y: 900,
-    screen_right_axis: "x", depth_axis: "z"
-  }, null, 2));
+  const [projectionDraft, setProjectionDraft] = useState("{}");
   const [importingDirectorSequence, setImportingDirectorSequence] = useState(false);
 
   useEffect(() => () => {
@@ -310,6 +307,7 @@ function App() {
       return;
     }
     setPlanningScreenplay(true);
+    setApprovedCoverageShotIds([]);
     setError("");
     try {
       const response = await request("/api/v1/director/plan-screenplay-coverage", {
@@ -1109,7 +1107,7 @@ function App() {
                 <textarea className="screenplay-json compact" spellCheck={false} value={characterMappingDraft} onChange={(event) => setCharacterMappingDraft(event.target.value)} />
               </label>
               <label>2D 投影校準 JSON
-                <textarea className="screenplay-json compact" spellCheck={false} value={projectionDraft} onChange={(event) => setProjectionDraft(event.target.value)} />
+                <textarea className="screenplay-json compact" spellCheck={false} placeholder={'{"pixels_per_meter": 120, "origin_x": 960, "ground_y": 900, "screen_right_axis": "x", "depth_axis": "z"}'} value={projectionDraft} onChange={(event) => setProjectionDraft(event.target.value)} />
               </label>
               <div className="screenplay-actions">
                 <span className="subtle">{approvedCoverageShotIds.length} 個鏡頭已勾選 · Episode REV {timeline?.revision ?? "—"}</span>
