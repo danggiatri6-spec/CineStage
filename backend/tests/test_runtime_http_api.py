@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from cinestage.execution.principal import ExecutionPrincipal
 from cinestage.local_runtime import LocalRuntimeAdapter
-from cinestage.runtime_contracts import RuntimeHealth
+from cinestage.runtime_contracts import RuntimeCapability, RuntimeDescriptor, RuntimeHealth
 from cinestage.runtime_http_api import router
 
 
@@ -21,7 +21,16 @@ class Authenticator:
 
 class HealthyRuntime:
     def describe(self):
-        return LocalRuntimeAdapter(runtime_id="desktop-test", version="test").describe()
+        return RuntimeDescriptor(
+            runtime_id="desktop-test", deployment="desktop_local", version="test",
+            project_format_version="celstudio-v2",
+            capabilities=(
+                RuntimeCapability("native_project_edit", True),
+                RuntimeCapability("native_render", True),
+                RuntimeCapability("native_audio", True),
+                RuntimeCapability("native_mp4_export", True),
+            ),
+        )
 
     def health(self):
         return RuntimeHealth(healthy=True, checked_at=datetime.now(timezone.utc).isoformat())
