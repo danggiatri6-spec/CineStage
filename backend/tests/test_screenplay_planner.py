@@ -38,6 +38,11 @@ def test_plans_one_reviewable_director_shot_per_script_beat():
     assert emotional_plan["performances"][0]["emotional_state"] == "anxious"
     assert first["performances"][1]["gaze_target"]["entity"]["entity_id"] == "alice"
     assert first["constraints"][0]["status"] == "unresolved"
+    roles = [item["coverage_role"] for item in first["coverage_options"]]
+    assert roles == ["speaker_close_up", "listener_reaction", "two_shot"]
+    assert first["coverage_options"][0]["dialogue_owner"] == "alice"
+    assert first["coverage_options"][1]["recommended"] is False
+    assert result["plans"][2]["coverage_options"][0]["coverage_role"] == "action_master"
 
 
 def test_dialogue_duration_is_deterministic_and_configurable():
