@@ -8,6 +8,7 @@ from typing import Any
 import os
 import tempfile
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from cinestage.execution.principal import ExecutionPrincipal, require_execution_principal
@@ -365,6 +366,73 @@ def restore_series_episode_audio_history(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         if exc.__class__.__name__ == "AudioProjectError" and "nothing to " in str(exc):
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise _translate(exc) from exc
+
+
+@series_router.get("/{series_id}/episodes/{episode_id}/audio/media")
+def stream_series_episode_audio_media(
+    series_id: str, episode_id: str, request: Request,
+    media_path: str,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Stream an Episode-owned WAV with single-byte-range support for browser seeking."""
+    adapter, root = _series(request, series_id, principal)
+    resolver = getattr(adapter, "episode_audio_media_path", None)
+    if not callable(resolver):
+        raise HTTPException(status_code=503, detail="Configured CelStudio adapter has no native audio media reader")
+    try:
+        media_file = resolver(root, episode_id, media_path)
+        size = media_file.stat().st_size
+        if size <= 0:
+            raise HTTPException(status_code=404, detail="Audio media is empty")
+        start, end, status_code = 0, size - 1, 200
+        range_header = request.headers.get("range")
+        if range_header:
+            import re
+            match = re.fullmatch(r"bytes=(\\d*)-(\\d*)", range_header.strip())
+            if not match or (not match.group(1) and not match.group(2)):
+                raise HTTPException(status_code=416, detail="Invalid byte range",
+                                    headers={"Content-Range": f"bytes */{size}"})
+            first, last = match.groups()
+            if not first:
+                suffix_length = int(last)
+                if suffix_length <= 0:
+                    raise HTTPException(status_code=416, detail="Invalid byte range",
+                                        headers={"Content-Range": f"bytes */{size}"})
+                start = max(0, size - suffix_length)
+            else:
+                start = int(first)
+                end = min(size - 1, int(last)) if last else size - 1
+            if start >= size or end < start:
+                raise HTTPException(status_code=416, detail="Byte range is not satisfiable",
+                                    headers={"Content-Range": f"bytes */{size}"})
+            status_code = 206
+        length = end - start + 1
+
+        def chunks():
+            with media_file.open("rb") as handle:
+                handle.seek(start)
+                remaining = length
+                while remaining:
+                    chunk = handle.read(min(64 * 1024, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                    yield chunk
+
+        headers = {
+            "Accept-Ranges": "bytes",
+            "Content-Length": str(length),
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": "inline",
+        }
+        if status_code == 206:
+            headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+        return StreamingResponse(chunks(), status_code=status_code,
+                                 media_type="audio/wav", headers=headers)
+    except HTTPException:
+        raise
+    except Exception as exc:
         raise _translate(exc) from exc
 
 
