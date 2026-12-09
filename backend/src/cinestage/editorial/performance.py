@@ -6,6 +6,7 @@ curves onto CelStudio puppet controls or a provider's supported control inputs.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Literal
 
 
@@ -39,7 +40,7 @@ class VisemeKeyframe:
             raise ValueError("viseme frame must be non-negative")
         for name in ("mouth_open", "mouth_w", "mouth_round"):
             value = getattr(self, name)
-            if not 0.0 <= value <= 1.0:
+            if not math.isfinite(value) or not 0.0 <= value <= 1.0:
                 raise ValueError(f"{name} must be between 0 and 1")
 
 
@@ -90,8 +91,12 @@ class PerformanceTrack:
             raise ValueError("performance track clocks must be positive")
         if tuple(sorted(self.visemes, key=lambda item: item.frame)) != self.visemes:
             raise ValueError("viseme keyframes must be ordered by frame")
+        if len({item.frame for item in self.visemes}) != len(self.visemes):
+            raise ValueError("viseme keyframe frames must be unique")
         if tuple(sorted(self.phonemes, key=lambda item: item.start_sample)) != self.phonemes:
             raise ValueError("phoneme events must be ordered by sample")
+        if any(left.end_sample > right.start_sample for left, right in zip(self.phonemes, self.phonemes[1:])):
+            raise ValueError("phoneme events must not overlap")
         if tuple(sorted(self.acting, key=lambda item: item.start_frame)) != self.acting:
             raise ValueError("acting cues must be ordered by frame")
 
