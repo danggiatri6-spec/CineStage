@@ -7,6 +7,8 @@ large media out of API request bodies.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import json
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -83,3 +85,14 @@ def validate_workspace_manifest(entries: tuple[WorkspaceFile, ...] | list[Worksp
             raise ValueError(f"workspace manifest entry {index} has an invalid SHA-256 digest")
         normalized.append(entry)
     return tuple(sorted(normalized, key=lambda item: item.relative_path))
+
+
+def workspace_manifest_sha256(entries: tuple[WorkspaceFile, ...] | list[WorkspaceFile]) -> str:
+    """Hash the canonical manifest representation, independent of input order."""
+    canonical = validate_workspace_manifest(entries)
+    payload = [
+        {"path": item.relative_path, "size_bytes": item.size_bytes, "sha256": item.sha256}
+        for item in canonical
+    ]
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
