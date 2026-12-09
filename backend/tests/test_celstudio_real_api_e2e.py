@@ -6,10 +6,14 @@ it does not replace the engine with a fake adapter.
 """
 from __future__ import annotations
 
+import io
 import json
+import math
 import os
 import shutil
+import struct
 import subprocess
+import wave
 from pathlib import Path
 
 import pytest
@@ -145,9 +149,79 @@ def test_real_http_screenplay_to_native_episode_mp4(tmp_path: Path) -> None:
     assert frame.headers["content-type"].startswith("image/png")
     assert frame.content.startswith(b"\x89PNG\r\n\x1a\n")
 
+    # Exercise the real audio upload -> normalized Episode media -> native
+    # audio timeline -> MP4 mux path, not only the silent video encoder.
+    source_audio = io.BytesIO()
+    with wave.open(source_audio, "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(44100)
+        samples = (
+            int(5000 * math.sin(2 * math.pi * 440 * index / 44100))
+            for index in range(44100 * 4)
+        )
+        writer.writeframes(b"".join(struct.pack("<h", sample) for sample in samples))
+
+    uploaded = client.post(
+        f"/api/v1/celstudio/series/{series_id}/episodes/e2e-episode/audio/media",
+        content=source_audio.getvalue(),
+        headers={"Content-Type": "audio/wav"},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    media = uploaded.json()["media"]
+    assert media["sample_rate"] == 48000
+    assert media["channels"] == 2
+    assert media["encoding"] == "pcm_s16le"
+    assert media["duration_seconds"] == pytest.approx(4.0, abs=0.002)
+
+    saved_audio = client.put(
+        f"/api/v1/celstudio/series/{series_id}/episodes/e2e-episode/audio",
+        json={
+            "expected_revision": 0,
+            "audio_project": {
+                "schema_version": 1,
+                "fps_num": 24,
+                "fps_den": 1,
+                "sample_rate": 48000,
+                "channels": 2,
+                "tracks": [{
+                    "track_id": "track-e2e-dialogue",
+                    "gain_db": 0.0,
+                    "muted": False,
+                    "clips": [{
+                        "clip_id": "clip-e2e-dialogue",
+                        "path": media["path"],
+                        "start_frame": 0,
+                        "source_in_sample": 0,
+                        "source_out_sample": 192000,
+                        "gain_db": 0.0,
+                        "pan": 0.0,
+                        "fade_in_frames": 0,
+                        "fade_out_frames": 0,
+                    }],
+                }],
+            },
+        },
+    )
+    assert saved_audio.status_code == 200, saved_audio.text
+    assert saved_audio.json()["revision"] == 1
+
+    loaded_audio = client.get(
+        f"/api/v1/celstudio/series/{series_id}/episodes/e2e-episode/audio"
+    )
+    assert loaded_audio.status_code == 200, loaded_audio.text
+    assert loaded_audio.json()["audio_project"]["tracks"][0]["clips"][0]["path"] == media["path"]
+
+    waveform = client.get(
+        f"/api/v1/celstudio/series/{series_id}/episodes/e2e-episode/audio/waveform",
+        params={"media_path": media["path"], "buckets": 32},
+    )
+    assert waveform.status_code == 200, waveform.text
+    assert waveform.json()["bucket_count"] == 32
+
     exported = client.post(
         f"/api/v1/celstudio/series/{series_id}/episodes/e2e-episode/export",
-        params={"width": 320, "include_audio": "false"},
+        params={"width": 320},
     )
     assert exported.status_code == 200, exported.text
     assert exported.headers["content-type"].startswith("video/mp4")
@@ -165,8 +239,13 @@ def test_real_http_screenplay_to_native_episode_mp4(tmp_path: Path) -> None:
     )
     metadata = json.loads(probe.stdout)
     video = [stream for stream in metadata.get("streams", []) if stream.get("codec_type") == "video"]
+    audio = [stream for stream in metadata.get("streams", []) if stream.get("codec_type") == "audio"]
     assert len(video) == 1, metadata
+    assert len(audio) == 1, metadata
     assert video[0]["codec_name"] == "h264", metadata
     assert video[0]["width"] == 320, metadata
     assert int(video[0]["nb_frames"]) == coverage["timeline"]["total_frames"], metadata
-    assert not [stream for stream in metadata.get("streams", []) if stream.get("codec_type") == "audio"], metadata
+    assert audio[0]["codec_name"] == "aac", metadata
+    assert audio[0]["sample_rate"] == "48000", metadata
+    assert audio[0]["channels"] == 2, metadata
+    assert float(metadata["format"]["duration"]) == pytest.approx(4.0, abs=0.08), metadata
