@@ -42,6 +42,28 @@ export CINESTAGE_DESKTOP_TOKEN="$(python -c 'import secrets; print(secrets.token
 cinestage-desktop
 ```
 
-This is a local desktop runtime entry point, not an installer or a complete
-native desktop shell. Cloud deployment must use a tenant-aware authenticator
-and workspace provider rather than this local token adapter.
+## Windows quick start
+
+From the repository root, open PowerShell and run:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\\scripts\\start_desktop.ps1 -SeriesRoot "D:\\CineStage\\Projects\\MySeries" -SeriesId "my-series"
+```
+
+The script creates a project-local Python virtual environment, installs the
+backend, provisions the pinned CelStudio revision and CineStage patch overlay,
+installs frontend dependencies, builds the production UI, generates a
+per-launch bearer token, and starts the local server. It prints the token once;
+copy it into the editor connection panel. Pass `-Port 8010` or `-Token` to
+override the defaults.
+
+Prerequisites: Windows PowerShell, Python 3.11+, Git, and Node.js 22+ with npm.
+The supplied Series directory must already exist and contain `series.json`.
+The first launch requires network access to retrieve pinned source and package
+dependencies. The native CelStudio animation/render/export path does not require
+an AI provider.
+
+This is a bootstrap launcher, not yet a signed installer or a complete native
+desktop shell. Cloud deployment must use a tenant-aware authenticator and
+workspace provider rather than this local token adapter.
