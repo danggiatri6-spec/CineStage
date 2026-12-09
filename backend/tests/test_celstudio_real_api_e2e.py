@@ -48,6 +48,7 @@ def test_real_http_screenplay_to_native_episode_mp4(tmp_path: Path) -> None:
     source = Path(PROJECT_ROOT).expanduser().resolve()
     assert (source / "script.json").is_file()
     assert shutil.which("ffmpeg"), "CI must install FFmpeg"
+    assert shutil.which("espeak-ng"), "CI must install eSpeak NG for the Mandarin dialogue track"
     ffprobe = shutil.which("ffprobe")
     assert ffprobe, "CI must install ffprobe"
 
@@ -89,12 +90,12 @@ def test_real_http_screenplay_to_native_episode_mp4(tmp_path: Path) -> None:
                 {
                     "type": "dialogue", "speaker": "actor-a",
                     "text": "We need to finish this scene.",
-                    "duration_seconds": 3.0,
+                    "duration_seconds": 14.0,
                 },
                 {
                     "type": "action", "actor_id": "actor-b",
                     "text": "The listener turns toward the door.",
-                    "duration_seconds": 1.0,
+                    "duration_seconds": 6.0,
                 },
             ],
         }],
@@ -108,7 +109,7 @@ def test_real_http_screenplay_to_native_episode_mp4(tmp_path: Path) -> None:
     plans = [item["director_plan"] for item in coverage["shots"]]
     shot_ids = [item["shot_id"] for item in plans]
     assert len(shot_ids) == 4
-    assert coverage["timeline"]["total_frames"] == 96
+    assert coverage["timeline"]["total_frames"] == 480
 
     imported = client.post(
         f"/api/v1/celstudio/series/{series_id}/episodes/e2e-episode/director-sequence-import",
@@ -149,18 +150,41 @@ def test_real_http_screenplay_to_native_episode_mp4(tmp_path: Path) -> None:
     assert frame.headers["content-type"].startswith("image/png")
     assert frame.content.startswith(b"\x89PNG\r\n\x1a\n")
 
-    # Exercise the real audio upload -> normalized Episode media -> native
-    # audio timeline -> MP4 mux path, not only the silent video encoder.
+    # Build a 20-second Mandarin dialogue + low-level musical bed. eSpeak NG
+    # is used only as a deterministic offline voice source for this showcase.
+    speech_wav = tmp_path / "mandarin-dialogue.wav"
+    subprocess.run(
+        [
+            "espeak-ng", "-v", "cmn", "-s", "145", "-w", str(speech_wav),
+            "我们必须完成这场戏。现在，听门外的声音。",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    speech_pcm = tmp_path / "dialogue-44100.pcm"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error", "-i", str(speech_wav),
+            "-ar", "44100", "-ac", "1", "-f", "s16le", str(speech_pcm),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    speech_bytes = speech_pcm.read_bytes()
+    speech_samples = list(struct.unpack("<" + "h" * (len(speech_bytes) // 2), speech_bytes))
+    total_samples = 44100 * 20
+    mixed = bytearray()
+    for index in range(total_samples):
+        voice = speech_samples[index] if index < len(speech_samples) else 0
+        bed = int(650 * math.sin(2 * math.pi * 110 * index / 44100))
+        mixed.extend(struct.pack("<h", max(-32768, min(32767, voice + bed))))
     source_audio = io.BytesIO()
     with wave.open(source_audio, "wb") as writer:
         writer.setnchannels(1)
         writer.setsampwidth(2)
         writer.setframerate(44100)
-        samples = (
-            int(5000 * math.sin(2 * math.pi * 440 * index / 44100))
-            for index in range(44100 * 4)
-        )
-        writer.writeframes(b"".join(struct.pack("<h", sample) for sample in samples))
+        writer.writeframes(bytes(mixed))
 
     uploaded = client.post(
         f"/api/v1/celstudio/series/{series_id}/episodes/e2e-episode/audio/media",
@@ -193,7 +217,7 @@ def test_real_http_screenplay_to_native_episode_mp4(tmp_path: Path) -> None:
                         "path": media["path"],
                         "start_frame": 0,
                         "source_in_sample": 0,
-                        "source_out_sample": 192000,
+                        "source_out_sample": 960000,
                         "gain_db": 0.0,
                         "pan": 0.0,
                         "fade_in_frames": 0,
@@ -248,4 +272,11 @@ def test_real_http_screenplay_to_native_episode_mp4(tmp_path: Path) -> None:
     assert audio[0]["codec_name"] == "aac", metadata
     assert audio[0]["sample_rate"] == "48000", metadata
     assert audio[0]["channels"] == 2, metadata
-    assert float(metadata["format"]["duration"]) == pytest.approx(4.0, abs=0.08), metadata
+    assert float(metadata["format"]["duration"]) == pytest.approx(20.0, abs=0.08), metadata
+
+    showcase_output = os.environ.get("CINESTAGE_SHOWCASE_OUTPUT")
+    if showcase_output:
+        showcase_path = Path(showcase_output).expanduser().resolve()
+        showcase_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(output, showcase_path)
+        assert showcase_path.is_file() and showcase_path.stat().st_size > 1024
