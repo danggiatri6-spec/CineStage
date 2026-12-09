@@ -119,6 +119,7 @@ def main() -> int:
                 return 0
             except Exception:
                 log.flush()
+                print(log_path.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
                 raise
             finally:
                 stop_process(process)
