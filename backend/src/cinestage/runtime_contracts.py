@@ -42,6 +42,12 @@ class RuntimeDescriptor:
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} is required")
+        if self.deployment not in ("desktop_local", "cloud_remote"):
+            raise ValueError("deployment must be desktop_local or cloud_remote")
+        if not isinstance(self.capabilities, tuple) or any(
+            not isinstance(item, RuntimeCapability) for item in self.capabilities
+        ):
+            raise TypeError("capabilities must be a tuple of RuntimeCapability records")
         names = [item.name for item in self.capabilities]
         if len(names) != len(set(names)):
             raise ValueError("runtime capability names must be unique")
@@ -63,6 +69,15 @@ class RuntimeHealth:
     healthy: bool
     checked_at: str
     message: str | None = None
+
+    def __post_init__(self) -> None:
+        from datetime import datetime
+        if not isinstance(self.healthy, bool):
+            raise TypeError("healthy must be a boolean")
+        try:
+            datetime.fromisoformat(self.checked_at.replace("Z", "+00:00"))
+        except (AttributeError, ValueError) as exc:
+            raise ValueError("checked_at must be an ISO-8601 timestamp") from exc
 
 
 @runtime_checkable
