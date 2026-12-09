@@ -383,3 +383,105 @@ def test_director_coverage_sequence_imports_and_renders_with_real_celstudio(real
             series_root, "ep01", item["shot_id"], 0.0, width=320,
         )
         assert png.startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_director_native_episode_exports_h264_with_native_audio(real_celstudio_project):
+    """One acceptance path: screenplay -> coverage -> native Episode -> audio MP4."""
+    import json
+    import shutil
+    import subprocess
+
+    from celstudio.v2 import project
+    from cinestage.celstudio.director_bridge import (
+        CelStudioDirectorMapping, CelStudioProjection,
+        import_director_sequence_into_episode,
+    )
+    from cinestage.celstudio.native import NativeCelStudioAdapter
+    from cinestage.celstudio.render_export import render_episode_video
+    from cinestage.director.screenplay_planner import plan_screenplay
+    from cinestage.director.scene_coverage import build_scene_coverage
+
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg and ffprobe are required for the native MP4 acceptance test")
+
+    series_root = project.convert_series(real_celstudio_project)
+    adapter = NativeCelStudioAdapter.from_installed_runtime()
+    loaded = adapter.load_episode(series_root, "ep01")
+    characters = loaded["script"].get("characters", {})
+    sets = loaded["script"].get("sets", {})
+    assert characters and sets
+    character_id = next(iter(characters))
+    set_id = next(iter(sets))
+
+    planned = plan_screenplay({
+        "screenplay_id": "director-native-mp4-e2e",
+        "scenes": [{
+            "scene_id": "dialogue-scene",
+            "set_id": set_id,
+            "characters": ["lead", "listener"],
+            "beats": [{
+                "type": "dialogue", "speaker": "lead",
+                "text": "We leave before sunrise.", "duration_seconds": 3.0,
+            }],
+        }],
+    }, fps=float(loaded["script"]["fps"]))
+    coverage = build_scene_coverage(planned)
+    assert coverage["shots"]
+    mapping = CelStudioDirectorMapping(
+        set_name=set_id,
+        character_by_actor={"lead": character_id, "listener": character_id},
+        projection=CelStudioProjection(
+            pixels_per_meter=100, origin_x=640, ground_y=600,
+            screen_right_axis="x", depth_axis="z",
+        ),
+    )
+    imported = import_director_sequence_into_episode(
+        [item["director_plan"] for item in coverage["shots"]],
+        [item["shot_id"] for item in coverage["shots"]],
+        adapter, series_root, "ep01", mapping,
+        expected_revision=loaded["revision"],
+    )
+    assert imported["saved"] is True
+
+    episode_root = series_root / "episodes" / "ep01"
+    audio_dir = episode_root / "audio"
+    audio_dir.mkdir(exist_ok=True)
+    wav_path = audio_dir / "dialogue.wav"
+    with wave.open(str(wav_path), "wb") as writer:
+        writer.setnchannels(2)
+        writer.setsampwidth(2)
+        writer.setframerate(48000)
+        writer.writeframes((1200).to_bytes(2, "little", signed=True) * 2 * 48000)
+
+    fps = int(round(float(loaded["script"]["fps"])))
+    audio = {
+        "schema_version": 1, "fps_num": fps, "fps_den": 1,
+        "sample_rate": 48000, "channels": 2,
+        "tracks": [{
+            "gain_db": 0, "muted": False,
+            "clips": [{"path": "audio/dialogue.wav", "start_frame": 0}],
+        }],
+    }
+    saved_audio = adapter.save_episode_audio(
+        series_root, "ep01", audio, expected_revision=0,
+    )
+    assert saved_audio["revision"] == 1
+
+    exported = render_episode_video(adapter, series_root, "ep01", width=320)
+    output = Path(exported["file"])
+    assert output.is_file() and output.stat().st_size > 0
+    assert exported["audio_included"] is True
+
+    probe = subprocess.run([
+        "ffprobe", "-v", "error", "-show_entries",
+        "stream=codec_type,codec_name,width,height",
+        "-show_entries", "format=duration", "-of", "json", str(output),
+    ], check=True, capture_output=True, text=True)
+    metadata = json.loads(probe.stdout)
+    streams = metadata["streams"]
+    video = next(stream for stream in streams if stream["codec_type"] == "video")
+    audio_stream = next(stream for stream in streams if stream["codec_type"] == "audio")
+    assert video["codec_name"] == "h264"
+    assert video["width"] == 320
+    assert audio_stream["codec_name"] == "aac"
+    assert float(metadata["format"]["duration"]) > 0
