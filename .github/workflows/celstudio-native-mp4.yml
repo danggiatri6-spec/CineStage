@@ -46,6 +46,4 @@ jobs:
           sudo apt-get install -y libegl1 libgl1 libgles2 ffmpeg
       - name: Provision pinned runtime and render real MP4
         run: |
-          bash scripts/bootstrap_celstudio.sh python -m pytest \
-            backend/tests/test_celstudio_native_mp4_integration.py \\
-            backend/tests/test_celstudio_real_api_e2e.py -q
+          bash scripts/bootstrap_celstudio.sh python -m pytest backend/tests/test_celstudio_native_mp4_integration.py backend/tests/test_celstudio_real_api_e2e.py -q
