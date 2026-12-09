@@ -277,6 +277,8 @@ function App() {
       const audioPayload = await audioResponse.json() as { audio_project: AudioProject; revision: number };
       const nextAudio = { ...audioPayload.audio_project, revision: audioPayload.revision };
       setTimeline(nextTimeline);
+      setPlayheadSeconds(0);
+      setIsPlaying(false);
       setCatalogue(nextCatalogue);
       setAudioProject(nextAudio);
       setSelectedAudioTrack(nextAudio.tracks?.[0]?.track_id ?? "");
@@ -453,7 +455,7 @@ function App() {
 
   useEffect(() => {
     if (!isPlaying || !timeline) return;
-    const duration = Math.max(0, Number(timeline.duration ?? 0));
+    const duration = Math.max(0, Number(timeline.duration ?? timeline.shots?.reduce((sum, shot) => sum + Math.max(0, Number(shot.duration ?? 0)), 0) ?? 0));
     if (playheadSeconds >= duration) { setIsPlaying(false); return; }
     const timer = window.setInterval(() => {
       setPlayheadSeconds((current) => {
