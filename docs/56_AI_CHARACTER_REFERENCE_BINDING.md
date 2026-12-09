@@ -91,3 +91,26 @@ The adapter validates that:
 
 This bridge does not infer assets from screenplay text, generate signed URLs,
 or submit provider jobs. Scene/wardrobe/prop selections remain explicit inputs.
+
+
+## Execution-time shot-scoped media binding
+
+The execution service now accepts a `shot_control_manifests` array in the
+immutable prompt package. Each manifest is revalidated against the typed
+`ShotControlManifest` contract, and duplicate shot IDs are rejected.
+
+Before a job is authorized, every shot reference is checked against the
+authoritative Asset Bible snapshot by asset ID, active version ID, asset kind,
+and approved content-addressed reference digest. This prevents a client from
+injecting a reference from another project, version, or asset role.
+
+At worker submission time, the media resolver refreshes each distinct
+content-addressed reference once. It verifies tenant/project and snapshot scope,
+HTTPS URL safety, MIME type, expiry, returned reference identity, and exact
+content digest. The resulting provider media record is attached to
+`resolved_references` on the specific shot that uses it. Repeated references
+across shots share one resolution result without losing their per-shot binding.
+
+The legacy package-level `asset_bindings` path remains supported. This is a
+provider-neutral package contract; it does not claim a live vendor upload or
+submission API has been implemented.
