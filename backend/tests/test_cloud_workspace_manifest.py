@@ -6,6 +6,7 @@ import pytest
 from cinestage.execution.cloud_workspace import (
     WorkspaceFile, WorkspaceSnapshot, PublishedWorkspace,
     validate_workspace_manifest, workspace_manifest_sha256, verify_workspace_contents,
+    verify_workspace_snapshot,
 )
 
 
@@ -101,3 +102,19 @@ def test_workspace_content_verification_rejects_symlinks(tmp_path):
         verify_workspace_contents(
             tmp_path, [entry("linked.bin", size=len(b"outside"), digest=digest)]
         )
+
+
+
+def test_workspace_snapshot_verification_binds_manifest_digest(tmp_path):
+    payload = b"snapshot-bound bytes"
+    digest = hashlib.sha256(payload).hexdigest()
+    (tmp_path / "asset.bin").write_bytes(payload)
+    manifest = [entry("asset.bin", size=len(payload), digest=digest)]
+    snapshot = WorkspaceSnapshot(
+        "tenant", "project", 7, workspace_manifest_sha256(manifest)
+    )
+    assert verify_workspace_snapshot(tmp_path, snapshot, manifest) == tuple(manifest)
+
+    changed_manifest = [entry("asset.bin", size=len(payload), digest="c" * 64)]
+    with pytest.raises(ValueError, match="manifest digest"):
+        verify_workspace_snapshot(tmp_path, snapshot, changed_manifest)
