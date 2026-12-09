@@ -16,6 +16,7 @@ AudioProjectError = audio_project.AudioProjectError
 load_project = audio_project.load_project
 save_project = audio_project.save_project
 render_project_audio = audio_project.render_project_audio
+import_media = audio_project.import_media
 
 
 def test_audio_project_round_trip_and_independent_revision(tmp_path):
@@ -139,3 +140,41 @@ def test_native_celstudio_api_module_loads_with_audio_render_integration():
     from celstudio.v2 import api
 
     assert api is not None
+
+
+
+def test_native_audio_import_normalizes_source_rate_and_owns_project_media(tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        pytest.skip("FFmpeg and ffprobe are required for native audio import")
+
+    source = tmp_path.parent / "upload-source.wav"
+    with wave.open(str(source), "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(44100)
+        writer.writeframes((1200).to_bytes(2, "little", signed=True) * 4410)
+
+    project_root = tmp_path / "episode"
+    project_root.mkdir()
+    imported = import_media(
+        project_root, source, "audio/imports/dialogue.wav", ffmpeg=ffmpeg
+    )
+    target = project_root / imported["path"]
+
+    assert target.is_file()
+    assert imported["sample_rate"] == 48000
+    assert imported["channels"] == 2
+    assert imported["encoding"] == "pcm_s16le"
+    assert imported["duration_seconds"] == pytest.approx(0.1, abs=0.002)
+    with wave.open(str(target), "rb") as reader:
+        assert reader.getframerate() == 48000
+        assert reader.getnchannels() == 2
+        assert reader.getsampwidth() == 2
+
+    with pytest.raises(AudioProjectError, match="already exists"):
+        import_media(project_root, source, "audio/imports/dialogue.wav", ffmpeg=ffmpeg)
+
+    with pytest.raises(AudioProjectError, match="safe project-relative"):
+        import_media(project_root, source, "../escape.wav", ffmpeg=ffmpeg)
