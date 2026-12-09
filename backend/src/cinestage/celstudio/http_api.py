@@ -97,6 +97,12 @@ class SaveNativeEpisodeAudioRequest(BaseModel):
     expected_revision: int = Field(ge=0)
 
 
+class PatchNativeEpisodeAudioRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operations: list[dict[str, Any]] = Field(min_length=1, max_length=200)
+    expected_revision: int = Field(ge=0)
+
+
 class PatchNativeEpisodeTimelineRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(ge=0)
@@ -311,6 +317,26 @@ async def import_series_episode_audio_media(
     finally:
         if temporary and os.path.exists(temporary):
             os.unlink(temporary)
+
+
+@series_router.patch("/{series_id}/episodes/{episode_id}/audio")
+def edit_series_episode_audio(
+    series_id: str, episode_id: str, payload: PatchNativeEpisodeAudioRequest,
+    request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Apply native audio timeline edits atomically using stable track/clip IDs."""
+    adapter, root = _series(request, series_id, principal, write=True)
+    editor = getattr(adapter, "edit_episode_audio", None)
+    if not callable(editor):
+        raise HTTPException(status_code=503, detail="Configured CelStudio adapter has no native audio editing API")
+    try:
+        return editor(root, episode_id, payload.operations,
+                      expected_revision=payload.expected_revision)
+    except Exception as exc:
+        if exc.__class__.__name__ == "AudioProjectError" and "revision conflict" in str(exc):
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise _translate(exc) from exc
 
 
 @series_router.get("/{series_id}/episodes/{episode_id}/audio/waveform")
