@@ -6,6 +6,8 @@ on:
     paths:
       - "backend/src/cinestage/celstudio/**"
       - "backend/tests/test_celstudio_upstream_smoke.py"
+      - "backend/tests/test_celstudio_bootstrap.py"
+      - "backend/cinestage-runtime/patches/**"
       - "backend/cinestage-runtime/celstudio.lock.json"
       - "scripts/bootstrap_celstudio.py"
       - ".github/workflows/celstudio-native-smoke.yml"
@@ -41,6 +43,13 @@ jobs:
           path: .runtime/CartoonAI
           persist-credentials: false
 
+      - name: Build isolated CineStage-patched CelStudio source
+        run: >-
+          python scripts/bootstrap_celstudio.py
+          --checkout-dir .runtime/CartoonAI
+          --patched-dir .runtime/CartoonAI-cinestage
+          --no-install
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -64,7 +73,7 @@ jobs:
 
       - name: Verify native project load, compile and real Stage render
         env:
-          CINESTAGE_CELSTUDIO_ROOT: ${{ github.workspace }}/.runtime/CartoonAI
-          PYTHONPATH: ${{ github.workspace }}/.runtime/CartoonAI:${{ github.workspace }}/backend/src
+          CINESTAGE_CELSTUDIO_ROOT: ${{ github.workspace }}/.runtime/CartoonAI-cinestage
+          PYTHONPATH: ${{ github.workspace }}/.runtime/CartoonAI-cinestage:${{ github.workspace }}/backend/src
         working-directory: backend
         run: python -m pytest tests/test_celstudio_upstream_smoke.py -q
