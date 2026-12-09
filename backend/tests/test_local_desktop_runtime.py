@@ -22,8 +22,8 @@ def test_local_auth_accepts_valid_token_only_from_loopback():
     authenticator = LocalDesktopBearerAuthenticator(token=TOKEN, project_id="series-a")
     principal = authenticator.authenticate(request())
     assert principal is not None
-    assert principal.project_id == "series-a"\n    assert {"assets:read", "assets:write", "assets:review"}.issubset(principal.scopes)
-    assert principal.scopes == {"scripts:read", "scripts:write"}
+    assert principal.project_id == "series-a"
+    assert {"scripts:read", "scripts:write", "assets:read", "assets:write", "assets:review"} == principal.scopes
 
 
 @pytest.mark.parametrize("authorization", ["", "Basic " + TOKEN, "Bearer wrong", "Bearer "])
