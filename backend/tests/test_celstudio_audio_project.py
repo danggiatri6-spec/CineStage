@@ -178,3 +178,35 @@ def test_native_audio_import_normalizes_source_rate_and_owns_project_media(tmp_p
 
     with pytest.raises(AudioProjectError, match="safe project-relative"):
         import_media(project_root, source, "../escape.wav", ffmpeg=ffmpeg)
+
+
+
+def test_native_waveform_peaks_are_bounded_channel_separated_and_project_scoped(tmp_path):
+    media_dir = tmp_path / "audio" / "imports"
+    media_dir.mkdir(parents=True)
+    media = media_dir / "stereo.wav"
+    with wave.open(str(media), "wb") as writer:
+        writer.setnchannels(2)
+        writer.setsampwidth(2)
+        writer.setframerate(48000)
+        frames = [
+            (1000, -2000), (2000, -1000), (-3000, 4000), (500, 600),
+            (1200, -700), (-800, 900), (100, 200), (300, 400),
+        ]
+        writer.writeframes(b"".join(
+            int(v).to_bytes(2, "little", signed=True) for pair in frames for v in pair
+        ))
+
+    result = audio_project.waveform_peaks(tmp_path, "audio/imports/stereo.wav", buckets=2)
+    assert result["sample_rate"] == 48000
+    assert result["channels"] == 2
+    assert result["total_samples"] == 8
+    assert result["bucket_count"] == 2
+    assert result["peaks"][0]["channels"][0]["max"] == pytest.approx(2000 / 32768)
+    assert result["peaks"][0]["channels"][1]["min"] == pytest.approx(-2000 / 32768)
+    assert result["peaks"][1]["channels"][0]["min"] == pytest.approx(-800 / 32768)
+
+    with pytest.raises(AudioProjectError, match="inside the project"):
+        audio_project.waveform_peaks(tmp_path, "../outside.wav")
+    with pytest.raises(AudioProjectError, match="between 1 and 4096"):
+        audio_project.waveform_peaks(tmp_path, "audio/imports/stereo.wav", buckets=5000)
