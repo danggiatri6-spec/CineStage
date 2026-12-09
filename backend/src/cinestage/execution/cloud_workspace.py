@@ -51,7 +51,7 @@ class CloudWorkspaceStore(Protocol):
         ...
 
     def publish(self, snapshot: WorkspaceSnapshot, workspace: Path, *,
-                fencing_token: str) -> PublishedWorkspace:
+                fencing_token: int) -> PublishedWorkspace:
         """Upload outputs and atomically publish a new immutable manifest."""
         ...
 
