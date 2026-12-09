@@ -365,6 +365,18 @@ class FakeSeriesAdapter(FakeAdapter):
             raise type("ScriptError", (Exception,), {})("stale revision")
         return SimpleNamespace(root=Path(root) / "episodes" / episode_id, script=script,
                                revision=3, stored_script={**script, "revision": 3})
+    def load_episode_audio(self, root, episode_id):
+        return {
+            "audio_project": {
+                "schema_version": 1, "fps_num": 24, "fps_den": 1,
+                "sample_rate": 48000, "channels": 2, "tracks": [],
+            },
+            "revision": 2,
+        }
+    def save_episode_audio(self, root, episode_id, audio_project, *, expected_revision):
+        if expected_revision != 2:
+            raise type("AudioProjectError", (ValueError,), {})("audio project revision conflict")
+        return {"audio_project": {**audio_project, "revision": 3}, "revision": 3}
     def patch_episode_timeline(self, root, episode_id, operations, *, expected_revision):
         if expected_revision != 2:
             raise type("ScriptError", (Exception,), {})("stale revision")
@@ -556,3 +568,55 @@ def test_series_episode_frame_requires_read_scope(tmp_path):
         "/api/v1/celstudio/series/demo/episodes/ep-01/shots/shot-1/frame"
     )
     assert response.status_code == 403
+
+
+
+def test_series_episode_audio_project_get_put_and_revision_conflict(tmp_path):
+    client = make_series_client(tmp_path)
+    base = "/api/v1/celstudio/series/demo/episodes/ep-01/audio"
+
+    loaded = client.get(base)
+    assert loaded.status_code == 200, loaded.text
+    assert loaded.json()["revision"] == 2
+    assert loaded.json()["audio_project"]["sample_rate"] == 48000
+
+    project = {
+        "schema_version": 1,
+        "fps_num": 24,
+        "fps_den": 1,
+        "sample_rate": 48000,
+        "channels": 2,
+        "tracks": [],
+    }
+    saved = client.put(base, json={
+        "audio_project": project,
+        "expected_revision": 2,
+    })
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["revision"] == 3
+    assert saved.json()["audio_project"]["revision"] == 3
+
+    stale = client.put(base, json={
+        "audio_project": project,
+        "expected_revision": 1,
+    })
+    assert stale.status_code == 409
+
+
+def test_series_episode_audio_routes_enforce_scopes_and_project_boundary(tmp_path):
+    base = "/api/v1/celstudio/series/demo/episodes/ep-01/audio"
+    no_read = make_series_client(tmp_path, scopes=frozenset())
+    assert no_read.get(base).status_code == 403
+
+    no_write = make_series_client(tmp_path, scopes=frozenset({"scripts:read"}))
+    denied = no_write.put(base, json={
+        "audio_project": {
+            "schema_version": 1, "fps_num": 24, "fps_den": 1,
+            "sample_rate": 48000, "channels": 2, "tracks": [],
+        },
+        "expected_revision": 2,
+    })
+    assert denied.status_code == 403
+
+    cross_project = make_series_client(tmp_path, project_id="another-project")
+    assert cross_project.get(base).status_code == 403
