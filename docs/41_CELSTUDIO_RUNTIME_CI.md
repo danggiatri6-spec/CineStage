@@ -6,7 +6,7 @@ CineStage consumes CelStudio as a source checkout, not as a guessed PyPI package
 
 The bootstrap creates two separate directories:
 - an untouched upstream checkout at the exact pinned commit;
-- an isolated CineStage overlay with all four patches applied in lock-file order.
+- an isolated CineStage overlay with all three patches applied in lock-file order.
 
 The upstream checkout remains pristine. The active Python import path points to the patched overlay. The overlay marker records the upstream commit and exact patch list.
 
