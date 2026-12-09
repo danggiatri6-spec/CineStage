@@ -192,3 +192,78 @@ def test_adapter_emits_reciprocal_links_only_for_adjacent_same_scene_shots():
     assert result[1].continuity_previous_shot_id == "s1"
     assert result[1].continuity_next_shot_id is None
     assert result[2].continuity_previous_shot_id is None
+
+
+
+def test_explicit_asset_bible_references_are_attached_to_the_exact_shot():
+    from cinestage.execution.control_manifest import ReferenceAsset
+
+    refs = {
+        "s1": (
+            ReferenceAsset(
+                asset_id="room-v1", role="scene", version_id="room-version",
+                content_sha256="b" * 64, uri="https://media.example.test/room",
+            ),
+            ReferenceAsset(
+                asset_id="coat-v1", role="wardrobe", actor_id="hero",
+                version_id="coat-version", content_sha256="c" * 64,
+                uri="https://media.example.test/coat",
+            ),
+            ReferenceAsset(
+                asset_id="cup-v1", role="prop", version_id="cup-version",
+                content_sha256="d" * 64, uri="https://media.example.test/cup",
+            ),
+        )
+    }
+    result = director_sequence_to_manifests(
+        _sequence([_shot("s1")]), project_id="p1", episode_id="e1",
+        asset_bindings={"hero": [_ref()]},
+        references_by_shot_id=refs,
+    )
+    assert {(ref.asset_id, ref.role) for ref in result[0].references} == {
+        ("hero-v1", "character"), ("room-v1", "scene"),
+        ("coat-v1", "wardrobe"), ("cup-v1", "prop"),
+    }
+
+
+def test_asset_bible_wardrobe_reference_must_belong_to_shot_participant():
+    from cinestage.execution.control_manifest import ReferenceAsset
+
+    wardrobe = ReferenceAsset(
+        asset_id="coat-v1", role="wardrobe", actor_id="other-actor",
+        version_id="coat-version", content_sha256="c" * 64,
+        uri="https://media.example.test/coat",
+    )
+    with pytest.raises(AIControlAdapterError, match="wardrobe wearer is not a shot participant"):
+        director_sequence_to_manifests(
+            _sequence([_shot("s1")]), project_id="p1", episode_id="e1",
+            asset_bindings={"hero": [_ref()]},
+            references_by_shot_id={"s1": [wardrobe]},
+        )
+
+
+def test_asset_bible_scene_reference_rejects_multiple_scenes_in_one_shot():
+    from cinestage.execution.control_manifest import ReferenceAsset
+
+    refs = [
+        ReferenceAsset(
+            asset_id=f"room-{suffix}", role="scene", version_id=f"room-{suffix}",
+            content_sha256=digest * 64, uri=f"https://media.example.test/room-{suffix}",
+        )
+        for suffix, digest in (("a", "b"), ("b", "c"))
+    ]
+    with pytest.raises(AIControlAdapterError, match="at most one scene reference"):
+        director_sequence_to_manifests(
+            _sequence([_shot("s1")]), project_id="p1", episode_id="e1",
+            asset_bindings={"hero": [_ref()]},
+            references_by_shot_id={"s1": refs},
+        )
+
+
+def test_asset_bible_references_cannot_target_unknown_shot_ids():
+    with pytest.raises(AIControlAdapterError, match="unknown shot IDs"):
+        director_sequence_to_manifests(
+            _sequence([_shot("s1")]), project_id="p1", episode_id="e1",
+            asset_bindings={"hero": [_ref()]},
+            references_by_shot_id={"not-in-sequence": []},
+        )
