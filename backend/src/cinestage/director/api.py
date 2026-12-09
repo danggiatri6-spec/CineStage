@@ -16,6 +16,9 @@ from cinestage.assets.media import AssetMediaStore
 from cinestage.assets.repository import AssetBibleRepository
 from cinestage.celstudio.manifest_repository import CelStudioAssetManifestRepository
 from cinestage.execution.providers import ProviderRegistry
+from cinestage.local_runtime import LocalRuntimeAdapter
+from cinestage.runtime_contracts import RuntimeAdapter
+from cinestage.runtime_http_api import router as runtime_router
 
 
 class CompileDirectorRequest(BaseModel):
@@ -102,6 +105,13 @@ def configure_asset_services(
 
 
 
+def configure_runtime_adapter(app: FastAPI, adapter: RuntimeAdapter) -> None:
+    """Install a trusted local or remote runtime adapter during application bootstrap."""
+    if not callable(getattr(adapter, "describe", None)) or not callable(getattr(adapter, "health", None)):
+        raise TypeError("adapter must implement the RuntimeAdapter contract")
+    app.state.runtime_adapter = adapter
+
+
 def configure_generation_providers(app: FastAPI, registry: ProviderRegistry) -> None:
     """Install the same server-side provider registry used by compilation and execution."""
     if not isinstance(registry, ProviderRegistry):
@@ -121,6 +131,7 @@ def create_app() -> FastAPI:
     app.state.asset_media_service = None
     app.state.provider_media_resolver = None
     app.state.execution_authenticator = None
+    app.state.runtime_adapter = LocalRuntimeAdapter()
     app.state.generation_provider_registry = ProviderRegistry()
 
     @app.get("/health")
@@ -144,6 +155,7 @@ def create_app() -> FastAPI:
     app.include_router(celstudio_router)
     app.include_router(celstudio_series_router)
     app.include_router(assets_router)
+    app.include_router(runtime_router)
     return app
 
 
