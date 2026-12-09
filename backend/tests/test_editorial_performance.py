@@ -74,3 +74,31 @@ def test_acting_cue_rejects_non_finite_intensity():
     import math
     with pytest.raises(ValueError, match="intensity"):
         ActingCue(0, 10, "emotion", "happy", math.nan)
+
+
+@pytest.mark.parametrize("value", [True, 1.5, "2", -1])
+def test_frame_sample_clock_rejects_non_integer_or_negative_frames(value):
+    with pytest.raises(ValueError):
+        frame_boundary_to_sample(value, 24, 1, 48000)
+
+
+@pytest.mark.parametrize("value", [True, 24.0, 0, -1])
+def test_performance_track_rejects_invalid_integer_clock_fields(value):
+    with pytest.raises(ValueError):
+        PerformanceTrack(actor_id="lead", sample_rate=48000, fps_num=value)
+
+
+def test_performance_track_requires_immutable_typed_event_collections():
+    with pytest.raises(TypeError, match="immutable tuple"):
+        PerformanceTrack(actor_id="lead", sample_rate=48000, fps_num=24,
+                         visemes=[VisemeKeyframe(0, 0, 0, 0)])
+    with pytest.raises(TypeError, match="VisemeKeyframe"):
+        PerformanceTrack(actor_id="lead", sample_rate=48000, fps_num=24,
+                         visemes=("not-a-keyframe",))
+
+
+def test_performance_track_rejects_boolean_control_values_and_invalid_cue_kind():
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        VisemeKeyframe(0, True, 0, 0)
+    with pytest.raises(ValueError, match="kind"):
+        ActingCue(0, 1, "unknown", "value")
