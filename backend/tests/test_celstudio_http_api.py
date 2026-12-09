@@ -383,6 +383,14 @@ class FakeSeriesAdapter(FakeAdapter):
             "channels": 2,
             "bytes_received": len(payload),
         }
+    def restore_episode_audio_history(self, root, episode_id, direction, *, expected_revision):
+        if expected_revision != 3:
+            raise type("AudioProjectError", (ValueError,), {})("audio project revision conflict")
+        if direction == "undo":
+            return {"audio_project": {"schema_version": 1, "tracks": [], "revision": 4},
+                    "revision": 4}
+        return {"audio_project": {"schema_version": 1, "tracks": [], "revision": 4},
+                "revision": 4}
     def edit_episode_audio(self, root, episode_id, operations, *, expected_revision):
         if expected_revision != 2:
             raise type("AudioProjectError", (ValueError,), {})("audio project revision conflict")
@@ -719,3 +727,22 @@ def test_series_episode_audio_edit_patch_requires_write_scope_and_valid_operatio
     writer = make_series_client(tmp_path)
     invalid = writer.patch(path, json={"expected_revision": 2, "operations": []})
     assert invalid.status_code == 422
+
+
+
+def test_series_episode_audio_history_undo_redo_uses_write_scope_and_revision(tmp_path):
+    base = "/api/v1/celstudio/series/demo/episodes/ep-01/audio/history"
+    client = make_series_client(tmp_path)
+    undone = client.post(base + "/undo", json={"expected_revision": 3})
+    assert undone.status_code == 200, undone.text
+    assert undone.json()["revision"] == 4
+
+    stale = client.post(base + "/redo", json={"expected_revision": 2})
+    assert stale.status_code == 409
+
+    invalid = client.post(base + "/sideways", json={"expected_revision": 3})
+    assert invalid.status_code == 404
+
+    reader = make_series_client(tmp_path, scopes=frozenset({"scripts:read"}))
+    denied = reader.post(base + "/undo", json={"expected_revision": 3})
+    assert denied.status_code == 403
