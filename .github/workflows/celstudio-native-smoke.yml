@@ -7,6 +7,7 @@ on:
       - "backend/src/cinestage/celstudio/**"
       - "backend/tests/test_celstudio_upstream_smoke.py"
       - "backend/tests/test_celstudio_audio.py"
+      - "backend/tests/test_celstudio_audio_project.py"
       - "backend/tests/test_celstudio_bootstrap.py"
       - "backend/cinestage-runtime/patches/**"
       - "backend/cinestage-runtime/celstudio.lock.json"
@@ -82,4 +83,4 @@ jobs:
 
       - name: Verify native project load, compile and real Stage render
         working-directory: backend
-        run: python -m pytest tests/test_celstudio_upstream_smoke.py tests/test_celstudio_audio.py -q
+        run: python -m pytest tests/test_celstudio_upstream_smoke.py tests/test_celstudio_audio.py tests/test_celstudio_audio_project.py -q
