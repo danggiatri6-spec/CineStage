@@ -95,8 +95,9 @@ def negotiate_shot_controls(
     # A field becomes required either because the creative brief explicitly marks it
     # required, or because the manifest contains it as a concrete request.
     required = set(manifest.required_controls)
-    if "video" not in capabilities.supported_modes:
-        required.add("video_generation")
+    # These are execution constraints, not optional creative embellishments: a
+    # provider that cannot meet them cannot render this shot as requested.
+    required.update({"video_generation", "duration_seconds", "frame_rate", "aspect_ratio", "reference_count"})
     required_unsupported = tuple(sorted(unsupported & required))
     optional_omitted = tuple(sorted(unsupported - required))
     findings.extend(f"optional control omitted: {name}" for name in optional_omitted)
