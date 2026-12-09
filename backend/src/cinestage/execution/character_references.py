@@ -83,5 +83,6 @@ def build_character_references(
             content_sha256=selected.content_sha256,
             uri=selected.uri,
             actor_id=actor_id,
+            version_id=selected.version_id,
         ))
     return tuple(references)
