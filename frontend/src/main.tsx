@@ -21,6 +21,14 @@ type Timeline = {
   duration?: number;
   shots?: Shot[];
 };
+type AudioClip = {
+  clip_id: string; path: string; start_frame: number; source_in_sample: number;
+  source_out_sample?: number | null; gain_db: number; pan: number;
+  fade_in_frames: number; fade_out_frames: number;
+};
+type AudioTrack = { track_id: string; gain_db: number; muted: boolean; clips: AudioClip[] };
+type AudioProject = { schema_version: number; revision: number; fps_num: number; fps_den: number; sample_rate: number; channels: number; tracks: AudioTrack[] };
+type AudioWaveform = { total_samples: number; sample_rate: number; peaks: Array<{ channels: Array<{ min: number; max: number }> }> };
 type VerbParameter = { name: string; required?: boolean; default?: unknown };
 type VerbDefinition = { name: string; doc?: string; params?: VerbParameter[] };
 type Catalogue = {
@@ -41,6 +49,13 @@ function App() {
   const [episodeId, setEpisodeId] = useState("");
   const [token, setToken] = useState("");
   const [timeline, setTimeline] = useState<Timeline | null>(null);
+  const [audioProject, setAudioProject] = useState<AudioProject | null>(null);
+  const [audioFile, setAudioFile] = useState<File | null>(null);
+  const [audioMediaPath, setAudioMediaPath] = useState("");
+  const [audioStartFrame, setAudioStartFrame] = useState("0");
+  const [selectedAudioTrack, setSelectedAudioTrack] = useState("");
+  const [audioBusy, setAudioBusy] = useState(false);
+  const [audioWaveforms, setAudioWaveforms] = useState<Record<string, AudioWaveform>>({});
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [selectedShot, setSelectedShot] = useState("");
   const [previewTime, setPreviewTime] = useState("0");
@@ -245,25 +260,157 @@ function App() {
     setFrameUrl("");
     try {
       const base = `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}`;
-      const [timelineResponse, catalogueResponse] = await Promise.all([
-        request(`${base}/episodes/${encodeURIComponent(episodeId.trim())}/timeline`),
+      const episodeBase = `${base}/episodes/${encodeURIComponent(episodeId.trim())}`;
+      const [timelineResponse, catalogueResponse, audioResponse] = await Promise.all([
+        request(`${episodeBase}/timeline`),
         request(`${base}/action-catalogue`),
+        request(`${episodeBase}/audio`),
       ]);
       const nextTimeline = await timelineResponse.json() as Timeline;
       const nextCatalogue = await catalogueResponse.json() as Catalogue;
+      const audioPayload = await audioResponse.json() as { audio_project: AudioProject; revision: number };
+      const nextAudio = { ...audioPayload.audio_project, revision: audioPayload.revision };
       setTimeline(nextTimeline);
       setCatalogue(nextCatalogue);
+      setAudioProject(nextAudio);
+      setSelectedAudioTrack(nextAudio.tracks?.[0]?.track_id ?? "");
       setSelectedShot(String(nextTimeline.shots?.[0]?.id ?? ""));
       setConnected(true);
     } catch (err) {
       setTimeline(null);
       setCatalogue(null);
+      setAudioProject(null);
       setConnected(false);
       setError(err instanceof Error ? err.message : "載入失敗");
     } finally {
       setBusy(false);
     }
   };
+
+  const audioEndpoint = () => `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}/episodes/${encodeURIComponent(episodeId.trim())}/audio`;
+
+  const applyAudioOperations = async (operations: Array<Record<string, unknown>>) => {
+    if (!audioProject) return;
+    setAudioBusy(true);
+    setError("");
+    try {
+      const response = await request(audioEndpoint(), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expected_revision: audioProject.revision, operations }),
+      });
+      const saved = await response.json() as { audio_project: AudioProject; revision: number };
+      const next = { ...saved.audio_project, revision: saved.revision };
+      setAudioProject(next);
+      setSelectedAudioTrack((current) => next.tracks.some((track) => track.track_id === current)
+        ? current : next.tracks[0]?.track_id ?? "");
+    } catch (err) {
+      setError(err instanceof Error && err.message.includes("HTTP 409")
+        ? "音訊工程已被其他操作修改，請重新載入 Episode 後再編輯。"
+        : err instanceof Error ? err.message : "音訊時間軸修改失敗");
+    } finally {
+      setAudioBusy(false);
+    }
+  };
+
+  const uploadAudioMedia = async () => {
+    if (!audioFile) { setError("請先選擇音訊檔案。"); return; }
+    setAudioBusy(true);
+    setError("");
+    try {
+      const response = await request(`${audioEndpoint()}/media`, {
+        method: "POST",
+        headers: { "Content-Type": audioFile.type || "application/octet-stream" },
+        body: audioFile,
+      });
+      const result = await response.json() as { media: { path: string } };
+      setAudioMediaPath(result.media.path);
+      setAudioFile(null);
+      const input = document.getElementById("audio-media-file") as HTMLInputElement | null;
+      if (input) input.value = "";
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "音訊素材匯入失敗");
+    } finally {
+      setAudioBusy(false);
+    }
+  };
+
+  const addAudioTrack = async () => {
+    await applyAudioOperations([{ type: "add_track" }]);
+  };
+
+  const addAudioClip = async () => {
+    if (!selectedAudioTrack || !audioMediaPath) {
+      setError("請先匯入音訊素材並選擇音軌。");
+      return;
+    }
+    await applyAudioOperations([{
+      type: "add_clip", track_id: selectedAudioTrack, path: audioMediaPath,
+      start_frame: Math.max(0, Math.floor(Number(audioStartFrame) || 0)),
+    }]);
+  };
+
+  const moveAudioClip = (trackId: string, clip: AudioClip, direction: number) =>
+    applyAudioOperations([{
+      type: "move_clip", track_id: trackId, clip_id: clip.clip_id,
+      start_frame: Math.max(0, clip.start_frame + direction * (timeline?.fps ?? 24)),
+    }]);
+
+  const splitAudioClip = (trackId: string, clip: AudioClip) =>
+    applyAudioOperations([{
+      type: "split_clip", track_id: trackId, clip_id: clip.clip_id,
+      at_frame: clip.start_frame + (timeline?.fps ?? 24),
+    }]);
+
+  const trimAudioClipStart = (trackId: string, clip: AudioClip) => {
+    const end = clip.source_out_sample ?? audioWaveforms[clip.clip_id]?.total_samples;
+    const next = clip.source_in_sample + 48000;
+    if (end === undefined || next >= end) {
+      setError("素材長度不足，無法再向前裁切一秒。");
+      return;
+    }
+    void applyAudioOperations([{
+      type: "trim_clip", track_id: trackId, clip_id: clip.clip_id,
+      source_in_sample: next,
+      start_frame: clip.start_frame + (timeline?.fps ?? 24),
+    }]);
+  };
+
+  const trimAudioClipEnd = (trackId: string, clip: AudioClip) => {
+    const end = clip.source_out_sample ?? audioWaveforms[clip.clip_id]?.total_samples;
+    if (end === undefined || end - 48000 <= clip.source_in_sample) {
+      setError("素材長度不足，無法再向後裁切一秒。");
+      return;
+    }
+    void applyAudioOperations([{
+      type: "trim_clip", track_id: trackId, clip_id: clip.clip_id,
+      source_out_sample: end - 48000,
+    }]);
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      if (!audioProject || !seriesId || !episodeId) {
+        setAudioWaveforms({});
+        return;
+      }
+      const entries = audioProject.tracks.flatMap((track) =>
+        track.clips.map((clip) => ({ clipId: clip.clip_id, path: clip.path })),
+      );
+      const result: Record<string, AudioWaveform> = {};
+      await Promise.all(entries.map(async ({ clipId, path }) => {
+        try {
+          const query = new URLSearchParams({ media_path: path, buckets: "72" });
+          const response = await request(`${audioEndpoint()}/waveform?${query}`);
+          result[clipId] = await response.json() as AudioWaveform;
+        } catch { /* missing or unsupported media remains editable without waveform */ }
+      }));
+      if (!cancelled) setAudioWaveforms(result);
+    };
+    void load();
+    return () => { cancelled = true; };
+  }, [audioProject, seriesId, episodeId, token]);
 
   useEffect(() => {
     let cancelled = false;
@@ -602,8 +749,56 @@ function App() {
             </div>
           </section>
 
+          <section className="panel-card audio-editor">
+            <div className="panel-title"><div><span className="step">05</span><strong>CelStudio 原生音訊時間軸</strong></div><span className="subtle">{audioProject ? `REV ${audioProject.revision} · ${audioProject.sample_rate} HZ` : "等待載入"}</span></div>
+            <div className="audio-toolbar">
+              <label className="audio-file-field">匯入音訊素材<input id="audio-media-file" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg" onChange={(event) => setAudioFile(event.target.files?.[0] ?? null)} /></label>
+              <button className="small-button" onClick={() => void uploadAudioMedia()} disabled={audioBusy || !audioFile}>{audioBusy ? "處理中…" : "匯入素材"}</button>
+              <button className="small-button" onClick={() => void addAudioTrack()} disabled={audioBusy || !audioProject}>＋ 新增音軌</button>
+              <label>素材位置（幀）<input type="number" min="0" value={audioStartFrame} onChange={(event) => setAudioStartFrame(event.target.value)} /></label>
+              <button className="primary-button" onClick={() => void addAudioClip()} disabled={audioBusy || !audioMediaPath || !selectedAudioTrack}>加入所選音軌</button>
+            </div>
+            {audioMediaPath && <div className="audio-imported">已匯入：<code>{audioMediaPath}</code></div>}
+            {audioProject?.tracks.length ? <div className="audio-track-list">
+              {audioProject.tracks.map((track, trackIndex) => <article className="audio-track" key={track.track_id}>
+                <div className="audio-track-head">
+                  <button className={selectedAudioTrack === track.track_id ? "audio-track-select active" : "audio-track-select"} onClick={() => setSelectedAudioTrack(track.track_id)}>A{String(trackIndex + 1).padStart(2, "0")} · {track.track_id.slice(0, 8)}</button>
+                  <span className="subtle">{track.clips.length} CLIPS</span>
+                  <button className="small-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "set_track", track_id: track.track_id, muted: !track.muted }])}>{track.muted ? "取消靜音" : "靜音"}</button>
+                  <button className="small-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "set_track", track_id: track.track_id, gain_db: Math.max(-96, track.gain_db - 1) }])}>音量 −</button>
+                  <span className="audio-gain">{track.gain_db.toFixed(1)} dB</span>
+                  <button className="small-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "set_track", track_id: track.track_id, gain_db: Math.min(24, track.gain_db + 1) }])}>音量 ＋</button>
+                  <button className="small-button danger-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "remove_track", track_id: track.track_id }])}>刪除音軌</button>
+                </div>
+                {track.clips.map((clip) => {
+                  const waveform = audioWaveforms[clip.clip_id];
+                  return <div className="audio-clip" key={clip.clip_id}>
+                    <div className="audio-clip-meta"><strong>{clip.path.split("/").pop()}</strong><span>{clip.start_frame} f · {clip.gain_db.toFixed(1)} dB · Pan {clip.pan.toFixed(2)}</span></div>
+                    <div className="audio-waveform" aria-label="音訊波形">
+                      {waveform?.peaks.map((peak, index) => {
+                        const channel = peak.channels[0];
+                        const height = Math.max(3, Math.min(100, Math.max(Math.abs(channel?.min ?? 0), Math.abs(channel?.max ?? 0)) * 100));
+                        return <span key={index} style={{ height: `${height}%` }} />;
+                      }) ?? <small>載入波形中…</small>}
+                    </div>
+                    <div className="audio-clip-actions">
+                      <button className="small-button" disabled={audioBusy} onClick={() => void moveAudioClip(track.track_id, clip, -1)}>← 移動 1 秒</button>
+                      <button className="small-button" disabled={audioBusy} onClick={() => void moveAudioClip(track.track_id, clip, 1)}>移動 1 秒 →</button>
+                      <button className="small-button" disabled={audioBusy} onClick={() => trimAudioClipStart(track.track_id, clip)}>裁前 1 秒</button>
+                      <button className="small-button" disabled={audioBusy} onClick={() => trimAudioClipEnd(track.track_id, clip)}>裁後 1 秒</button>
+                      <button className="small-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "set_clip", track_id: track.track_id, clip_id: clip.clip_id, fade_in_frames: timeline?.fps ?? 24, fade_out_frames: timeline?.fps ?? 24 }])}>淡入淡出 1 秒</button>
+                      <button className="small-button" disabled={audioBusy} onClick={() => void splitAudioClip(track.track_id, clip)}>分割</button>
+                      <button className="small-button danger-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "remove_clip", track_id: track.track_id, clip_id: clip.clip_id }])}>刪除片段</button>
+                    </div>
+                  </div>;
+                })}
+                {!track.clips.length && <div className="audio-empty">選取此音軌後，匯入素材並加入片段。</div>}
+              </article>)}
+            </div> : <div className="audio-empty">尚無音軌。先新增音軌，再匯入音訊並加入時間軸。所有編輯均儲存到 CelStudio 原生 Episode AudioProject。</div>}
+          </section>
+
           <section className="panel-card action-editor">
-            <div className="panel-title"><div><span className="step">05</span><strong>原生動作編輯器</strong></div><span className="subtle">{selected?.actions?.length ?? 0} ACTIONS · {timeline ? `REV ${timeline.revision ?? 0}` : "未載入"}</span></div>
+            <div className="panel-title"><div><span className="step">06</span><strong>原生動作編輯器</strong></div><span className="subtle">{selected?.actions?.length ?? 0} ACTIONS · {timeline ? `REV ${timeline.revision ?? 0}` : "未載入"}</span></div>
             {selected ? <>
               <div className="action-list">
                 {(selected.actions ?? []).map((action, index) => <div className="action-row" key={index}>
@@ -634,7 +829,7 @@ function App() {
           </section>
 
           <section className="panel-card catalogue-panel">
-            <div className="panel-title"><div><span className="step">06</span><strong>CelStudio 原生動作目錄</strong></div><span className="subtle">{catalogue ? "LOADED FROM RUNTIME" : "等待載入"}</span></div>
+            <div className="panel-title"><div><span className="step">07</span><strong>CelStudio 原生動作目錄</strong></div><span className="subtle">{catalogue ? "LOADED FROM RUNTIME" : "等待載入"}</span></div>
             {catalogue ? <div className="catalogue-grid">
               {catalogueVerbGroups.map(([group, entries]) => <div className="catalogue-group" key={group}><small>{group.toUpperCase()}</small><strong>{entries && typeof entries === "object" ? Object.keys(entries as object).length : 0} verbs</strong></div>)}
               <div className="catalogue-group"><small>CHANNELS</small><strong>{Object.keys(catalogue.channels ?? {}).length}</strong></div>
