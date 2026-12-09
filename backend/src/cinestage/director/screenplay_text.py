@@ -36,7 +36,7 @@ def _is_scene_heading(line: str) -> bool:
     stripped = line.strip()
     if not stripped:
         return False
-    if re.match(r"^(?:INT\\.?|EXT\\.?|I/E\\.?|内景|外景|场景|地点|日内|夜内|日外|夜外)(?:\\s|[:：]|$)", stripped, re.I):
+    if re.match(r"^(?:INT\.?|EXT\.?|I/E\.?|内景|外景|场景|地点|日内|夜内|日外|夜外)(?:\s|[:：]|$)", stripped, re.I):
         return True
     return False
 
