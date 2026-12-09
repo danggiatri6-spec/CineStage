@@ -13,13 +13,13 @@
 From the repository root, start with an existing Series:
 
 ```powershell
-python scripts/run_pc_mvp.py --series-id my-series --series-root "D:\\Projects\\MySeries"
+python scripts/run_pc_mvp.py --series-id my-series --series-root "D:\Projects\\MySeries"
 ```
 
 Or create a new native CelStudio Series on first launch (the target folder must not already exist and its name must equal the Series ID):
 
 ```powershell
-python scripts/run_pc_mvp.py --series-id my-series --series-root "D:\\Projects\\my-series" --create-series --series-title "My Series"
+python scripts/run_pc_mvp.py --series-id my-series --series-root "D:\Projects\\my-series" --create-series --series-title "My Series"
 ```
 
 The launcher checks the Series root, bootstraps the exact locked CelStudio revision and CineStage patches, and can create a new Series through CelStudio's native `project.create_series` API. It adds the backend and patched engine to `PYTHONPATH`, creates a one-session random bearer token, and starts the API on `127.0.0.1:8000`. The API also initializes local Asset Bible JSON storage, content-addressed reference-image storage, and versioned CelStudio asset-manifest storage under `<series-root>/.cinestage/`.
