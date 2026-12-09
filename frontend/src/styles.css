@@ -43,3 +43,18 @@
 .audio-trim-start { left: 0; border-radius: 6px 0 0 6px; }
 .audio-trim-end { right: 0; border-radius: 0 6px 6px 0; }
 .audio-trim-handle:hover { background: rgba(220, 226, 240, 0.7); }
+
+.audio-selection-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 10px 0;
+  border-bottom: 1px solid #30333d;
+}
+.audio-selection-toolbar strong {
+  margin-right: auto;
+  color: #d6b487;
+  font: 10px "DM Mono", monospace;
+}
+.audio-selection-toolbar .danger-button { color: #d18d8e; }
