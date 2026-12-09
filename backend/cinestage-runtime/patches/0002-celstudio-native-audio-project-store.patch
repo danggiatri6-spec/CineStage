@@ -2,7 +2,7 @@ diff --git a/celstudio/v2/audio_project.py b/celstudio/v2/audio_project.py
 new file mode 100644
 --- /dev/null
 +++ b/celstudio/v2/audio_project.py
-@@ -0,0 +1,584 @@
+@@ -0,0 +1,610 @@
 +"""Versioned native audio-project persistence for CelStudio v2.
 +
 +Audio is stored separately from script.json so audio edits have their own
@@ -410,6 +410,31 @@ new file mode 100644
 +    saved = save_project(root, updated, expected_revision=expected_revision)
 +    _record_history(project_root, previous_data)
 +    return saved
++
++
++def _read_pcm16(path: str | Path, expected_sample_rate: int) -> tuple[int, array]:
++    """Read normalized PCM16 WAV and return channel count plus interleaved samples."""
++    try:
++        with wave.open(str(path), "rb") as reader:
++            channels = reader.getnchannels()
++            sample_rate = reader.getframerate()
++            sample_width = reader.getsampwidth()
++            compression = reader.getcomptype()
++            frame_count = reader.getnframes()
++            if channels not in {1, 2} or sample_rate != expected_sample_rate:
++                raise AudioProjectError("normalized audio WAV has an unexpected channel count or sample rate")
++            if sample_width != 2 or compression != "NONE":
++                raise AudioProjectError("normalized audio WAV must use uncompressed PCM16")
++            raw = reader.readframes(frame_count)
++    except (OSError, wave.Error) as exc:
++        raise AudioProjectError(f"cannot read normalized PCM16 WAV: {exc}") from exc
++    samples = array("h")
++    samples.frombytes(raw)
++    if sys.byteorder != "little":
++        samples.byteswap()
++    if len(samples) != frame_count * channels:
++        raise AudioProjectError("normalized audio WAV contains a truncated PCM frame")
++    return channels, samples
 +
 +
 +def import_media(
