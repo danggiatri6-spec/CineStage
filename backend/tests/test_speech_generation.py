@@ -81,7 +81,7 @@ def test_generation_rejects_approved_provider_take_without_review():
     )
     provider = FakeSpeechProvider(take_override=approved_take)
     with pytest.raises(SpeechProviderResultError, match="needs_review"):
-        await generate_dialogue_take(provider, line, voice, idempotency_key="request-123")
+        asyncio.run(generate_dialogue_take(provider, line, voice, idempotency_key="request-123"))
 
 
 def test_generation_requires_matching_character_and_voice_profile():
