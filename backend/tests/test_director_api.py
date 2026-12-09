@@ -83,7 +83,7 @@ def test_create_app_mounts_authenticated_runtime_discovery_routes():
     from cinestage.director.api import create_app
     app = create_app()
     assert app.state.runtime_adapter is not None
-    paths = {route.path for route in app.routes}
+    paths = set(app.openapi()["paths"])
     assert "/api/v1/runtime" in paths
     assert "/api/v1/runtime/health" in paths
 
