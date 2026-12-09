@@ -71,24 +71,30 @@ def negotiate_shot_controls(
     unsupported = requested - declared
 
     findings: list[str] = []
-    if "video" not in capabilities.supported_modes:
+    if "supported_modes" not in capabilities.model_fields_set or "video" not in capabilities.supported_modes:
         unsupported.add("video_generation")
-        findings.append("model does not declare video mode support")
-    if capabilities.max_duration_seconds is not None and manifest.duration_seconds > capabilities.max_duration_seconds:
+        findings.append("model does not explicitly declare video mode support")
+    if capabilities.max_duration_seconds is None:
+        unsupported.add("duration_seconds")
+        findings.append("model has no declared maximum duration")
+    elif manifest.duration_seconds > capabilities.max_duration_seconds:
         unsupported.add("duration_seconds")
         findings.append("shot duration exceeds the declared model maximum")
     if capabilities.min_duration_seconds is not None and manifest.duration_seconds < capabilities.min_duration_seconds:
         unsupported.add("duration_seconds")
         findings.append("shot duration is below the declared model minimum")
-    if capabilities.supported_fps and not any(
+    if not capabilities.supported_fps or not any(
         abs(manifest.camera.frame_rate - fps) < 1e-6 for fps in capabilities.supported_fps
     ):
         unsupported.add("frame_rate")
-        findings.append("frame rate is not in the model's declared supported_fps")
-    if capabilities.supported_aspect_ratios and manifest.camera.aspect_ratio not in capabilities.supported_aspect_ratios:
+        findings.append("frame rate is not explicitly declared as supported")
+    if not capabilities.supported_aspect_ratios or manifest.camera.aspect_ratio not in capabilities.supported_aspect_ratios:
         unsupported.add("aspect_ratio")
-        findings.append("aspect ratio is not in the model's declared supported_aspect_ratios")
-    if capabilities.max_reference_images is not None and len(manifest.references) > capabilities.max_reference_images:
+        findings.append("aspect ratio is not explicitly declared as supported")
+    if manifest.references and capabilities.max_reference_images is None:
+        unsupported.add("reference_count")
+        findings.append("model has no declared reference-image limit")
+    elif capabilities.max_reference_images is not None and len(manifest.references) > capabilities.max_reference_images:
         unsupported.add("reference_count")
         findings.append("reference count exceeds the model's declared maximum")
 
