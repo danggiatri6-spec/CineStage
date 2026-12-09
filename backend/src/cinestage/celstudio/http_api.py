@@ -389,7 +389,7 @@ def stream_series_episode_audio_media(
         range_header = request.headers.get("range")
         if range_header:
             import re
-            match = re.fullmatch(r"bytes=(\\d*)-(\\d*)", range_header.strip())
+            match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
             if not match or (not match.group(1) and not match.group(2)):
                 raise HTTPException(status_code=416, detail="Invalid byte range",
                                     headers={"Content-Range": f"bytes */{size}"})
