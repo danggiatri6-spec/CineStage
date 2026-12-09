@@ -99,6 +99,23 @@ function App() {
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadingReference, setUploadingReference] = useState(false);
 
+  const [screenplayDraft, setScreenplayDraft] = useState(JSON.stringify({
+    screenplay_id: "demo-short",
+    scenes: [{
+      scene_id: "scene-01",
+      summary: "室內，主角與朋友交談",
+      set_id: "living-room",
+      characters: ["hero", "friend"],
+      beats: [
+        { type: "dialogue", speaker: "hero", text: "我們必須在天亮之前離開。", emotion: "urgent" },
+        { type: "dialogue", speaker: "friend", text: "我已經準備好了。" },
+        { type: "action", actor_id: "hero", text: "拿起桌上的背包，走向門口。", duration_seconds: 3 }
+      ]
+    }]
+  }, null, 2));
+  const [screenplayPlan, setScreenplayPlan] = useState<Record<string, unknown> | null>(null);
+  const [planningScreenplay, setPlanningScreenplay] = useState(false);
+
   useEffect(() => () => {
     for (const source of audioSourcesRef.current) {
       try { source.stop(); } catch { /* source may already have ended */ }
@@ -272,6 +289,32 @@ function App() {
       setError(err instanceof Error ? err.message : "參考圖審核失敗");
     } finally {
       setReviewingReference(null);
+    }
+  };
+
+
+  const generateScreenplayPlan = async () => {
+    let screenplay: unknown;
+    try {
+      screenplay = JSON.parse(screenplayDraft);
+    } catch {
+      setError("劇本 JSON 格式錯誤，請修正後再試。");
+      return;
+    }
+    setPlanningScreenplay(true);
+    setError("");
+    try {
+      const response = await request("/api/v1/director/plan-screenplay-coverage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ screenplay, fps: timeline?.fps ?? 24 }),
+      });
+      setScreenplayPlan(await response.json() as Record<string, unknown>);
+    } catch (err) {
+      setScreenplayPlan(null);
+      setError(err instanceof Error ? err.message : "分鏡規劃失敗");
+    } finally {
+      setPlanningScreenplay(false);
     }
   };
 
@@ -945,6 +988,28 @@ function App() {
               <button className="primary-button" onClick={() => void loadWorkspace()} disabled={busy}>{busy ? "載入中…" : "載入 Episode ↗"}</button>
             </div>
             {error && <div className="error-banner" role="alert">{error}</div>}
+          </section>
+
+
+          <section className="panel-card screenplay-panel">
+            <div className="panel-title"><div><span className="step">00</span><strong>劇本轉分鏡（MVP）</strong></div><span className="subtle">DETERMINISTIC · REVIEW REQUIRED</span></div>
+            <p className="screenplay-help">輸入結構化劇本 JSON。系統會按台詞與動作建立鏡頭、估算時長並提供景別方案；不會自行猜測角色資產或自動覆蓋 Episode。</p>
+            <label className="screenplay-input-label">劇本結構
+              <textarea className="screenplay-json" spellCheck={false} value={screenplayDraft} onChange={(event) => setScreenplayDraft(event.target.value)} />
+            </label>
+            <div className="screenplay-actions">
+              <button className="primary-button" onClick={() => void generateScreenplayPlan()} disabled={planningScreenplay}>{planningScreenplay ? "正在拆分鏡頭…" : "生成分鏡方案"}</button>
+              {screenplayPlan && <span className="subtle">{String((screenplayPlan.shots as unknown[] | undefined)?.length ?? 0)} SHOTS · 待審核</span>}
+            </div>
+            {screenplayPlan && <div className="screenplay-results">
+              {((screenplayPlan.shots as Array<Record<string, unknown>> | undefined) ?? []).map((shot, index) => (
+                <article className="screenplay-shot" key={String(shot.shot_id)}>
+                  <strong>{String(index + 1).padStart(2, "0")} · {String(shot.coverage_role ?? "shot")}</strong>
+                  <span>{String(shot.scene_id ?? "scene")} · {String(shot.shot_size ?? "—")} · {Number(shot.duration_seconds ?? 0).toFixed(2)}s</span>
+                  <small>{String(shot.shot_id)} · {String(shot.status ?? "review_required")}</small>
+                </article>
+              ))}
+            </div>}
           </section>
 
           <section className="panel-card asset-bible-panel">
