@@ -59,7 +59,9 @@ def configure_celstudio_series(app: FastAPI, series: Mapping[str, str | Path], a
     if adapter is None:
         from cinestage.celstudio.native import NativeCelStudioAdapter
         adapter = NativeCelStudioAdapter.from_installed_runtime()
+    from cinestage.celstudio.storage import LocalSeriesWorkspaceProvider
     app.state.celstudio_series = normalized
+    app.state.celstudio_workspace_provider = LocalSeriesWorkspaceProvider(normalized)
     app.state.celstudio_adapter = adapter
 
 def configure_asset_services(
