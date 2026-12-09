@@ -55,6 +55,10 @@ def parse_screenplay_text(text: str, *, screenplay_id: str = "imported-screenpla
     if len(text) > 1_000_000:
         raise ScreenplayTextParseError("screenplay text exceeds 1,000,000 characters")
 
+    normalized_lines = text.replace("\\r\\n", "\\n").replace("\\r", "\\n").split("\\n")
+    if not any(_is_scene_heading(line) for line in normalized_lines):
+        raise ScreenplayTextParseError("no scene headings found; use INT., EXT., 内景、外景 or 场景")
+
     scenes: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
     current_speaker: str | None = None
@@ -132,12 +136,12 @@ def parse_screenplay_text(text: str, *, screenplay_id: str = "imported-screenpla
     if not scenes:
         raise ScreenplayTextParseError("no scene headings found; use INT., EXT., 内景、外景 or 场景")
     for index, scene in enumerate(scenes, 1):
+        if not scene["beats"]:
+            raise ScreenplayTextParseError(f"{scene['scene_id']}: scene contains no action or dialogue")
         if not scene["characters"]:
             raise ScreenplayTextParseError(
                 f"{scene['scene_id']}: no explicit character cues found; add NAME: dialogue cues"
             )
-        if not scene["beats"]:
-            raise ScreenplayTextParseError(f"{scene['scene_id']}: scene contains no action or dialogue")
         # Planner requires a non-empty cast and dialogue speakers to be in that cast.
     return {
         "screenplay_id": _slug(screenplay_id, "script"),
