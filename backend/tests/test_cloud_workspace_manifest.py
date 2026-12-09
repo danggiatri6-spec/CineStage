@@ -1,7 +1,7 @@
 import pytest
 
 from cinestage.execution.cloud_workspace import (
-    WorkspaceFile,
+    WorkspaceFile, WorkspaceSnapshot, PublishedWorkspace,
     validate_workspace_manifest, workspace_manifest_sha256,
 )
 
@@ -38,3 +38,15 @@ def test_manifest_digest_is_order_independent_and_content_sensitive():
     assert workspace_manifest_sha256(first) == workspace_manifest_sha256(reordered)
     changed = [entry("b/file.bin", size=13), entry("a/file.bin")]
     assert workspace_manifest_sha256(first) != workspace_manifest_sha256(changed)
+
+
+def test_workspace_snapshot_identity_and_published_prefix_are_validated():
+    digest = "b" * 64
+    snapshot = WorkspaceSnapshot("tenant", "project", 3, digest)
+    assert snapshot.revision == 3
+    with pytest.raises(ValueError, match="revision"):
+        WorkspaceSnapshot("tenant", "project", 1.5, digest)
+    with pytest.raises(ValueError, match="SHA-256"):
+        WorkspaceSnapshot("tenant", "project", 3, "invalid")
+    with pytest.raises(ValueError, match="object_prefix"):
+        PublishedWorkspace("tenant", "project", 3, digest, " ")
