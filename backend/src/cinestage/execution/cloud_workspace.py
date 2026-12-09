@@ -20,6 +20,15 @@ class WorkspaceSnapshot:
     revision: int
     manifest_sha256: str
 
+    def __post_init__(self) -> None:
+        import re
+        if not self.tenant_id.strip() or not self.project_id.strip():
+            raise ValueError("tenant_id and project_id are required")
+        if isinstance(self.revision, bool) or self.revision < 0:
+            raise ValueError("snapshot revision must be a non-negative integer")
+        if re.fullmatch(r"[a-f0-9]{64}", self.manifest_sha256) is None:
+            raise ValueError("snapshot manifest_sha256 must be a lowercase SHA-256 digest")
+
 
 @dataclass(frozen=True, slots=True)
 class PublishedWorkspace:
@@ -28,6 +37,11 @@ class PublishedWorkspace:
     revision: int
     manifest_sha256: str
     object_prefix: str
+
+    def __post_init__(self) -> None:
+        WorkspaceSnapshot(self.tenant_id, self.project_id, self.revision, self.manifest_sha256)
+        if not self.object_prefix.strip():
+            raise ValueError("published object_prefix is required")
 
 
 @runtime_checkable
