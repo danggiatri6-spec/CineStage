@@ -5,6 +5,8 @@ paths supplied by HTTP request bodies.
 """
 from __future__ import annotations
 from typing import Any
+import os
+import tempfile
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,6 +31,7 @@ from .storage import SeriesWorkspaceNotFound
 
 router = APIRouter(prefix="/api/v1/celstudio/projects", tags=["celstudio"])
 series_router = APIRouter(prefix="/api/v1/celstudio/series", tags=["celstudio-series"])
+MAX_AUDIO_UPLOAD_BYTES = 100 * 1024 * 1024
 
 
 class DirectorPreviewRequest(BaseModel):
@@ -268,6 +271,46 @@ def save_series_episode(series_id: str, episode_id: str, payload: SaveNativeEpis
         if exc.__class__.__name__ == "ScriptError":
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         raise _translate(exc) from exc
+
+
+@series_router.post("/{series_id}/episodes/{episode_id}/audio/media", status_code=201)
+async def import_series_episode_audio_media(
+    series_id: str, episode_id: str, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Stream an audio upload into a temporary file, then normalize it inside the Episode workspace."""
+    adapter, root = _series(request, series_id, principal, write=True)
+    importer = getattr(adapter, "import_episode_audio_media", None)
+    if not callable(importer):
+        raise HTTPException(status_code=503, detail="Configured CelStudio adapter has no native audio import API")
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_AUDIO_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="Audio upload exceeds the 100 MiB limit")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header") from None
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix="cinestage-audio-upload-", suffix=".upload", delete=False) as handle:
+            temporary = handle.name
+            total = 0
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > MAX_AUDIO_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="Audio upload exceeds the 100 MiB limit")
+                handle.write(chunk)
+        if total == 0:
+            raise HTTPException(status_code=400, detail="Audio upload is empty")
+        media = importer(root, episode_id, temporary)
+        return {"media": media}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _translate(exc) from exc
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 @series_router.get("/{series_id}/episodes/{episode_id}/audio")
