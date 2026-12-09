@@ -1,8 +1,8 @@
-import pytest
+import hashlib\nfrom pathlib import Path\n\nimport pytest
 
 from cinestage.execution.cloud_workspace import (
     WorkspaceFile, WorkspaceSnapshot, PublishedWorkspace,
-    validate_workspace_manifest, workspace_manifest_sha256,
+    validate_workspace_manifest, workspace_manifest_sha256, verify_workspace_contents,
 )
 
 
@@ -50,3 +50,51 @@ def test_workspace_snapshot_identity_and_published_prefix_are_validated():
         WorkspaceSnapshot("tenant", "project", 3, "invalid")
     with pytest.raises(ValueError, match="object_prefix"):
         PublishedWorkspace("tenant", "project", 3, digest, " ")
+
+
+
+def test_manifest_rejects_windows_drive_absolute_paths():
+    with pytest.raises(ValueError, match="unsafe"):
+        validate_workspace_manifest([entry("C:/workspace/secret.txt")])
+
+
+def test_workspace_content_verification_checks_exact_files_hashes_and_sizes(tmp_path):
+    payload = b"immutable project bytes"
+    digest = hashlib.sha256(payload).hexdigest()
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets" / "hero.bin").write_bytes(payload)
+    manifest = [entry("assets/hero.bin", size=len(payload), digest=digest)]
+    verified = verify_workspace_contents(tmp_path, manifest)
+    assert verified == tuple(manifest)
+
+
+def test_workspace_content_verification_rejects_missing_extra_and_modified_files(tmp_path):
+    payload = b"original"
+    digest = hashlib.sha256(payload).hexdigest()
+    (tmp_path / "asset.bin").write_bytes(payload)
+    manifest = [entry("asset.bin", size=len(payload), digest=digest)]
+    verify_workspace_contents(tmp_path, manifest)
+
+    (tmp_path / "extra.bin").write_bytes(b"extra")
+    with pytest.raises(ValueError, match="unmanifested"):
+        verify_workspace_contents(tmp_path, manifest)
+    (tmp_path / "extra.bin").unlink()
+
+    (tmp_path / "asset.bin").write_bytes(b"modified")
+    with pytest.raises(ValueError, match="mismatch"):
+        verify_workspace_contents(tmp_path, manifest)
+
+    (tmp_path / "asset.bin").unlink()
+    with pytest.raises(ValueError, match="missing"):
+        verify_workspace_contents(tmp_path, manifest)
+
+
+def test_workspace_content_verification_rejects_symlinks(tmp_path):
+    outside = tmp_path.parent / "outside-workspace-file"
+    outside.write_bytes(b"outside")
+    (tmp_path / "linked.bin").symlink_to(outside)
+    digest = hashlib.sha256(b"outside").hexdigest()
+    with pytest.raises(ValueError, match="symbolic link"):
+        verify_workspace_contents(
+            tmp_path, [entry("linked.bin", size=len(b"outside"), digest=digest)]
+        )
