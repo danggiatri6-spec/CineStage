@@ -13,3 +13,17 @@ The cloud worker must materialize an immutable tenant/project revision into an i
 
 ## Not implemented yet
 No S3/GCS/Azure SDK, cloud credentials, multipart transfer, or atomic manifest backend is claimed by this interface. A concrete adapter and integration tests are separate deliverables.
+
+## Local workspace verification helper
+
+`verify_workspace_contents(root, entries)` is the shared preflight for a concrete
+storage adapter after extraction and before handing files to CelStudio. It
+requires the workspace's regular-file set to match the manifest exactly,
+rejects symbolic links and unmanifested files, checks each byte length and
+SHA-256 using bounded-memory streaming, and rejects missing or modified files.
+Manifest paths also reject Windows drive-absolute forms such as `C:/...`.
+
+The helper does not replace adapter-level isolation: the adapter must still
+create a fresh per-job directory, enforce containment during extraction, verify
+the canonical manifest identity, and atomically publish only with a valid
+fencing token.
