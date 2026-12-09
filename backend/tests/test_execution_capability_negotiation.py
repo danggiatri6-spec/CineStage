@@ -104,3 +104,18 @@ def test_manifest_and_capability_types_are_required():
         negotiate_shot_controls({}, _capabilities())
     with pytest.raises(TypeError):
         negotiate_shot_controls(_manifest(), {})
+
+
+def test_missing_model_limits_are_unknown_and_block_submission():
+    undeclared = ProviderCapabilities(
+        provider_id="unknown-provider",
+        model_id="unknown-video",
+        capability_version="1",
+        supported_fields=("character_reference",),
+    )
+    decision = negotiate_shot_controls(_manifest(), undeclared)
+    assert decision.accepted is False
+    assert set(decision.unsupported_required_controls) == {
+        "video_generation", "duration_seconds", "frame_rate",
+        "aspect_ratio", "reference_count",
+    }
