@@ -115,6 +115,14 @@ function App() {
   }, null, 2));
   const [screenplayPlan, setScreenplayPlan] = useState<Record<string, unknown> | null>(null);
   const [planningScreenplay, setPlanningScreenplay] = useState(false);
+  const [approvedCoverageShotIds, setApprovedCoverageShotIds] = useState<string[]>([]);
+  const [celstudioSetName, setCelstudioSetName] = useState("");
+  const [characterMappingDraft, setCharacterMappingDraft] = useState("{}");
+  const [projectionDraft, setProjectionDraft] = useState(JSON.stringify({
+    pixels_per_meter: 100, origin_x: 960, ground_y: 900,
+    screen_right_axis: "x", depth_axis: "z"
+  }, null, 2));
+  const [importingDirectorSequence, setImportingDirectorSequence] = useState(false);
 
   useEffect(() => () => {
     for (const source of audioSourcesRef.current) {
@@ -315,6 +323,81 @@ function App() {
       setError(err instanceof Error ? err.message : "分鏡規劃失敗");
     } finally {
       setPlanningScreenplay(false);
+    }
+  };
+
+
+  const importApprovedDirectorSequence = async () => {
+    const shots = (screenplayPlan?.shots as Array<Record<string, unknown>> | undefined) ?? [];
+    const selected = shots.filter((shot) => approvedCoverageShotIds.includes(String(shot.shot_id)));
+    if (!selected.length) {
+      setError("請先明確勾選至少一個要匯入的鏡頭。");
+      return;
+    }
+    if (!timeline || !connected) {
+      setError("請先載入目標 CelStudio Episode，取得最新 revision。");
+      return;
+    }
+    let characterByActor: Record<string, string>;
+    let projection: Record<string, unknown>;
+    try {
+      characterByActor = JSON.parse(characterMappingDraft) as Record<string, string>;
+      projection = JSON.parse(projectionDraft) as Record<string, unknown>;
+    } catch {
+      setError("角色映射或 2D 投影 JSON 格式錯誤。");
+      return;
+    }
+    if (!celstudioSetName.trim()) {
+      setError("請填入目標 Episode 中已存在的 CelStudio Set 名稱。");
+      return;
+    }
+    const requiredActors = [...new Set(selected.flatMap((shot) => {
+      const plan = shot.director_plan as Record<string, unknown> | undefined;
+      return ((plan?.participants as Array<Record<string, unknown>> | undefined) ?? [])
+        .map((participant) => String(participant.actor_id ?? ""));
+    }).filter(Boolean))];
+    const missingActors = requiredActors.filter((actor) =>
+      typeof characterByActor[actor] !== "string" || !characterByActor[actor].trim()
+    );
+    if (missingActors.length) {
+      setError("缺少明確的 CelStudio 角色映射：" + missingActors.join(", "));
+      return;
+    }
+    const numericProjection = ["pixels_per_meter", "origin_x", "ground_y"];
+    if (numericProjection.some((key) => typeof projection[key] !== "number" || !Number.isFinite(projection[key]))) {
+      setError("投影必須明確提供有效數值：pixels_per_meter、origin_x、ground_y。");
+      return;
+    }
+    if (!["x", "z"].includes(String(projection.screen_right_axis)) ||
+        !["x", "z"].includes(String(projection.depth_axis)) ||
+        projection.screen_right_axis === projection.depth_axis) {
+      setError("screen_right_axis 和 depth_axis 必須分別指定 x、z，且不能相同。");
+      return;
+    }
+    setImportingDirectorSequence(true);
+    setError("");
+    try {
+      await request(
+        `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}/episodes/${encodeURIComponent(episodeId.trim())}/director-sequence-import`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            director_plans: selected.map((shot) => shot.director_plan),
+            approved_shot_ids: selected.map((shot) => String(shot.shot_id)),
+            set_name: celstudioSetName.trim(),
+            character_by_actor: characterByActor,
+            projection,
+            expected_revision: timeline.revision ?? 0,
+          }),
+        },
+      );
+      setApprovedCoverageShotIds([]);
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Director 序列匯入失敗");
+    } finally {
+      setImportingDirectorSequence(false);
     }
   };
 
@@ -1001,15 +1084,41 @@ function App() {
               <button className="primary-button" onClick={() => void generateScreenplayPlan()} disabled={planningScreenplay}>{planningScreenplay ? "正在拆分鏡頭…" : "生成分鏡方案"}</button>
               {screenplayPlan && <span className="subtle">{String((screenplayPlan.shots as unknown[] | undefined)?.length ?? 0)} SHOTS · 待審核</span>}
             </div>
+
             {screenplayPlan && <div className="screenplay-results">
-              {((screenplayPlan.shots as Array<Record<string, unknown>> | undefined) ?? []).map((shot, index) => (
-                <article className="screenplay-shot" key={String(shot.shot_id)}>
-                  <strong>{String(index + 1).padStart(2, "0")} · {String(shot.coverage_role ?? "shot")}</strong>
+              {((screenplayPlan.shots as Array<Record<string, unknown>> | undefined) ?? []).map((shot, index) => {
+                const shotId = String(shot.shot_id);
+                const checked = approvedCoverageShotIds.includes(shotId);
+                return <article className="screenplay-shot" key={shotId}>
+                  <label className="screenplay-approval">
+                    <input type="checkbox" checked={checked} onChange={(event) => setApprovedCoverageShotIds((current) =>
+                      event.target.checked ? [...current, shotId] : current.filter((id) => id !== shotId)
+                    )} />
+                    <strong>{String(index + 1).padStart(2, "0")} · {String(shot.coverage_role ?? "shot")}</strong>
+                  </label>
                   <span>{String(shot.scene_id ?? "scene")} · {String(shot.shot_size ?? "—")} · {Number(shot.duration_seconds ?? 0).toFixed(2)}s</span>
-                  <small>{String(shot.shot_id)} · {String(shot.status ?? "review_required")}</small>
-                </article>
-              ))}
+                  <small>{shotId} · {String(shot.status ?? "review_required")}</small>
+                </article>;
+              })}
             </div>}
+            {screenplayPlan && <div className="director-import-panel">
+              <div className="form-heading">審核與匯入 CelStudio</div>
+              <p className="screenplay-help">只有勾選的鏡頭會提交。請明確填入 Episode 中已存在的 Set、角色 ID，以及經場景校準的 2D 投影；不會自動建立或猜測素材。</p>
+              <label>CelStudio Set 名稱<input value={celstudioSetName} onChange={(event) => setCelstudioSetName(event.target.value)} placeholder="例如：living_room（必須已存在）" /></label>
+              <label>角色映射 JSON（Director actor ID → CelStudio character ID）
+                <textarea className="screenplay-json compact" spellCheck={false} value={characterMappingDraft} onChange={(event) => setCharacterMappingDraft(event.target.value)} />
+              </label>
+              <label>2D 投影校準 JSON
+                <textarea className="screenplay-json compact" spellCheck={false} value={projectionDraft} onChange={(event) => setProjectionDraft(event.target.value)} />
+              </label>
+              <div className="screenplay-actions">
+                <span className="subtle">{approvedCoverageShotIds.length} 個鏡頭已勾選 · Episode REV {timeline?.revision ?? "—"}</span>
+                <button className="primary-button" onClick={() => void importApprovedDirectorSequence()} disabled={importingDirectorSequence || !connected || approvedCoverageShotIds.length === 0}>
+                  {importingDirectorSequence ? "正在驗證並匯入…" : "匯入已批准鏡頭"}
+                </button>
+              </div>
+            </div>}
+
           </section>
 
           <section className="panel-card asset-bible-panel">
