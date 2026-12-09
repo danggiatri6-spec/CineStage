@@ -23,6 +23,8 @@ from .manifest_repository import (
 
 from .director_bridge import CelStudioDirectorMapping, CelStudioProjection, compile_director_to_celstudio_script
 from .native import NativeCelStudioUnavailable, NativeCelStudioRenderError
+from .intelligence import build_celstudio_intelligence
+
 
 router = APIRouter(prefix="/api/v1/celstudio/projects", tags=["celstudio"])
 series_router = APIRouter(prefix="/api/v1/celstudio/series", tags=["celstudio-series"])
@@ -180,6 +182,19 @@ def render_series_episode_frame(
     try:
         png = renderer(root, episode_id, shot_id, t, width)
         return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@series_router.get("/{series_id}/intelligence")
+def get_series_celstudio_intelligence(
+    series_id: str, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Expose evidence-backed native capabilities to AI/editor clients."""
+    adapter, _root = _series(request, series_id, principal)
+    try:
+        return build_celstudio_intelligence(adapter)
     except Exception as exc:
         raise _translate(exc) from exc
 
