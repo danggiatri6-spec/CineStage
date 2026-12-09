@@ -24,7 +24,7 @@ new file mode 100644
 +from dataclasses import replace
 +import uuid
 +
-+from .audio import AudioClip, AudioTimeline, AudioTrack, _validate_timeline, frame_to_sample, mixdown
++from .audio import AudioClip, AudioTimeline, AudioTrack, _read_pcm16, _validate_timeline, frame_to_sample, mixdown
 +
 +
 +SCHEMA_VERSION = 1
