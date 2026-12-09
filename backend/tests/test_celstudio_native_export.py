@@ -127,6 +127,7 @@ def test_native_export_resets_frame_index_for_each_shot(monkeypatch, tmp_path):
 
     render_export.render_episode_video(adapter, tmp_path, "ep01", include_audio=False)
 
+    assert adapter.stage_instances[0].root == tmp_path
     frames = adapter.stage_instances[0].frame_indices
     assert frames[:2] == [("shot-1", 0), ("shot-1", 1)]
     assert frames[24:26] == [("shot-2", 0), ("shot-2", 1)]
