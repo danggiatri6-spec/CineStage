@@ -25,7 +25,7 @@ from .manifest_repository import (
     CelStudioAssetManifestConflictError, CelStudioAssetManifestNotFoundError,
 )
 
-from .director_bridge import (CelStudioDirectorMapping, CelStudioProjection, DirectorEpisodeImportRejected, compile_director_to_celstudio_script, import_director_plan_into_episode)
+from .director_bridge import (CelStudioDirectorMapping, CelStudioProjection, DirectorEpisodeImportRejected, compile_director_to_celstudio_script, import_director_plan_into_episode, import_director_sequence_into_episode)
 from .native import NativeCelStudioUnavailable, NativeCelStudioRenderError
 from .intelligence import build_celstudio_intelligence
 from .storage import SeriesWorkspaceNotFound
@@ -91,6 +91,19 @@ class CreateNativeEpisodeRequest(BaseModel):
 class DirectorEpisodeImportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     director_plan: dict[str, Any]
+    set_name: str = Field(min_length=1, max_length=160)
+    character_by_actor: dict[str, str]
+    projection: dict[str, Any]
+    expected_revision: int = Field(ge=0)
+    default_scale: float = Field(default=1.0, gt=0)
+    look_duration: float = Field(default=0.18, gt=0, le=10)
+    expression_duration: float = Field(default=0.28, gt=0, le=10)
+
+
+class DirectorSequenceImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    director_plans: list[dict[str, Any]] = Field(min_length=1, max_length=500)
+    approved_shot_ids: list[str] = Field(min_length=1, max_length=500)
     set_name: str = Field(min_length=1, max_length=160)
     character_by_actor: dict[str, str]
     projection: dict[str, Any]
@@ -241,6 +254,38 @@ def import_director_plan_to_series_episode(
         return import_director_plan_into_episode(
             payload.director_plan, adapter, root, episode_id, mapping,
             expected_revision=payload.expected_revision,
+        )
+    except DirectorEpisodeImportRejected as exc:
+        detail = exc.args[0] if exc.args else str(exc)
+        if isinstance(detail, str) and "revision conflict" in detail:
+            raise HTTPException(status_code=409, detail=detail) from exc
+        raise HTTPException(status_code=422, detail=detail) from exc
+    except Exception as exc:
+        if exc.__class__.__name__ == "ScriptError":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise _translate(exc) from exc
+
+
+@series_router.post("/{series_id}/episodes/{episode_id}/director-sequence-import")
+def import_director_sequence_to_series_episode(
+    series_id: str, episode_id: str, payload: DirectorSequenceImportRequest,
+    request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Atomically commit every explicitly approved coverage shot in one revision."""
+    adapter, root = _series(request, series_id, principal, write=True)
+    try:
+        mapping = CelStudioDirectorMapping(
+            set_name=payload.set_name,
+            character_by_actor=payload.character_by_actor,
+            projection=CelStudioProjection(**payload.projection),
+            default_scale=payload.default_scale,
+            look_duration=payload.look_duration,
+            expression_duration=payload.expression_duration,
+        )
+        return import_director_sequence_into_episode(
+            payload.director_plans, payload.approved_shot_ids, adapter, root,
+            episode_id, mapping, expected_revision=payload.expected_revision,
         )
     except DirectorEpisodeImportRejected as exc:
         detail = exc.args[0] if exc.args else str(exc)
