@@ -174,3 +174,25 @@ def test_native_episode_action_edits_preserve_order_and_camera_actions(tmp_path)
         adapter.patch_episode_timeline(series_root,"ep-01",[
             {"type":"remove_action","shot_id":"s1","index":9}
         ],expected_revision=2)
+
+
+def test_native_episode_audio_media_path_is_episode_scoped_and_wav_only(tmp_path):
+    series = tmp_path / "series"
+    episode = series / "episodes" / "ep-01"
+    (episode / "audio" / "imports").mkdir(parents=True)
+    (series / "series.json").write_text('{"kind":"series","id":"series"}', encoding="utf-8")
+    (episode / "script.json").write_text('{"id":"ep-01"}', encoding="utf-8")
+    media = episode / "audio" / "imports" / "voice.wav"
+    media.write_bytes(b"RIFF")
+
+    project = fake_module()
+    project.episode_ids = lambda root: ["ep-01"]
+    adapter = NativeCelStudioAdapter(project)
+    assert adapter.episode_audio_media_path(
+        series, "ep-01", "audio/imports/voice.wav") == media.resolve()
+
+    with pytest.raises(ValueError, match="inside the Episode"):
+        adapter.episode_audio_media_path(series, "ep-01", "../outside.wav")
+    with pytest.raises(FileNotFoundError, match="WAV"):
+        (episode / "audio" / "imports" / "voice.mp3").write_bytes(b"MP3")
+        adapter.episode_audio_media_path(series, "ep-01", "audio/imports/voice.mp3")
