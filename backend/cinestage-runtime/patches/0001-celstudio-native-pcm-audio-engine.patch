@@ -2,7 +2,7 @@ diff --git a/celstudio/v2/audio.py b/celstudio/v2/audio.py
 new file mode 100644
 --- /dev/null
 +++ b/celstudio/v2/audio.py
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,214 @@
 +"""Deterministic, AI-independent PCM WAV timeline mixing for CelStudio v2.
 +
 +This first native slice deliberately accepts PCM16 WAV at the project sample
@@ -14,6 +14,7 @@ new file mode 100644
 +from array import array
 +from dataclasses import dataclass, field
 +import sys
++import uuid
 +import math
 +import os
 +from pathlib import Path
@@ -40,6 +41,7 @@ new file mode 100644
 +    pan: float = 0.0
 +    fade_in_frames: int = 0
 +    fade_out_frames: int = 0
++    clip_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 +
 +
 +@dataclass(frozen=True, slots=True)
@@ -47,6 +49,7 @@ new file mode 100644
 +    clips: tuple[AudioClip, ...] = ()
 +    gain_db: float = 0.0
 +    muted: bool = False
++    track_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 +
 +
 +@dataclass(frozen=True, slots=True)
