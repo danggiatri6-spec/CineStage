@@ -86,3 +86,16 @@ def test_desktop_local_app_serves_built_frontend_from_same_origin(tmp_path):
     response = TestClient(app).get("/")
     assert response.status_code == 200
     assert 'id="root"' in response.text
+
+
+def test_desktop_authenticator_rejects_non_ascii_header_without_server_error():
+    from starlette.requests import Request
+
+    authenticator = DesktopTokenAuthenticator(TOKEN, "local-series")
+    request = Request({
+        "type": "http", "http_version": "1.1", "method": "GET",
+        "scheme": "http", "path": "/", "raw_path": b"/", "query_string": b"",
+        "headers": [(b"authorization", b"Bearer ÿ")],
+        "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 8000),
+    })
+    assert authenticator.authenticate(request) is None
