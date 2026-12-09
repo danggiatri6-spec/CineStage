@@ -72,3 +72,4 @@ def test_local_desktop_configuration_registers_trusted_series_and_auth(tmp_path)
         headers={"authorization": f"Bearer {TOKEN}"},
     ))
     assert principal.project_id == "series-a"
+    assert {"assets:read", "assets:write", "assets:review"}.issubset(principal.scopes)
