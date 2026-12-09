@@ -10,18 +10,27 @@ import math
 from typing import Literal
 
 
+def _require_int(name: str, value: int, *, minimum: int = 0) -> None:
+    if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
+        raise ValueError(f"{name} must be an integer >= {minimum}")
+
+
 def frame_boundary_to_sample(frame: int, fps_num: int, fps_den: int, sample_rate: int) -> int:
     """Map an absolute frame boundary to the nearest audio sample (ties upward)."""
-    if frame < 0 or fps_num <= 0 or fps_den <= 0 or sample_rate <= 0:
-        raise ValueError("invalid frame or clock rate")
+    _require_int("frame", frame)
+    _require_int("fps_num", fps_num, minimum=1)
+    _require_int("fps_den", fps_den, minimum=1)
+    _require_int("sample_rate", sample_rate, minimum=1)
     q, r = divmod(frame * fps_den * sample_rate, fps_num)
     return q + (1 if 2 * r >= fps_num else 0)
 
 
 def sample_boundary_to_frame(sample: int, fps_num: int, fps_den: int, sample_rate: int) -> int:
     """Map an absolute audio sample boundary to the nearest video frame (ties upward)."""
-    if sample < 0 or fps_num <= 0 or fps_den <= 0 or sample_rate <= 0:
-        raise ValueError("invalid sample or clock rate")
+    _require_int("sample", sample)
+    _require_int("fps_num", fps_num, minimum=1)
+    _require_int("fps_den", fps_den, minimum=1)
+    _require_int("sample_rate", sample_rate, minimum=1)
     numerator = sample * fps_num
     denominator = sample_rate * fps_den
     q, r = divmod(numerator, denominator)
@@ -36,11 +45,10 @@ class VisemeKeyframe:
     mouth_round: float
 
     def __post_init__(self):
-        if self.frame < 0:
-            raise ValueError("viseme frame must be non-negative")
+        _require_int("viseme frame", self.frame)
         for name in ("mouth_open", "mouth_w", "mouth_round"):
             value = getattr(self, name)
-            if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0.0 <= value <= 1.0:
                 raise ValueError(f"{name} must be between 0 and 1")
 
 
@@ -52,9 +60,11 @@ class PhonemeEvent:
     viseme: str
 
     def __post_init__(self):
-        if not self.phoneme.strip() or not self.viseme.strip():
+        if not isinstance(self.phoneme, str) or not self.phoneme.strip() or not isinstance(self.viseme, str) or not self.viseme.strip():
             raise ValueError("phoneme and viseme labels are required")
-        if self.start_sample < 0 or self.end_sample <= self.start_sample:
+        _require_int("phoneme start_sample", self.start_sample)
+        _require_int("phoneme end_sample", self.end_sample, minimum=1)
+        if self.end_sample <= self.start_sample:
             raise ValueError("phoneme sample interval must be positive")
 
 
@@ -67,9 +77,15 @@ class ActingCue:
     intensity: float = 1.0
 
     def __post_init__(self):
-        if self.start_frame < 0 or self.end_frame <= self.start_frame:
+        _require_int("acting start_frame", self.start_frame)
+        _require_int("acting end_frame", self.end_frame, minimum=1)
+        if self.end_frame <= self.start_frame:
             raise ValueError("acting cue frame interval must be positive")
-        if not self.value.strip() or not math.isfinite(self.intensity) or not 0.0 <= self.intensity <= 1.0:
+        if self.kind not in ("emotion", "gaze", "gesture", "breath", "body_pose"):
+            raise ValueError("acting cue kind is unsupported")
+        if not isinstance(self.value, str) or not self.value.strip():
+            raise ValueError("acting cue value/intensity is invalid")
+        if isinstance(self.intensity, bool) or not isinstance(self.intensity, (int, float)) or not math.isfinite(self.intensity) or not 0.0 <= self.intensity <= 1.0:
             raise ValueError("acting cue value/intensity is invalid")
 
 
@@ -85,10 +101,21 @@ class PerformanceTrack:
     acting: tuple[ActingCue, ...] = ()
 
     def __post_init__(self):
-        if not self.actor_id.strip():
+        if not isinstance(self.actor_id, str) or not self.actor_id.strip():
             raise ValueError("actor_id is required")
-        if self.sample_rate <= 0 or self.fps_num <= 0 or self.fps_den <= 0:
-            raise ValueError("performance track clocks must be positive")
+        _require_int("sample_rate", self.sample_rate, minimum=1)
+        _require_int("fps_num", self.fps_num, minimum=1)
+        _require_int("fps_den", self.fps_den, minimum=1)
+        for name in ("phonemes", "visemes", "acting"):
+            value = getattr(self, name)
+            if not isinstance(value, tuple):
+                raise TypeError(f"{name} must be an immutable tuple")
+        if any(not isinstance(item, VisemeKeyframe) for item in self.visemes):
+            raise TypeError("visemes must contain VisemeKeyframe records")
+        if any(not isinstance(item, PhonemeEvent) for item in self.phonemes):
+            raise TypeError("phonemes must contain PhonemeEvent records")
+        if any(not isinstance(item, ActingCue) for item in self.acting):
+            raise TypeError("acting must contain ActingCue records")
         if tuple(sorted(self.visemes, key=lambda item: item.frame)) != self.visemes:
             raise ValueError("viseme keyframes must be ordered by frame")
         if len({item.frame for item in self.visemes}) != len(self.visemes):
@@ -108,8 +135,7 @@ class PerformanceTrack:
 
     def viseme_at(self, frame: int) -> tuple[float, float, float] | None:
         """Linearly sample mouth controls at an integer frame; hold endpoint values."""
-        if frame < 0:
-            raise ValueError("frame must be non-negative")
+        _require_int("frame", frame)
         if not self.visemes:
             return None
         if frame <= self.visemes[0].frame:
@@ -130,11 +156,9 @@ class PerformanceTrack:
         return None
 
     def active_phonemes(self, sample: int) -> tuple[PhonemeEvent, ...]:
-        if sample < 0:
-            raise ValueError("sample must be non-negative")
+        _require_int("sample", sample)
         return tuple(item for item in self.phonemes if item.start_sample <= sample < item.end_sample)
 
     def active_acting_cues(self, frame: int) -> tuple[ActingCue, ...]:
-        if frame < 0:
-            raise ValueError("frame must be non-negative")
+        _require_int("frame", frame)
         return tuple(item for item in self.acting if item.start_frame <= frame < item.end_frame)
