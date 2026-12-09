@@ -101,7 +101,7 @@ function App() {
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadingReference, setUploadingReference] = useState(false);
 
-  const [screenplayTextDraft, setScreenplayTextDraft] = useState("INT. 客廳 - 夜\\n主角：你真的要走嗎？\\n朋友：我們沒有時間了。\\n主角拿起背包，走向門口。");
+  const [screenplayTextDraft, setScreenplayTextDraft] = useState("INT. 客廳 - 夜\n主角：你真的要走嗎？\n朋友：我們沒有時間了。\n主角拿起背包，走向門口。");
   const [screenplayDraft, setScreenplayDraft] = useState(JSON.stringify({
     screenplay_id: "demo-short",
     scenes: [{
