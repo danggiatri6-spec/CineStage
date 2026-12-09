@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Windows, macOS, or Linux with Python 3.11+, Git, FFmpeg, and ffprobe on PATH.
+- Windows, macOS, or Linux with Python 3.11+, Git, FFmpeg, ffprobe, Node.js 22+, and npm on PATH.
 - CineStage backend dependencies installed in the selected Python environment:
   `python -m pip install -e backend`
 - An existing CelStudio Series directory containing `series.json`, or a new target folder when using `--create-series`.
@@ -22,9 +22,9 @@ Or create a new native CelStudio Series on first launch (the target folder must 
 python scripts/run_pc_mvp.py --series-id my-series --series-root "D:\Projects\\my-series" --create-series --series-title "My Series"
 ```
 
-The launcher checks the Series root, bootstraps the exact locked CelStudio revision and CineStage patches, and can create a new Series through CelStudio's native `project.create_series` API. It adds the backend and patched engine to `PYTHONPATH`, creates a one-session random bearer token, and starts the API on `127.0.0.1:8000`. The API also initializes local Asset Bible JSON storage, content-addressed reference-image storage, and versioned CelStudio asset-manifest storage under `<series-root>/.cinestage/`.
+The launcher checks the Series root and required tools, bootstraps the exact locked CelStudio revision and CineStage patches, installs frontend dependencies on first run when needed, and starts the API and Studio together. It can create a new Series through CelStudio's native `project.create_series` API. It adds the backend and patched engine to `PYTHONPATH`, creates a one-session random bearer token, and starts the API on `127.0.0.1:8000`. The API also initializes local Asset Bible JSON storage, content-addressed reference-image storage, and versioned CelStudio asset-manifest storage under `<series-root>/.cinestage/`.
 
-Open the Studio at the configured frontend origin and paste the one-time token printed by the launcher into the Access token field. Use the matching Series ID and an existing Episode ID. Keep the launcher terminal open while using the Studio.
+Open the Studio at `http://127.0.0.1:5173` and paste the one-time token printed by the launcher into the Access token field. Use the matching Series ID and an existing Episode ID. Keep the launcher terminal open while using the Studio.
 
 ## Security boundary
 
