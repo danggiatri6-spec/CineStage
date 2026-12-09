@@ -1,4 +1,4 @@
-name: Desktop Local Runtime Tests
+name: Desktop Local Runtime Tests # includes Windows launcher validation
 
 on:
   push:
