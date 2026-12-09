@@ -20,7 +20,7 @@ To run the real runtime smoke test:
 
 ```bash
 CINESTAGE_CELSTUDIO_PROJECT_ROOT=/absolute/path/to/a/real/celstudio/project \
-  scripts/bootstrap_celstudio.sh python -m pytest backend/tests/test_celstudio_runtime_integration.py
+  bash scripts/bootstrap_celstudio.sh python -m pytest backend/tests/test_celstudio_runtime_integration.py
 ```
 
 The real fixture must include its complete character, set, prop and image assets. Do not use a hand-written minimal script as a substitute for a renderer fixture.
