@@ -116,3 +116,28 @@ def test_duplicate_shot_ids_are_rejected():
             _sequence([_shot("s1"), _shot("s1")]), project_id="p1", episode_id="e1",
             asset_bindings={"hero": [_ref()]},
         )
+
+
+
+def test_structured_director_camera_events_are_not_misread_as_provider_tokens():
+    shot = _shot("s1")
+    shot["director_plan"]["camera"]["movement"] = [
+        {"type": "pan", "interval": {"start": 0, "end": 1}}
+    ]
+    result = director_sequence_to_manifests(
+        _sequence([shot]), project_id="p1", episode_id="e1",
+        asset_bindings={"hero": [_ref()]},
+    )
+    assert result[0].camera.movement is None
+
+
+def test_duplicate_participant_actor_ids_are_rejected():
+    shot = _shot("s1")
+    shot["director_plan"]["participants"] = [
+        {"actor_id": "hero"}, {"actor_id": "hero"}
+    ]
+    with pytest.raises(AIControlAdapterError, match="duplicate participant"):
+        director_sequence_to_manifests(
+            _sequence([shot]), project_id="p1", episode_id="e1",
+            asset_bindings={"hero": [_ref()]},
+        )
