@@ -1,5 +1,6 @@
 """HTTP boundary for Director Core, CelStudio, and project assets."""
 from __future__ import annotations
+import os
 from pathlib import Path
 from typing import Mapping
 from fastapi import FastAPI, HTTPException
@@ -180,10 +181,44 @@ def create_app() -> FastAPI:
     return app
 
 
+def configure_local_desktop_runtime(app: FastAPI, *, environ=None, adapter=None) -> bool:
+    """Opt in to one trusted, loopback-only local CelStudio Series workspace.
+
+    No local identity is created unless all three environment variables are
+    explicitly present. The default API remains fail-closed.
+    """
+    env = os.environ if environ is None else environ
+    series_id = env.get("CINESTAGE_LOCAL_SERIES_ID")
+    series_root = env.get("CINESTAGE_LOCAL_SERIES_ROOT")
+    access_token = env.get("CINESTAGE_LOCAL_ACCESS_TOKEN")
+    supplied = (series_id, series_root, access_token)
+    if not any(supplied):
+        return False
+    if not all(isinstance(value, str) and value.strip() for value in supplied):
+        raise RuntimeError(
+            "Local desktop mode requires CINESTAGE_LOCAL_SERIES_ID, "
+            "CINESTAGE_LOCAL_SERIES_ROOT, and CINESTAGE_LOCAL_ACCESS_TOKEN together"
+        )
+    if len(access_token) < 32:
+        raise RuntimeError("CINESTAGE_LOCAL_ACCESS_TOKEN must contain at least 32 characters")
+
+    from cinestage.execution.local_auth import LocalDesktopBearerAuthenticator
+    configure_celstudio_series(app, {series_id: Path(series_root)}, adapter=adapter)
+    app.state.execution_authenticator = LocalDesktopBearerAuthenticator(
+        token=access_token, project_id=series_id
+    )
+    return True
+
+
 app = create_app()
+configure_local_desktop_runtime(app)
 
 
 def run() -> None:
-    """Run the local development API server."""
+    """Run the local API server on loopback only."""
     import uvicorn
     uvicorn.run("cinestage.director.api:app", host="127.0.0.1", port=8000, reload=False)
+
+
+if __name__ == "__main__":
+    run()
