@@ -44,6 +44,10 @@ class ParseScreenplayTextRequest(BaseModel):
     pause_seconds: float = 0.45
 
 
+class PlanScreenplayTextCoverageRequest(ParseScreenplayTextRequest):
+    coverage_selection: dict[str, list[str]] | None = None
+
+
 class CompileDirectorRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     intent: DirectorIntent
@@ -168,6 +172,24 @@ def create_app() -> FastAPI:
                 words_per_second=payload.words_per_second, pause_seconds=payload.pause_seconds,
             )
         except (ScreenplayTextError, ScreenplayPlanningError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/director/plan-screenplay-text-coverage")
+    def plan_screenplay_text_coverage_endpoint(payload: PlanScreenplayTextCoverageRequest) -> dict:
+        """Parse screenplay text, plan beats, then expand into a canonical shot sequence."""
+        try:
+            screenplay = parse_screenplay_text(
+                payload.text,
+                screenplay_id=payload.screenplay_id,
+                actor_id_by_name=payload.actor_id_by_name,
+                set_id_by_scene=payload.set_id_by_scene,
+            )
+            planned = plan_screenplay(
+                screenplay, fps=payload.fps,
+                words_per_second=payload.words_per_second, pause_seconds=payload.pause_seconds,
+            )
+            return build_scene_coverage(planned, selections=payload.coverage_selection)
+        except (ScreenplayTextError, ScreenplayPlanningError, SceneCoverageError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.post("/api/v1/director/plan-screenplay")
