@@ -1,0 +1,334 @@
+diff --git a/celstudio/v2/audio.py b/celstudio/v2/audio.py
+new file mode 100644
+--- /dev/null
++++ b/celstudio/v2/audio.py
+@@ -0,0 +1,207 @@
++"""Deterministic, AI-independent PCM WAV timeline mixing for CelStudio v2.
++
++This first native slice deliberately accepts PCM16 WAV at the project sample
++rate. It keeps timing on rational frame/sample clocks and never changes picture
++timing. Import codecs, resampling, buses and FFmpeg muxing are later adapters.
++"""
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++import math
++import os
++from pathlib import Path
++import tempfile
++import wave
++
++
++def frame_to_sample(frame: int, fps_num: int, fps_den: int, sample_rate: int) -> int:
++    """Convert an absolute frame boundary to the nearest sample; ties round up."""
++    if frame < 0 or fps_num <= 0 or fps_den <= 0 or sample_rate <= 0:
++        raise ValueError("frame and clock rates must be positive (frame may be zero)")
++    numerator = frame * fps_den * sample_rate
++    quotient, remainder = divmod(numerator, fps_num)
++    return quotient + (1 if remainder * 2 >= fps_num else 0)
++
++
++@dataclass(frozen=True, slots=True)
++class AudioClip:
++    path: str | Path
++    start_frame: int
++    source_in_sample: int = 0
++    source_out_sample: int | None = None
++    gain_db: float = 0.0
++    pan: float = 0.0
++    fade_in_frames: int = 0
++    fade_out_frames: int = 0
++
++
++@dataclass(frozen=True, slots=True)
++class AudioTrack:
++    clips: tuple[AudioClip, ...] = ()
++    gain_db: float = 0.0
++    muted: bool = False
++
++
++@dataclass(frozen=True, slots=True)
++class AudioTimeline:
++    fps_num: int
++    fps_den: int = 1
++    sample_rate: int = 48000
++    channels: int = 2
++    tracks: tuple[AudioTrack, ...] = ()
++
++
++@dataclass(frozen=True, slots=True)
++class MixReport:
++    duration_samples: int
++    sample_rate: int
++    channels: int
++    clip_count: int
++    peak_before_limit: float
++    clipped_values: int
++
++
++def _validate_timeline(timeline: AudioTimeline, duration_frames: int) -> None:
++    if duration_frames < 0:
++        raise ValueError("duration_frames must be non-negative")
++    if timeline.fps_num <= 0 or timeline.fps_den <= 0 or timeline.sample_rate <= 0:
++        raise ValueError("frame rate and sample rate must be positive")
++    if timeline.channels not in (1, 2):
++        raise ValueError("only mono and stereo output are supported")
++    for track in timeline.tracks:
++        if not math.isfinite(track.gain_db) or not -96 <= track.gain_db <= 24:
++            raise ValueError("track gain_db must be finite and between -96 and 24")
++        for clip in track.clips:
++            if clip.start_frame < 0 or clip.source_in_sample < 0:
++                raise ValueError("clip positions must be non-negative")
++            if clip.source_out_sample is not None and clip.source_out_sample <= clip.source_in_sample:
++                raise ValueError("source_out_sample must exceed source_in_sample")
++            if not math.isfinite(clip.gain_db) or not -96 <= clip.gain_db <= 24:
++                raise ValueError("clip gain_db must be finite and between -96 and 24")
++            if not math.isfinite(clip.pan) or not -1 <= clip.pan <= 1:
++                raise ValueError("clip pan must be between -1 and 1")
++            if clip.fade_in_frames < 0 or clip.fade_out_frames < 0:
++                raise ValueError("fade durations must be non-negative")
++
++
++def _read_pcm16(path: Path, sample_rate: int) -> tuple[int, list[int]]:
++    try:
++        with wave.open(str(path), "rb") as reader:
++            if reader.getcomptype() != "NONE" or reader.getsampwidth() != 2:
++                raise ValueError(f"unsupported WAV encoding (PCM16 required): {path}")
++            if reader.getframerate() != sample_rate:
++                raise ValueError(
++                    f"sample-rate mismatch for {path}: expected {sample_rate}, got {reader.getframerate()}"
++                )
++            channels = reader.getnchannels()
++            if channels not in (1, 2):
++                raise ValueError(f"unsupported WAV channel count: {channels}")
++            count = reader.getnframes()
++            raw = reader.readframes(count)
++    except (wave.Error, EOFError) as exc:
++        raise ValueError(f"invalid WAV media: {path}") from exc
++    if len(raw) != count * channels * 2:
++        raise ValueError(f"truncated WAV media: {path}")
++    # Explicit little-endian decoding; no host-endian assumptions.
++    values = [int.from_bytes(raw[i:i + 2], "little", signed=True)
++              for i in range(0, len(raw), 2)]
++    return channels, values
++
++
++def mixdown(timeline: AudioTimeline, destination: str | Path, duration_frames: int) -> MixReport:
++    """Render a deterministic, saturating PCM16 WAV mix without modifying source media."""
++    _validate_timeline(timeline, duration_frames)
++    total_samples = frame_to_sample(
++        duration_frames, timeline.fps_num, timeline.fps_den, timeline.sample_rate
++    )
++    accum = [0.0] * (total_samples * timeline.channels)
++    clip_count = 0
++
++    for track in timeline.tracks:
++        if track.muted:
++            continue
++        track_gain = 10 ** (track.gain_db / 20.0)
++        for clip in track.clips:
++            clip_path = Path(clip.path).expanduser()
++            source_channels, source = _read_pcm16(clip_path, timeline.sample_rate)
++            source_frames = len(source) // source_channels
++            source_out = source_frames if clip.source_out_sample is None else clip.source_out_sample
++            if clip.source_in_sample >= source_frames or source_out > source_frames:
++                raise ValueError(f"clip source range exceeds media: {clip_path}")
++            selected_frames = source_out - clip.source_in_sample
++            timeline_start = frame_to_sample(
++                clip.start_frame, timeline.fps_num, timeline.fps_den, timeline.sample_rate
++            )
++            if timeline_start >= total_samples:
++                clip_count += 1
++                continue
++            count = min(selected_frames, total_samples - timeline_start)
++            gain = track_gain * (10 ** (clip.gain_db / 20.0))
++            fade_in = frame_to_sample(
++                clip.fade_in_frames, timeline.fps_num, timeline.fps_den, timeline.sample_rate
++            )
++            fade_out = frame_to_sample(
++                clip.fade_out_frames, timeline.fps_num, timeline.fps_den, timeline.sample_rate
++            )
++
++            for offset in range(count):
++                envelope = 1.0
++                if fade_in:
++                    envelope = min(envelope, 1.0 if fade_in == 1 else offset / (fade_in - 1))
++                remaining = selected_frames - offset
++                if fade_out:
++                    envelope = min(
++                        envelope,
++                        1.0 if fade_out == 1 else max(0.0, (remaining - 1) / (fade_out - 1)),
++                    )
++                src_index = (clip.source_in_sample + offset) * source_channels
++                dst_index = (timeline_start + offset) * timeline.channels
++                if source_channels == 1:
++                    sample_values = [source[src_index]] * timeline.channels
++                elif timeline.channels == 1:
++                    sample_values = [(source[src_index] + source[src_index + 1]) / 2.0]
++                else:
++                    sample_values = [source[src_index], source[src_index + 1]]
++
++                if timeline.channels == 2:
++                    if clip.pan < 0:
++                        sample_values[1] *= 1.0 + clip.pan
++                    elif clip.pan > 0:
++                        sample_values[0] *= 1.0 - clip.pan
++                for channel, value in enumerate(sample_values):
++                    accum[dst_index + channel] += (value / 32768.0) * gain * envelope
++            clip_count += 1
++
++    peak = max((abs(value) for value in accum), default=0.0)
++    clipped = sum(1 for value in accum if value > 1.0 or value < -1.0)
++    pcm = bytearray()
++    for value in accum:
++        bounded = max(-1.0, min(1.0, value))
++        integer = max(-32768, min(32767, int(round(bounded * 32767.0))))
++        pcm.extend(integer.to_bytes(2, "little", signed=True))
++
++    target = Path(destination).expanduser().resolve()
++    target.parent.mkdir(parents=True, exist_ok=True)
++    temp_name = None
++    try:
++        with tempfile.NamedTemporaryFile(prefix=f".{target.name}.", suffix=".tmp",
++                                         dir=target.parent, delete=False) as temp:
++            temp_name = temp.name
++        with wave.open(temp_name, "wb") as writer:
++            writer.setnchannels(timeline.channels)
++            writer.setsampwidth(2)
++            writer.setframerate(timeline.sample_rate)
++            writer.writeframes(bytes(pcm))
++        os.replace(temp_name, target)
++    finally:
++        if temp_name and os.path.exists(temp_name):
++            os.unlink(temp_name)
++
++    return MixReport(
++        duration_samples=total_samples,
++        sample_rate=timeline.sample_rate,
++        channels=timeline.channels,
++        clip_count=clip_count,
++        peak_before_limit=peak,
++        clipped_values=clipped,
++    )
+
+diff --git a/tests/test_audio.py b/tests/test_audio.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_audio.py
+@@ -0,0 +1,116 @@
++from __future__ import annotations
++
++import wave
++
++import pytest
++
++from celstudio.v2.audio import (
++    AudioClip, AudioTimeline, AudioTrack, frame_to_sample, mixdown,
++)
++
++
++def write_wav(path, values, *, rate=48000, channels=1, width=2):
++    with wave.open(str(path), "wb") as writer:
++        writer.setnchannels(channels)
++        writer.setsampwidth(width)
++        writer.setframerate(rate)
++        if width == 2:
++            writer.writeframes(b"".join(
++                int(value).to_bytes(2, "little", signed=True) for value in values
++            ))
++        else:
++            writer.writeframes(bytes(values))
++
++
++def read_wav(path):
++    with wave.open(str(path), "rb") as reader:
++        return reader.getparams(), reader.readframes(reader.getnframes())
++
++
++def test_frame_to_sample_uses_rational_clock_and_rounds_ties_up():
++    assert frame_to_sample(30000, 30000, 1001, 48000) == 48048000
++    assert frame_to_sample(1, 2, 1, 1) == 1
++    with pytest.raises(ValueError):
++        frame_to_sample(-1, 24, 1, 48000)
++
++
++def test_mixdown_places_pcm16_audio_on_frame_timeline(tmp_path):
++    source = tmp_path / "voice.wav"
++    output = tmp_path / "mix.wav"
++    write_wav(source, [12000] * 48000)
++    timeline = AudioTimeline(
++        fps_num=24,
++        tracks=(AudioTrack(clips=(AudioClip(source, start_frame=24),)),),
++    )
++
++    report = mixdown(timeline, output, duration_frames=48)
++    params, raw = read_wav(output)
++    assert params.nchannels == 2
++    assert params.framerate == 48000
++    assert params.nframes == 96000
++    assert report.duration_samples == 96000
++    assert report.clip_count == 1
++    # First second is silence; the clip starts exactly at frame 24.
++    assert raw[:48000 * 2 * 2] == bytes(48000 * 2 * 2)
++    assert int.from_bytes(raw[48000 * 2 * 2:48000 * 2 * 2 + 2], "little", signed=True) > 0
++
++
++def test_mixdown_applies_gain_and_saturates_overlapping_tracks(tmp_path):
++    source = tmp_path / "hot.wav"
++    output = tmp_path / "mix.wav"
++    write_wav(source, [30000] * 100)
++    timeline = AudioTimeline(
++        fps_num=48000,
++        sample_rate=48000,
++        channels=1,
++        tracks=(
++            AudioTrack(clips=(AudioClip(source, 0),)),
++            AudioTrack(clips=(AudioClip(source, 0),)),
++        ),
++    )
++    report = mixdown(timeline, output, duration_frames=100)
++    _, raw = read_wav(output)
++    assert report.clipped_values > 0
++    assert int.from_bytes(raw[:2], "little", signed=True) == 32767
++
++
++def test_mixdown_fades_and_respects_muted_tracks(tmp_path):
++    source = tmp_path / "tone.wav"
++    output = tmp_path / "mix.wav"
++    write_wav(source, [16000] * 48000)
++    timeline = AudioTimeline(
++        fps_num=48000,
++        sample_rate=48000,
++        channels=1,
++        tracks=(
++            AudioTrack(clips=(AudioClip(source, 0, fade_in_frames=48000),)),
++            AudioTrack(muted=True, clips=(AudioClip(source, 0),)),
++        ),
++    )
++    mixdown(timeline, output, duration_frames=48000)
++    _, raw = read_wav(output)
++    first = int.from_bytes(raw[:2], "little", signed=True)
++    middle = int.from_bytes(raw[len(raw) // 2:len(raw) // 2 + 2], "little", signed=True)
++    assert first == 0
++    assert middle > first
++
++
++def test_mixdown_rejects_sample_rate_mismatch_and_unsupported_width(tmp_path):
++    source = tmp_path / "wrong-rate.wav"
++    output = tmp_path / "mix.wav"
++    write_wav(source, [1] * 10, rate=44100)
++    timeline = AudioTimeline(
++        fps_num=48000, sample_rate=48000, channels=1,
++        tracks=(AudioTrack(clips=(AudioClip(source, 0),)),),
++    )
++    with pytest.raises(ValueError, match="sample-rate mismatch"):
++        mixdown(timeline, output, duration_frames=10)
++
++    unsupported = tmp_path / "u8.wav"
++    write_wav(unsupported, [1] * 10, width=1)
++    timeline = AudioTimeline(
++        fps_num=48000, sample_rate=48000, channels=1,
++        tracks=(AudioTrack(clips=(AudioClip(unsupported, 0),)),),
++    )
++    with pytest.raises(ValueError, match="PCM16"):
++        mixdown(timeline, output, duration_frames=10)
