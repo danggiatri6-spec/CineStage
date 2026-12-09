@@ -62,3 +62,8 @@ require an AI provider.
 Dialogue text is preserved as beat metadata; this increment does not yet create
 native speech audio, phoneme/viseme curves, or final synchronized dialogue tracks.
 Those are subsequent audio-performance integration work.
+
+
+## Coverage proposal increment
+
+Each beat now carries a separate `coverage_options` proposal. Dialogue proposes a speaker close-up, optional listener reaction, and two-shot; action proposes an action master. These are review choices with subject priority and rationale, not additional rendered shots or a committed edit order. The primary DirectorPlan remains one importable shot per beat until a director selects and times a coverage sequence.
