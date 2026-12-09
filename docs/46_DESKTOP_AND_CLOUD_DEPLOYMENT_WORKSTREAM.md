@@ -64,3 +64,16 @@ Desktop execution:
 - No hard dependency on Blender, Unreal, or Godot.
 - No provider-specific AI video API assumptions in the desktop/cloud shell.
 - No hidden automatic upload of local project media; synchronization must be explicit and visible.
+
+
+## First implementation increment: runtime descriptor contract
+
+The initial code increment adds `cinestage.runtime_contracts` with immutable
+`RuntimeDescriptor`, `RuntimeCapability`, and `RuntimeHealth` records plus a
+`RuntimeAdapter` protocol. Both desktop-local and cloud-remote deployments use
+the same descriptor shape. Capabilities must be explicitly declared; an absent
+capability is unavailable, and an unavailable capability must include a reason.
+
+This is a contract only. It does not yet discover or launch a local CelStudio
+process, connect to a remote API, synchronize projects, or provide authentication.
+The engine identity remains pinned to CelStudio; no 3D engine substitution is allowed.
