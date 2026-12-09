@@ -127,7 +127,13 @@ def _series(request: Request, series_id: str, principal: ExecutionPrincipal, *, 
     workspace_provider = getattr(request.app.state, "celstudio_workspace_provider", None)
     if workspace_provider is not None:
         try:
-            root = workspace_provider.resolve_series(series_id)
+            principal_resolver = getattr(workspace_provider, "resolve_principal_series", None)
+            if callable(principal_resolver):
+                root = principal_resolver(principal)
+            else:
+                # Backward-compatible desktop provider contract. Cloud providers
+                # must implement principal-aware resolution to enforce tenant scope.
+                root = workspace_provider.resolve_series(series_id)
         except SeriesWorkspaceNotFound as exc:
             raise HTTPException(status_code=404, detail="CelStudio Series not found") from exc
     else:
