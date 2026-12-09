@@ -8,7 +8,7 @@ from typing import Any
 import os
 import tempfile
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from cinestage.execution.principal import ExecutionPrincipal, require_execution_principal
@@ -28,6 +28,7 @@ from .director_bridge import CelStudioDirectorMapping, CelStudioProjection, comp
 from .native import NativeCelStudioUnavailable, NativeCelStudioRenderError
 from .intelligence import build_celstudio_intelligence
 from .storage import SeriesWorkspaceNotFound
+from .render_export import NativeEpisodeExportError, render_episode_video
 
 
 router = APIRouter(prefix="/api/v1/celstudio/projects", tags=["celstudio"])
@@ -220,6 +221,32 @@ def render_series_episode_frame(
     try:
         png = renderer(root, episode_id, shot_id, t, width)
         return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@series_router.post("/{series_id}/episodes/{episode_id}/export")
+def export_series_episode_video(
+    series_id: str, episode_id: str, request: Request,
+    width: int | None = None, include_audio: bool = True,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Export a complete native Episode to MP4 without requiring any AI provider."""
+    adapter, root = _series(request, series_id, principal)
+    exporter = getattr(adapter, "render_episode_video", None)
+    try:
+        result = (
+            exporter(root, episode_id, width=width, include_audio=include_audio)
+            if callable(exporter)
+            else render_episode_video(adapter, root, episode_id, width=width, include_audio=include_audio)
+        )
+        path = Path(result["file"]).resolve()
+        episode_root = (Path(root) / "episodes" / episode_id).resolve()
+        if episode_root not in path.parents or not path.is_file() or path.suffix.lower() != ".mp4":
+            raise NativeEpisodeExportError("Export produced an invalid Episode-owned file")
+        return FileResponse(path, media_type="video/mp4", filename=result["filename"],
+                            headers={"X-CineStage-Frames": str(result["frames"]),
+                                     "X-CineStage-FPS": str(result["fps"])})
     except Exception as exc:
         raise _translate(exc) from exc
 
