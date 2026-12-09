@@ -33,5 +33,10 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e "backend[dev]"
 
+      - name: Install native rendering system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libgles2
+
       - name: Provision pinned native CelStudio runtime and run integration tests
         run: CINESTAGE_CELSTUDIO_PROJECT_ROOT="$PWD/.runtime/celstudio/projects/taller-v3" bash scripts/bootstrap_celstudio.sh python -m pytest backend/tests/test_celstudio_runtime_integration.py
