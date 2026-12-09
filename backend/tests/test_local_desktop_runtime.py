@@ -22,7 +22,7 @@ def test_local_auth_accepts_valid_token_only_from_loopback():
     authenticator = LocalDesktopBearerAuthenticator(token=TOKEN, project_id="series-a")
     principal = authenticator.authenticate(request())
     assert principal is not None
-    assert principal.project_id == "series-a"
+    assert principal.project_id == "series-a"\n    assert {"assets:read", "assets:write", "assets:review"}.issubset(principal.scopes)
     assert principal.scopes == {"scripts:read", "scripts:write"}
 
 
@@ -64,6 +64,9 @@ def test_local_desktop_configuration_registers_trusted_series_and_auth(tmp_path)
     assert enabled is True
     assert app.state.celstudio_adapter is adapter
     assert app.state.celstudio_workspace_provider.resolve_series("series-a") == tmp_path.resolve()
+    assert app.state.asset_bible_repository is not None
+    assert app.state.asset_media_service is not None
+    assert app.state.celstudio_asset_manifest_repository is not None
     principal = require_execution_principal(SimpleNamespace(
         app=app, client=SimpleNamespace(host="127.0.0.1"),
         headers={"authorization": f"Bearer {TOKEN}"},
