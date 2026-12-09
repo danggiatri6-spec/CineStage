@@ -1,0 +1,48 @@
+name: Frontend Release Build
+
+on:
+  pull_request:
+    branches:
+      - feature/director-core-v1
+    paths:
+      - "frontend/**"
+      - ".github/workflows/frontend-release-build.yml"
+  push:
+    branches:
+      - feature/director-core-v1
+    paths:
+      - "frontend/**"
+      - ".github/workflows/frontend-release-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-release-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend-build:
+    name: TypeScript and Vite production build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build production assets
+        run: npm run build
+
+      - name: Verify build output
+        run: test -s dist/index.html
