@@ -103,6 +103,11 @@ class PatchNativeEpisodeAudioRequest(BaseModel):
     expected_revision: int = Field(ge=0)
 
 
+class RestoreNativeEpisodeAudioHistoryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=0)
+
+
 class PatchNativeEpisodeTimelineRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(ge=0)
@@ -335,6 +340,30 @@ def edit_series_episode_audio(
                       expected_revision=payload.expected_revision)
     except Exception as exc:
         if exc.__class__.__name__ == "AudioProjectError" and "revision conflict" in str(exc):
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise _translate(exc) from exc
+
+
+@series_router.post("/{series_id}/episodes/{episode_id}/audio/history/{direction}")
+def restore_series_episode_audio_history(
+    series_id: str, episode_id: str, direction: str,
+    payload: RestoreNativeEpisodeAudioHistoryRequest,
+    request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Undo or redo an audio edit as a new revision, with bounded project history."""
+    if direction not in {"undo", "redo"}:
+        raise HTTPException(status_code=404, detail="Audio history direction must be undo or redo")
+    adapter, root = _series(request, series_id, principal, write=True)
+    restore = getattr(adapter, "restore_episode_audio_history", None)
+    if not callable(restore):
+        raise HTTPException(status_code=503, detail="Configured CelStudio adapter has no native audio history API")
+    try:
+        return restore(root, episode_id, direction, expected_revision=payload.expected_revision)
+    except Exception as exc:
+        if exc.__class__.__name__ == "AudioProjectError" and "revision conflict" in str(exc):
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if exc.__class__.__name__ == "AudioProjectError" and "nothing to " in str(exc):
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         raise _translate(exc) from exc
 
