@@ -468,7 +468,7 @@ function App() {
         if (next >= duration) setIsPlaying(false);
         return next;
       });
-      if (now / 1000 < Number.POSITIVE_INFINITY) frameRequest = window.requestAnimationFrame(tick);
+      frameRequest = window.requestAnimationFrame(tick);
     };
     frameRequest = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(frameRequest);
@@ -484,6 +484,7 @@ function App() {
     setPlayheadSeconds(Math.max(0, Math.min(duration, seconds)));
   };
   const seekFromTimelinePointer = (event: PointerEvent<HTMLDivElement>) => {
+    if ((event.target as HTMLElement).closest("button, .audio-clip")) return;
     const container = event.currentTarget;
     const bounds = container.getBoundingClientRect();
     const scroll = container.scrollLeft;
