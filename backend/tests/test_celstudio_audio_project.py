@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
+import wave
 
 import pytest
 
@@ -12,6 +15,7 @@ AudioTrack = audio.AudioTrack
 AudioProjectError = audio_project.AudioProjectError
 load_project = audio_project.load_project
 save_project = audio_project.save_project
+render_project_audio = audio_project.render_project_audio
 
 
 def test_audio_project_round_trip_and_independent_revision(tmp_path):
@@ -85,3 +89,47 @@ def test_audio_project_load_rejects_path_traversal(tmp_path):
     }))
     with pytest.raises(AudioProjectError, match="inside the project"):
         load_project(tmp_path)
+
+
+
+def test_native_audio_export_muxes_without_reencoding_picture(tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        pytest.skip("FFmpeg and ffprobe are required for the native mux integration test")
+
+    video = tmp_path / "silent.mp4"
+    output = tmp_path / "final.mp4"
+    subprocess.run([
+        ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "lavfi", "-i", "color=c=black:s=160x120:r=24:d=1",
+        "-frames:v", "24", "-an", "-c:v", "mpeg4", str(video),
+    ], check=True, capture_output=True, text=True)
+
+    media = tmp_path / "music.wav"
+    with wave.open(str(media), "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(48000)
+        writer.writeframes(b"".join(
+            int(5000).to_bytes(2, "little", signed=True) for _ in range(48000)
+        ))
+    timeline = AudioTimeline(
+        fps_num=24,
+        tracks=(AudioTrack(clips=(AudioClip(media, 0),)),),
+    )
+    saved = save_project(tmp_path, timeline, expected_revision=0)
+
+    report = render_project_audio(tmp_path, video, output, duration_frames=24)
+    probe = subprocess.run([
+        ffprobe, "-v", "error", "-show_streams", "-of", "json", str(output),
+    ], check=True, capture_output=True, text=True)
+    streams = json.loads(probe.stdout)["streams"]
+    video_stream = next(stream for stream in streams if stream["codec_type"] == "video")
+    audio_stream = next(stream for stream in streams if stream["codec_type"] == "audio")
+
+    assert saved.revision == report["audio_revision"] == 1
+    assert report["audio_samples"] == 48000
+    assert video_stream["codec_name"] == "mpeg4"
+    assert audio_stream["codec_name"] == "aac"
+    assert audio_stream["channels"] == 2
