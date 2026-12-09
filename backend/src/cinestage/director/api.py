@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from .compiler_models import AssetSnapshot, CompilationRequest, DirectorExecutionPlan, ProviderCapabilities
 from .models import DirectorIntent
 from .screenplay_planner import ScreenplayPlanningError, plan_screenplay
+from .scene_coverage import SceneCoverageError, build_scene_coverage
 from .plan_compiler import DirectorPlanCompilationError, compile_director_plan
 from .validation import validate_director_intent
 from cinestage.execution.http_api import router as execution_router
@@ -25,6 +26,10 @@ class PlanScreenplayRequest(BaseModel):
     fps: float = 24.0
     words_per_second: float = 2.7
     pause_seconds: float = 0.45
+
+
+class PlanScreenplayCoverageRequest(PlanScreenplayRequest):
+    coverage_selection: dict[str, list[str]] | None = None
 
 
 class CompileDirectorRequest(BaseModel):
@@ -142,6 +147,17 @@ def create_app() -> FastAPI:
             return plan_screenplay(payload.screenplay, fps=payload.fps,
                 words_per_second=payload.words_per_second, pause_seconds=payload.pause_seconds)
         except ScreenplayPlanningError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/director/plan-screenplay-coverage")
+    def plan_screenplay_coverage_endpoint(payload: PlanScreenplayCoverageRequest) -> dict:
+        try:
+            planned = plan_screenplay(
+                payload.screenplay, fps=payload.fps,
+                words_per_second=payload.words_per_second, pause_seconds=payload.pause_seconds,
+            )
+            return build_scene_coverage(planned, selections=payload.coverage_selection)
+        except (ScreenplayPlanningError, SceneCoverageError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.post("/api/v1/director/compile", response_model=DirectorExecutionPlan)
