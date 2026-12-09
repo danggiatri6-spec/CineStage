@@ -7,6 +7,8 @@
   "python_package": false,
   "patches": [
     "0001-celstudio-native-pcm-audio-engine.patch",
-    "0002-celstudio-native-audio-project-store.patch"
+    "0002-celstudio-native-audio-project-store.patch",
+    "0003-celstudio-native-audio-mux.patch",
+    "0004-celstudio-render-audio-integration.patch"
   ]
 }
