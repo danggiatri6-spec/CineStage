@@ -38,3 +38,17 @@ def test_performance_track_combines_dialogue_and_acting_clocks():
         acting=(ActingCue(0, 24, "emotion", "sad", .7),),
     )
     assert track.frame_to_sample(24) == 48000
+
+
+def test_performance_track_samples_visemes_phonemes_and_acting_cues():
+    track = PerformanceTrack(
+        actor_id="lead", sample_rate=48000, fps_num=24,
+        phonemes=(PhonemeEvent("a", 0, 1200, "open"), PhonemeEvent("m", 1200, 2400, "closed")),
+        visemes=(VisemeKeyframe(0, 0.0, 0.0, 0.0), VisemeKeyframe(10, 1.0, 0.5, 0.25)),
+        acting=(ActingCue(0, 12, "emotion", "sad", .7), ActingCue(12, 24, "gaze", "look_left")),
+    )
+    assert track.viseme_at(5) == (0.5, 0.25, 0.125)
+    assert track.viseme_at(20) == (1.0, 0.5, 0.25)
+    assert [item.phoneme for item in track.active_phonemes(1300)] == ["m"]
+    assert [item.kind for item in track.active_acting_cues(12)] == ["gaze"]
+    assert track.active_acting_cues(24) == ()
