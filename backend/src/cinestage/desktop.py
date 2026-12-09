@@ -32,7 +32,7 @@ class DesktopTokenAuthenticator:
     def authenticate(self, request: Request) -> ExecutionPrincipal | None:
         authorization = request.headers.get("authorization", "")
         scheme, separator, supplied = authorization.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not hmac.compare_digest(supplied, self._token):
+        if not separator or scheme.lower() != "bearer" or not hmac.compare_digest(supplied.encode("utf-8"), self._token.encode("utf-8")):
             return None
         return ExecutionPrincipal(
             user_id="desktop-local-user",
