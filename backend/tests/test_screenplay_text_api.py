@@ -7,7 +7,7 @@ def test_screenplay_text_endpoint_returns_reviewable_director_plans():
     client = TestClient(create_app())
     response = client.post("/api/v1/director/parse-screenplay-text", json={
         "screenplay_id": "pilot",
-        "text": "INT. KITCHEN - NIGHT\\n\\nALICE\\nWhere are you?\\n\\nBOB\\nRight here.",
+        "text": "INT. KITCHEN - NIGHT\n\nALICE\nWhere are you?\n\nBOB\nRight here.",
         "actor_id_by_name": {"ALICE": "actor-alice", "BOB": "actor-bob"},
         "set_id_by_scene": {"scene-001": "kitchen"},
     })
@@ -22,7 +22,7 @@ def test_screenplay_text_endpoint_returns_reviewable_director_plans():
 def test_screenplay_text_endpoint_fails_closed_for_unmapped_character():
     client = TestClient(create_app())
     response = client.post("/api/v1/director/parse-screenplay-text", json={
-        "text": "INT. KITCHEN - NIGHT\\n\\nSTRANGER\\nHello.",
+        "text": "INT. KITCHEN - NIGHT\n\nSTRANGER\nHello.",
         "actor_id_by_name": {"ALICE": "actor-alice"},
     })
     assert response.status_code == 422
@@ -33,7 +33,7 @@ def test_text_coverage_endpoint_returns_single_frame_contiguous_reviewable_seque
     client = TestClient(create_app())
     response = client.post("/api/v1/director/plan-screenplay-text-coverage", json={
         "screenplay_id": "pilot",
-        "text": "INT. KITCHEN - NIGHT\\n\\nALICE\\nWhere are you?\\n\\nBOB\\nRight here.",
+        "text": "INT. KITCHEN - NIGHT\n\nALICE\nWhere are you?\n\nBOB\nRight here.",
         "actor_id_by_name": {"ALICE": "actor-alice", "BOB": "actor-bob"},
         "set_id_by_scene": {"scene-001": "kitchen"},
         "coverage_selection": {},
@@ -56,7 +56,7 @@ def test_text_coverage_endpoint_returns_single_frame_contiguous_reviewable_seque
 def test_text_coverage_endpoint_rejects_unknown_coverage_source_selection():
     client = TestClient(create_app())
     response = client.post("/api/v1/director/plan-screenplay-text-coverage", json={
-        "text": "INT. ROOM - NIGHT\\n\\nALICE\\nHello.",
+        "text": "INT. ROOM - NIGHT\n\nALICE\nHello.",
         "actor_id_by_name": {"ALICE": "actor-alice"},
         "coverage_selection": {"made-up-shot": ["speaker_close_up"]},
     })
