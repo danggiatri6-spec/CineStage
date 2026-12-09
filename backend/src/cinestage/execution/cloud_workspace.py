@@ -24,7 +24,7 @@ class WorkspaceSnapshot:
         import re
         if not self.tenant_id.strip() or not self.project_id.strip():
             raise ValueError("tenant_id and project_id are required")
-        if isinstance(self.revision, bool) or self.revision < 0:
+        if not isinstance(self.revision, int) or isinstance(self.revision, bool) or self.revision < 0:
             raise ValueError("snapshot revision must be a non-negative integer")
         if re.fullmatch(r"[a-f0-9]{64}", self.manifest_sha256) is None:
             raise ValueError("snapshot manifest_sha256 must be a lowercase SHA-256 digest")
