@@ -86,3 +86,96 @@ def build_character_references(
             version_id=selected.version_id,
         ))
     return tuple(references)
+
+
+def build_character_references_from_bible(
+    actor_ids: Iterable[str],
+    bible,
+    *,
+    actor_id_by_entity: Mapping[str, str],
+    media_uri_by_reference_id: Mapping[str, str],
+    selected_reference_by_actor: Mapping[str, str] | None = None,
+) -> tuple[ReferenceAsset, ...]:
+    """Resolve references from approved active Asset Bible versions.
+
+    actor_id_by_entity is an explicit screenplay/CelStudio identity bridge;
+    entity IDs are never treated as actor IDs implicitly. Media URIs must be
+    short-lived HTTPS URLs issued by the configured provider-media resolver.
+    A single approved reference may be selected automatically; ambiguity
+    requires an explicit reference ID selection.
+    """
+    from urllib.parse import urlparse
+    from cinestage.assets.bible import AssetBible, AssetKind
+
+    if not isinstance(bible, AssetBible):
+        raise TypeError("bible must be an AssetBible")
+    requested = tuple(actor_ids)
+    if any(not isinstance(actor_id, str) or not actor_id.strip() for actor_id in requested):
+        raise ValueError("actor IDs must be non-empty strings")
+    if len(requested) != len(set(requested)):
+        raise ValueError("actor IDs must be unique")
+    if not isinstance(actor_id_by_entity, Mapping) or not isinstance(media_uri_by_reference_id, Mapping):
+        raise TypeError("explicit actor and media URI mappings are required")
+    selections = dict(selected_reference_by_actor or {})
+    if set(selections) - set(requested):
+        raise ValueError("reference selections contain unknown actor IDs")
+
+    entity_by_actor: dict[str, str] = {}
+    for entity_id, actor_id in actor_id_by_entity.items():
+        if not isinstance(entity_id, str) or not entity_id.strip() or not isinstance(actor_id, str) or not actor_id.strip():
+            raise ValueError("actor/entity mappings must contain non-empty strings")
+        if actor_id in entity_by_actor:
+            raise ValueError(f"actor {actor_id!r} is mapped to multiple Asset Bible entities")
+        entity_by_actor[actor_id] = entity_id
+
+    assets_by_entity = {asset.entity_id: asset for asset in bible.assets}
+    references: list[ReferenceAsset] = []
+    used_assets: set[str] = set()
+    for actor_id in requested:
+        entity_id = entity_by_actor.get(actor_id)
+        if entity_id is None:
+            raise ValueError(f"actor {actor_id!r} has no explicit Asset Bible entity mapping")
+        asset = assets_by_entity.get(entity_id)
+        if asset is None or asset.kind != AssetKind.CHARACTER:
+            raise ValueError(f"actor {actor_id!r} is not bound to a character Asset Bible record")
+        version = asset.active_version
+        if version is None or not version.approved:
+            raise ValueError(f"character asset for actor {actor_id!r} has no approved active version")
+        if asset.locks.continuity and not version.locked:
+            raise ValueError(f"character asset for actor {actor_id!r} is not continuity-locked")
+        candidates = [
+            ref for ref in version.reference_images
+            if ref.approved and ref.asset_version_id == version.version_id
+        ]
+        if not candidates:
+            raise ValueError(f"character asset for actor {actor_id!r} has no approved reference image")
+        selected_id = selections.get(actor_id)
+        if selected_id is None:
+            if len(candidates) != 1:
+                raise ValueError(f"actor {actor_id!r} has multiple approved references; select one explicitly")
+            selected = candidates[0]
+        else:
+            matches = [ref for ref in candidates if ref.reference_id == selected_id]
+            if len(matches) != 1:
+                raise ValueError(f"selected reference {selected_id!r} is not approved for actor {actor_id!r}")
+            selected = matches[0]
+        uri = media_uri_by_reference_id.get(selected.reference_id)
+        if not isinstance(uri, str) or not uri.strip():
+            raise ValueError(f"approved reference {selected.reference_id!r} has no resolved provider media URL")
+        parsed = urlparse(uri)
+        if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+            raise ValueError("provider media reference URLs must be HTTPS URLs without embedded credentials")
+        if not selected.content_sha256 or selected.content_sha256 != selected.reference_id:
+            raise ValueError("Asset Bible reference hash does not match its content-addressed media ID")
+        if asset.asset_id in used_assets:
+            raise ValueError("one character asset cannot be bound to multiple actors")
+        used_assets.add(asset.asset_id)
+        references.append(ReferenceAsset(
+            asset_id=asset.asset_id,
+            role="character",
+            content_sha256=selected.content_sha256,
+            uri=uri,
+            actor_id=actor_id,
+            version_id=version.version_id,
+        ))
+    return tuple(references)
