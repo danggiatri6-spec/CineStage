@@ -1,0 +1,59 @@
+name: Native Performance and Viseme Integration
+
+on:
+  push:
+    branches:
+      - work/native-performance-track
+  pull_request:
+    branches:
+      - feature/director-core-v1
+      - main
+    paths:
+      - "backend/src/cinestage/editorial/performance.py"
+      - "backend/src/cinestage/celstudio/performance_adapter.py"
+      - "backend/tests/test_celstudio_performance_adapter.py"
+      - "backend/tests/test_celstudio_upstream_smoke.py"
+      - "backend/cinestage-runtime/**"
+      - "scripts/bootstrap_celstudio.py"
+      - ".github/workflows/native-performance-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CINESTAGE_RUNTIME_DIR: ${{ github.workspace }}/.runtime/celstudio
+      CINESTAGE_CELSTUDIO_PATCHED_DIR: ${{ github.workspace }}/.runtime/celstudio-cinestage
+    steps:
+      - name: Checkout CineStage
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - name: Install CineStage backend
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "backend[dev]"
+      - name: Install native renderer system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libgles2
+      - name: Provision pinned patched CelStudio
+        run: |
+          python scripts/bootstrap_celstudio.py \
+            --checkout-dir "$CINESTAGE_RUNTIME_DIR" \
+            --patched-dir "$CINESTAGE_CELSTUDIO_PATCHED_DIR"
+          echo "CINESTAGE_CELSTUDIO_ROOT=$CINESTAGE_CELSTUDIO_PATCHED_DIR" >> "$GITHUB_ENV"
+          echo "PYTHONPATH=$CINESTAGE_CELSTUDIO_PATCHED_DIR:$PYTHONPATH" >> "$GITHUB_ENV"
+      - name: Verify deterministic viseme curves and real Puppet compilation
+        run: |
+          python -m pytest \
+            backend/tests/test_celstudio_performance_adapter.py \
+            backend/tests/test_celstudio_upstream_smoke.py -q
