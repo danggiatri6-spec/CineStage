@@ -59,6 +59,10 @@ function App() {
   const [audioZoom, setAudioZoom] = useState(80);
   const [audioHistoryBusy, setAudioHistoryBusy] = useState(false);
   const audioDragRef = useRef<{ trackId: string; clipId: string; startX: number; startFrame: number } | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const audioBuffersRef = useRef<Map<string, AudioBuffer>>(new Map());
+  const audioSourcesRef = useRef<AudioScheduledSourceNode[]>([]);
+  const audioClockRef = useRef<{ startedAt: number; offset: number } | null>(null);
   const lastFrameRequestRef = useRef(0);
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [selectedShot, setSelectedShot] = useState("");
@@ -376,6 +380,94 @@ function App() {
     }
   };
 
+
+  const stopScheduledAudio = () => {
+    for (const source of audioSourcesRef.current) {
+      try { source.stop(); } catch { /* source may already have ended */ }
+      try { source.disconnect(); } catch { /* already disconnected */ }
+    }
+    audioSourcesRef.current = [];
+  };
+
+  const toggleAudioPlayback = async () => {
+    if (isPlaying) {
+      const context = audioContextRef.current;
+      if (context && audioClockRef.current) {
+        const elapsed = Math.max(0, context.currentTime - audioClockRef.current.startedAt);
+        setPlayheadSeconds(audioClockRef.current.offset + elapsed);
+      }
+      stopScheduledAudio();
+      audioClockRef.current = null;
+      setIsPlaying(false);
+      return;
+    }
+    if (!audioProject || !timeline) return;
+    const context = audioContextRef.current ?? new AudioContext();
+    audioContextRef.current = context;
+    await context.resume();
+    const duration = Math.max(0, Number(timeline.duration ?? shots.reduce((sum, shot) => sum + Math.max(0, Number(shot.duration ?? 0)), 0)));
+    const offset = Math.max(0, Math.min(duration, playheadSeconds));
+    if (offset >= duration) { setPlayheadSeconds(0); return; }
+
+    const clips = audioProject.tracks.flatMap((track) =>
+      track.muted ? [] : track.clips.map((clip) => ({ track, clip })),
+    );
+    const paths = [...new Set(clips.map(({ clip }) => clip.path))];
+    let decodedBytes = 0;
+    for (const path of paths) {
+      if (audioBuffersRef.current.has(path)) continue;
+      const query = new URLSearchParams({ media_path: path });
+      const response = await request(`${audioEndpoint()}/media?${query}`);
+      const blob = await response.blob();
+      decodedBytes += blob.size;
+      if (decodedBytes > 250 * 1024 * 1024) {
+        throw new Error("本次播放所需的新音訊素材超過 250 MiB，請分段播放以控制記憶體使用。");
+      }
+      const buffer = await context.decodeAudioData(await blob.arrayBuffer());
+      audioBuffersRef.current.set(path, buffer);
+    }
+
+    stopScheduledAudio();
+    const startAt = context.currentTime + 0.05;
+    audioClockRef.current = { startedAt: startAt, offset };
+    for (const { track, clip } of clips) {
+      const buffer = audioBuffersRef.current.get(clip.path);
+      if (!buffer) continue;
+      const clipStart = clip.start_frame / projectFps;
+      const sourceRate = buffer.sampleRate;
+      const sourceIn = clip.source_in_sample / sourceRate;
+      const sourceEnd = Math.min(buffer.duration, (clip.source_out_sample ?? buffer.length) / sourceRate);
+      const elapsedInClip = Math.max(0, offset - clipStart);
+      const sourceOffset = sourceIn + elapsedInClip;
+      const remaining = sourceEnd - sourceOffset;
+      if (remaining <= 0 || clipStart + (sourceEnd - sourceIn) <= offset) continue;
+      const when = startAt + Math.max(0, clipStart - offset);
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      const gain = context.createGain();
+      const pan = context.createStereoPanner();
+      const linearGain = Math.pow(10, (track.gain_db + clip.gain_db) / 20);
+      const clipDuration = remaining;
+      const fadeIn = Math.max(0, clip.fade_in_frames / projectFps);
+      const fadeOut = Math.max(0, clip.fade_out_frames / projectFps);
+      const localOffset = elapsedInClip;
+      const remainingFadeIn = Math.max(0, fadeIn - localOffset);
+      gain.gain.setValueAtTime(remainingFadeIn > 0 ? 0 : linearGain, when);
+      if (remainingFadeIn > 0) gain.gain.linearRampToValueAtTime(linearGain, when + Math.min(remainingFadeIn, clipDuration));
+      if (fadeOut > 0 && clipDuration > fadeOut) {
+        gain.gain.setValueAtTime(linearGain, when + clipDuration - fadeOut);
+        gain.gain.linearRampToValueAtTime(0, when + clipDuration);
+      }
+      pan.pan.setValueAtTime(Math.max(-1, Math.min(1, clip.pan)), when);
+      source.connect(gain);
+      gain.connect(pan);
+      pan.connect(context.destination);
+      source.start(when, sourceOffset, clipDuration);
+      audioSourcesRef.current.push(source);
+    }
+    setIsPlaying(true);
+  };
+
   const addAudioTrack = async () => {
     await applyAudioOperations([{ type: "add_track" }]);
   };
@@ -456,18 +548,19 @@ function App() {
   useEffect(() => {
     if (!isPlaying || !timeline) return;
     const duration = Math.max(0, Number(timeline.duration ?? timeline.shots?.reduce((sum, shot) => sum + Math.max(0, Number(shot.duration ?? 0)), 0) ?? 0));
-    if (playheadSeconds >= duration) { setIsPlaying(false); return; }
     let frameRequest = 0;
-    let previousTime = 0;
-    const tick = (now: number) => {
-      if (previousTime === 0) previousTime = now;
-      const elapsed = Math.max(0, Math.min(0.1, (now - previousTime) / 1000));
-      previousTime = now;
-      setPlayheadSeconds((current) => {
-        const next = Math.min(duration, current + elapsed);
-        if (next >= duration) setIsPlaying(false);
-        return next;
-      });
+    const tick = () => {
+      const context = audioContextRef.current;
+      const clock = audioClockRef.current;
+      if (!context || !clock) return;
+      const next = Math.min(duration, clock.offset + Math.max(0, context.currentTime - clock.startedAt));
+      setPlayheadSeconds(next);
+      if (next >= duration) {
+        stopScheduledAudio();
+        audioClockRef.current = null;
+        setIsPlaying(false);
+        return;
+      }
       frameRequest = window.requestAnimationFrame(tick);
     };
     frameRequest = window.requestAnimationFrame(tick);
@@ -480,6 +573,8 @@ function App() {
     : timeline?.fps ?? 24;
   const seekPlayhead = (seconds: number) => {
     const duration = Math.max(0, Number(timeline?.duration ?? shots.reduce((sum, shot) => sum + Math.max(0, Number(shot.duration ?? 0)), 0)));
+    stopScheduledAudio();
+    audioClockRef.current = null;
     setIsPlaying(false);
     setPlayheadSeconds(Math.max(0, Math.min(duration, seconds)));
   };
@@ -847,7 +942,7 @@ function App() {
           <section className="panel-card audio-editor">
             <div className="panel-title"><div><span className="step">05</span><strong>CelStudio 原生音訊時間軸</strong></div><span className="subtle">{audioProject ? `REV ${audioProject.revision} · ${audioProject.sample_rate} HZ` : "等待載入"}</span></div>
             <div className="audio-toolbar">
-              <button className="primary-button" onClick={() => setIsPlaying((value) => !value)} disabled={!timeline || !shots.length}>{isPlaying ? "暫停" : "播放"}</button>
+              <button className="primary-button" onClick={() => { void toggleAudioPlayback().catch((err) => setError(err instanceof Error ? err.message : "音訊播放失敗")); }} disabled={!timeline || !shots.length || !audioProject}>{isPlaying ? "暫停" : "播放"}</button>
               <label>播放頭（秒）<input type="number" min="0" max={timeline?.duration ?? 0} step="0.01" value={playheadSeconds.toFixed(2)} onChange={(event) => seekPlayhead(Number(event.target.value) || 0)} /></label>
               <span className="subtle">播放頭 {playbackPosition.shotId || "—"} · {playbackPosition.localTime.toFixed(2)}s</span>
               <label className="audio-file-field">匯入音訊素材<input id="audio-media-file" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg" onChange={(event) => setAudioFile(event.target.files?.[0] ?? null)} /></label>
