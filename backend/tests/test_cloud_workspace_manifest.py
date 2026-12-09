@@ -2,7 +2,7 @@ import pytest
 
 from cinestage.execution.cloud_workspace import (
     WorkspaceFile,
-    validate_workspace_manifest,
+    validate_workspace_manifest, workspace_manifest_sha256,
 )
 
 
@@ -30,3 +30,11 @@ def test_manifest_rejects_duplicate_paths_invalid_size_and_digest():
         validate_workspace_manifest([entry(size=-1)])
     with pytest.raises(ValueError, match="SHA-256"):
         validate_workspace_manifest([entry(digest="not-a-digest")])
+
+
+def test_manifest_digest_is_order_independent_and_content_sensitive():
+    first = [entry("b/file.bin"), entry("a/file.bin")]
+    reordered = list(reversed(first))
+    assert workspace_manifest_sha256(first) == workspace_manifest_sha256(reordered)
+    changed = [entry("b/file.bin", size=13), entry("a/file.bin")]
+    assert workspace_manifest_sha256(first) != workspace_manifest_sha256(changed)
