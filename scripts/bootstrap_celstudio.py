@@ -1,8 +1,7 @@
 """Provision the exact CelStudio source revision and CineStage patch overlay.
 
-The upstream checkout stays pristine. CineStage patches are applied to a
-separate generated source tree so upstream provenance and local enhancements
-remain independently inspectable.
+The upstream checkout stays pristine. Patches are applied to a staged copy and
+published only after every patch succeeds.
 """
 from __future__ import annotations
 
@@ -13,6 +12,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,46 +31,75 @@ def run(command: list[str], *, cwd: Path | None = None) -> str:
 def prepare_patched_source(
     upstream: Path, output: Path, patch_root: Path, patches: list[str], commit: str
 ) -> Path:
-    """Build an isolated, repeatable overlay without modifying upstream source."""
+    """Build an isolated overlay and publish it atomically after validation."""
     if not patches:
-        return upstream
+        return upstream.resolve()
 
     upstream = upstream.resolve()
     output = output.expanduser().resolve()
     patch_root = patch_root.resolve()
     if output == upstream or upstream in output.parents or output in upstream.parents:
         raise SystemExit("Patched source output must be separate from the upstream checkout")
-
     if output.exists():
         marker_path = output / MARKER
         if not marker_path.is_file():
             raise SystemExit(f"Refusing to replace unmarked directory: {output}")
-        marker = json.loads(marker_path.read_text(encoding="utf-8"))
+        try:
+            marker = json.loads(marker_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise SystemExit(f"Invalid CineStage source marker: {output}") from exc
         if marker.get("upstream_commit") != commit:
             raise SystemExit(f"Patched source belongs to a different upstream revision: {output}")
-        shutil.rmtree(output)
+
+    resolved_patches: list[Path] = []
+    for relative in patches:
+        candidate = (patch_root / relative).resolve()
+        try:
+            candidate.relative_to(patch_root)
+        except ValueError:
+            raise SystemExit(f"Invalid or missing CelStudio patch: {relative}") from None
+        if candidate == patch_root or not candidate.is_file():
+            raise SystemExit(f"Invalid or missing CelStudio patch: {relative}")
+        resolved_patches.append(candidate)
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(
-        upstream, output,
-        ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", ".pytest_cache"),
-    )
+    staging = Path(tempfile.mkdtemp(prefix=f".{output.name}.staging-", dir=output.parent))
+    backup = output.with_name(f".{output.name}.previous")
+    try:
+        shutil.rmtree(staging)
+        shutil.copytree(
+            upstream, staging,
+            ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", ".pytest_cache"),
+        )
+        for patch_file in resolved_patches:
+            run(["git", "apply", "--no-index", "--check", str(patch_file)], cwd=staging)
+            run(["git", "apply", "--no-index", str(patch_file)], cwd=staging)
 
-    for relative in patches:
-        patch_file = (patch_root / relative).resolve()
-        if patch_root not in patch_file.parents or not patch_file.is_file():
-            raise SystemExit(f"Invalid or missing CelStudio patch: {relative}")
-        run(["git", "apply", "--no-index", "--check", str(patch_file)], cwd=output)
-        run(["git", "apply", "--no-index", str(patch_file)], cwd=output)
+        (staging / MARKER).write_text(
+            json.dumps(
+                {"upstream_commit": commit, "patches": patches},
+                ensure_ascii=False, indent=2,
+            ) + "\n",
+            encoding="utf-8",
+        )
 
-    (output / MARKER).write_text(
-        json.dumps(
-            {"upstream_commit": commit, "patches": patches},
-            ensure_ascii=False, indent=2,
-        ) + "\n",
-        encoding="utf-8",
-    )
-    return output
+        if backup.exists():
+            raise SystemExit(f"Refusing to overwrite stale backup directory: {backup}")
+        had_output = output.exists()
+        if had_output:
+            output.rename(backup)
+        try:
+            staging.rename(output)
+        except Exception:
+            if had_output and backup.exists():
+                backup.rename(output)
+            raise
+        if had_output:
+            shutil.rmtree(backup)
+        return output
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
 
 
 def main() -> int:
