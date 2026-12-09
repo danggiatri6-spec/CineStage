@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - feature/director-core-v1
+      - work/native-offline-export
       - main
     paths:
       - "backend/**"
@@ -45,4 +46,5 @@ jobs:
       - name: Provision pinned runtime and render real MP4
         run: |
           bash scripts/bootstrap_celstudio.sh python -m pytest \
-            backend/tests/test_celstudio_native_mp4_integration.py -q
+            backend/tests/test_celstudio_native_mp4_integration.py \\
+            backend/tests/test_celstudio_real_api_e2e.py -q
