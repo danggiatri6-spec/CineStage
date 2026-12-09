@@ -1033,8 +1033,8 @@ function App() {
                 <div className="audio-playhead" style={{ left: `${playheadSeconds * audioZoom}px` }} />
                 {track.clips.map((clip) => {
                   const waveform = audioWaveforms[clip.clip_id];
-                  const sourceEnd = clip.source_out_sample ?? waveform?.total_samples ?? (clip.source_in_sample + 48000);
-                  const clipSeconds = Math.max(0.5, (sourceEnd - clip.source_in_sample) / 48000);
+                  const sourceEnd = clip.source_out_sample ?? waveform?.total_samples ?? (clip.source_in_sample + (audioProject?.sample_rate ?? 48000));
+                  const clipSeconds = Math.max(0.5, (sourceEnd - clip.source_in_sample) / (audioProject?.sample_rate ?? 48000));
                   const clipWidth = Math.max(120, clipSeconds * audioZoom);
                   const clipLeft = (clip.start_frame / projectFps) * audioZoom;
                   return <div className="audio-clip" key={clip.clip_id}
