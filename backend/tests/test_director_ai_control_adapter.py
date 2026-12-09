@@ -267,3 +267,28 @@ def test_asset_bible_references_cannot_target_unknown_shot_ids():
             asset_bindings={"hero": [_ref()]},
             references_by_shot_id={"not-in-sequence": []},
         )
+
+
+def test_shot_rejects_multiple_distinct_character_identity_refs_for_one_actor():
+    duplicate = _ref(asset_id="hero-alt-v1", actor_id="hero", sha="e" * 64)
+    with pytest.raises(AIControlAdapterError, match="exactly one character identity reference"):
+        director_sequence_to_manifests(
+            _sequence([_shot("s1")]), project_id="p1", episode_id="e1",
+            asset_bindings={"hero": [_ref(), duplicate]},
+        )
+
+
+def test_shot_rejects_explicit_character_identity_for_nonparticipant():
+    from cinestage.execution.control_manifest import ReferenceAsset
+
+    extra = ReferenceAsset(
+        asset_id="villain-v1", role="character", actor_id="villain",
+        version_id="villain-version", content_sha256="f" * 64,
+        uri="https://media.example.test/villain",
+    )
+    with pytest.raises(AIControlAdapterError, match="character reference is not bound to a shot participant"):
+        director_sequence_to_manifests(
+            _sequence([_shot("s1")]), project_id="p1", episode_id="e1",
+            asset_bindings={"hero": [_ref()]},
+            references_by_shot_id={"s1": [extra]},
+        )
