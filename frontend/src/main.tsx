@@ -95,6 +95,17 @@ function App() {
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadingReference, setUploadingReference] = useState(false);
 
+  useEffect(() => () => {
+    for (const source of audioSourcesRef.current) {
+      try { source.stop(); } catch { /* source may already have ended */ }
+      try { source.disconnect(); } catch { /* already disconnected */ }
+    }
+    audioSourcesRef.current = [];
+    const context = audioContextRef.current;
+    audioContextRef.current = null;
+    if (context && context.state !== "closed") void context.close();
+  }, []);
+
   const headers = useMemo<HeadersInit>(() => {
     const value = new Headers();
     if (token.trim()) value.set("Authorization", `Bearer ${token.trim()}`);
@@ -303,6 +314,11 @@ function App() {
 
   const applyAudioOperations = async (operations: Array<Record<string, unknown>>) => {
     if (!audioProject) return;
+    if (isPlaying) {
+      stopScheduledAudio();
+      audioClockRef.current = null;
+      setIsPlaying(false);
+    }
     setAudioBusy(true);
     setError("");
     try {
@@ -327,6 +343,11 @@ function App() {
 
   const restoreAudioHistory = async (direction: "undo" | "redo") => {
     if (!audioProject) return;
+    if (isPlaying) {
+      stopScheduledAudio();
+      audioClockRef.current = null;
+      setIsPlaying(false);
+    }
     setAudioHistoryBusy(true);
     setError("");
     try {
@@ -942,7 +963,12 @@ function App() {
           <section className="panel-card audio-editor">
             <div className="panel-title"><div><span className="step">05</span><strong>CelStudio 原生音訊時間軸</strong></div><span className="subtle">{audioProject ? `REV ${audioProject.revision} · ${audioProject.sample_rate} HZ` : "等待載入"}</span></div>
             <div className="audio-toolbar">
-              <button className="primary-button" onClick={() => { void toggleAudioPlayback().catch((err) => setError(err instanceof Error ? err.message : "音訊播放失敗")); }} disabled={!timeline || !shots.length || !audioProject}>{isPlaying ? "暫停" : "播放"}</button>
+              <button className="primary-button" onClick={() => { void toggleAudioPlayback().catch((err) => {
+                stopScheduledAudio();
+                audioClockRef.current = null;
+                setIsPlaying(false);
+                setError(err instanceof Error ? err.message : "音訊播放失敗");
+              }); }} disabled={!timeline || !shots.length || !audioProject}>{isPlaying ? "暫停" : "播放"}</button>
               <label>播放頭（秒）<input type="number" min="0" max={timeline?.duration ?? 0} step="0.01" value={playheadSeconds.toFixed(2)} onChange={(event) => seekPlayhead(Number(event.target.value) || 0)} /></label>
               <span className="subtle">播放頭 {playbackPosition.shotId || "—"} · {playbackPosition.localTime.toFixed(2)}s</span>
               <label className="audio-file-field">匯入音訊素材<input id="audio-media-file" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg" onChange={(event) => setAudioFile(event.target.files?.[0] ?? null)} /></label>
