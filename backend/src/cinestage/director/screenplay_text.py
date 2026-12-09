@@ -17,7 +17,7 @@ class ScreenplayTextError(ValueError):
 
 
 _SCENE = re.compile(r"^(INT\.|EXT\.|INT/EXT\.|I/E\.)\s+(.+?)(?:\s+-\s+(DAY|NIGHT|DAWN|DUSK|CONTINUOUS|LATER))?$", re.I)
-_CHARACTER = re.compile(r"^[A-Z][A-Z0-9 ._'()-]{0,39}$"), re.I)
+_CHARACTER = re.compile(r"^[A-Z][A-Z0-9 ._'()-]{0,39}$", re.I)
 _PAREN = re.compile(r"^\((.{1,160})\)$")
 
 
