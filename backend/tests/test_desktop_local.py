@@ -73,3 +73,16 @@ def test_desktop_token_requires_sufficient_entropy_length():
 def test_desktop_app_rejects_missing_series_directory(tmp_path):
     with pytest.raises(ValueError, match="Not a CelStudio Series directory"):
         create_desktop_app(tmp_path, "local-series", TOKEN, adapter=FakeAdapter())
+
+
+def test_desktop_local_app_serves_built_frontend_from_same_origin(tmp_path):
+    root = make_series(tmp_path)
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text('<div id="root">CineStage</div>', encoding="utf-8")
+    app = create_desktop_app(
+        root, "local-series", TOKEN, adapter=FakeAdapter(), frontend_dist=dist,
+    )
+    response = TestClient(app).get("/")
+    assert response.status_code == 200
+    assert 'id="root"' in response.text
