@@ -144,6 +144,9 @@ def plan_screenplay(
                 "revision_id": "1",
                 "status": "review_required",
                 "timebase": {"unit": "seconds", "fps": float(fps), "duration": duration},
+                "fps": float(fps),
+                "duration_seconds": duration,
+                "scene_summary": str(scene.get("summary") or scene_id) + ": " + text,
                 "coordinate_system": {
                     "handedness": "right", "up": "+Y", "forward": "+Z",
                     "unit": "meters", "origin_description": "Deterministic provisional stage origin",
