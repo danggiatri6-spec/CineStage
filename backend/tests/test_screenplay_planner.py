@@ -32,6 +32,10 @@ def test_plans_one_reviewable_director_shot_per_script_beat():
     assert first["timebase"]["fps"] == 24.0
     assert first["beats"][0]["dialogue_text"] == "Where were you last night?"
     assert first["performances"][0]["actor_id"] == "alice"
+    emotional = screenplay()
+    emotional["scenes"][0]["beats"][0]["emotion"] = "anxious"
+    emotional_plan = plan_screenplay(emotional)["plans"][0]
+    assert emotional_plan["performances"][0]["emotional_state"] == "anxious"
     assert first["performances"][1]["gaze_target"]["entity"]["entity_id"] == "alice"
     assert first["constraints"][0]["status"] == "unresolved"
 
