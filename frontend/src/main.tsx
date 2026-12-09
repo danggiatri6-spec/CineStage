@@ -455,9 +455,12 @@ function App() {
       const buffer = audioBuffersRef.current.get(clip.path);
       if (!buffer) continue;
       const clipStart = clip.start_frame / projectFps;
-      const sourceRate = buffer.sampleRate;
-      const sourceIn = clip.source_in_sample / sourceRate;
-      const sourceEnd = Math.min(buffer.duration, (clip.source_out_sample ?? buffer.length) / sourceRate);
+      // Imported assets are normalized to the project's sample rate. Use that
+      // clock for source sample indices: decodeAudioData may resample the buffer
+      // to the output device's AudioContext rate.
+      const projectSampleRate = audioProject.sample_rate;
+      const sourceIn = clip.source_in_sample / projectSampleRate;
+      const sourceEnd = Math.min(buffer.duration, (clip.source_out_sample ?? Math.round(buffer.duration * projectSampleRate)) / projectSampleRate);
       const elapsedInClip = Math.max(0, offset - clipStart);
       const sourceOffset = sourceIn + elapsedInClip;
       const remaining = sourceEnd - sourceOffset;
