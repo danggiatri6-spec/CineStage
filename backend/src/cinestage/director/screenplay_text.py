@@ -32,7 +32,7 @@ def _is_scene_heading(line: str) -> bool:
     stripped = line.strip()
     if not stripped:
         return False
-    if re.match(r"^(?:INT\.?|EXT\.?|I/E\.?|内景|外景|场景|地点|日内|夜内|日外|夜外)(?:\s|[:：]|$)", stripped, re.I):
+    if re.match(r"^(?:INT\.?|EXT\.?|I/E\.?|内景|內景|外景|場景|场景|地點|地点|日內|日内|夜內|夜内|日外|夜外)(?:\s|[:：]|$)", stripped, re.I):
         return True
     return False
 
@@ -77,7 +77,7 @@ def parse_screenplay_text(text: str, *, screenplay_id: str = "imported-screenpla
         if _is_scene_heading(line):
             heading = line
             label = re.sub(
-                r"^(?:INT\.?|EXT\.?|INT\.?/EXT\.?|I/E\.?|内景|外景|场景|地点|日内|夜内|日外|夜外)\s*[:：]?\s*",
+                r"^(?:INT\.?|EXT\.?|INT\.?/EXT\.?|I/E\.?|内景|內景|外景|場景|场景|地點|地点|日內|日内|夜內|夜内|日外|夜外)\s*[:：]?\s*",
                 "", heading, flags=re.IGNORECASE,
             ).strip() or f"Scene {len(scenes) + 1}"
             current = {
