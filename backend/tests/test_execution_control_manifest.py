@@ -33,3 +33,17 @@ def test_manifest_rejects_duplicate_or_missing_motion_references():
             project_id="p", episode_id="e", shot_id="s", duration_seconds=2,
             prompt="test", motion={"source_asset_id": "missing"},
         )
+
+
+def test_continuity_links_require_group_and_cannot_self_reference():
+    base = dict(project_id="p", episode_id="e", shot_id="s2", duration_seconds=2, prompt="continue")
+    with pytest.raises(ValidationError, match="continuity_group"):
+        ShotControlManifest(**base, continuity_previous_shot_id="s1")
+    with pytest.raises(ValidationError, match="cannot link to itself"):
+        ShotControlManifest(**base, continuity_group="sequence", continuity_next_shot_id="s2")
+    manifest = ShotControlManifest(
+        **base, continuity_group="sequence", continuity_previous_shot_id="s1",
+        continuity_next_shot_id="s3",
+    )
+    assert manifest.continuity_previous_shot_id == "s1"
+    assert manifest.continuity_next_shot_id == "s3"
