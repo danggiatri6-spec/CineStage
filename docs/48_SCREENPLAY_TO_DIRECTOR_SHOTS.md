@@ -35,14 +35,12 @@ includes stable IDs, duration and FPS, participants, provisional blocking,
 performance intent, camera coverage intent, dramatic beat metadata and unresolved
 hard constraints for asset resolution.
 
-The current camera fields are intent metadata, not a finished coverage edit: the
-planner does not yet synthesize an establishing master, alternating over-the-shoulder
-shots, listener reaction inserts, or a continuity-checked edit sequence. Those require
-a separate scene-level coverage pass and reviewable shot-to-shot transition rules.
-Do not interpret a `coverage_role` label as proof that CelStudio has rendered that
-framing; native camera projection and composition must be verified by the bridge. A returned plan can be passed to the
-existing Episode Director import endpoint after the user supplies explicit
-actor-to-CelStudio-character mappings, a set mapping, and a calibrated projection.
+The base screenplay endpoint still emits one importable plan per beat. The
+scene-level coverage endpoint below expands the review choices into concrete
+frame-timed cuts. The CelStudio bridge maps shot size and subject priority into
+the native Stage camera center and zoom keys. A returned plan can be passed to
+the Episode import endpoint after the user supplies explicit actor-to-character
+mappings, a set mapping, and a calibrated projection.
 
 The default blocking is a transparent provisional two-dimensional staging layout.
 It is not inferred physical choreography and does not claim to solve hand contact,
@@ -64,6 +62,35 @@ native speech audio, phoneme/viseme curves, or final synchronized dialogue track
 Those are subsequent audio-performance integration work.
 
 
-## Coverage proposal increment
+## Scene-level coverage sequence
 
-Each beat now carries a separate `coverage_options` proposal. Dialogue proposes a speaker close-up, optional listener reaction, and two-shot; action proposes an action master. These are review choices with subject priority and rationale, not additional rendered shots or a committed edit order. The primary DirectorPlan remains one importable shot per beat until a director selects and times a coverage sequence.
+A second endpoint now turns the per-beat coverage options into an ordered,
+frame-accurate sequence:
+
+POST /api/v1/director/plan-screenplay-coverage
+
+The request accepts the same screenplay and timing fields, plus optional
+coverage_selection. This maps a source beat shot_id to an ordered list of
+coverage roles. Without an explicit selection, dialogue with multiple actors
+expands to speaker close-up, listener reaction, and two-shot; action uses an
+action master. A one-person beat does not receive a meaningless two-shot.
+
+The planner allocates integer frames to each cut. Shot durations exactly cover
+the source beat's frame count with no overlaps or gaps. Very short beats that
+cannot fit the selected cuts are rejected rather than silently dropping shots.
+Each sequence item contains a concrete DirectorPlan with a stable shot ID,
+allocated duration, camera shot size, coverage role, and subject priority.
+
+The CelStudio bridge converts CU, MCU, MS, and WS into native camera center and
+zoom keyframes using the declared character blocking and calibrated projection.
+The existing 2D/2.5D Stage camera is used; no 3D camera or new rig is introduced.
+
+The sequence import endpoint is
+POST /api/v1/celstudio/series/{series_id}/episodes/{episode_id}/director-sequence-import.
+It requires explicit approval of every shot ID, compiles the entire sequence,
+runs native CelStudio validation once, and performs one revision-safe save.
+A failure in any shot rejects the whole sequence without a partial Episode write.
+
+Dialogue audio is declared as one continuous source across its visual cuts.
+The coverage pass does not duplicate speech, synthesize audio, or infer
+phoneme alignment. The canonical native audio timeline remains independent.
