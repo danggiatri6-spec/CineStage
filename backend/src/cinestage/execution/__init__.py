@@ -4,6 +4,7 @@ from .store import JobStore, JobConflictError, JobNotFoundError
 from .providers import GenerationProvider, ProviderSubmission, ProviderStatus, MockGenerationProvider
 from .service import ExecutionService, AuthorizationError, ExecutionRejectedError
 from .leases import LeaseHeartbeat
+from .worker import ExecutionBackend, ExecutionWorker, LocalExecutionBackend
 from .principal import ExecutionPrincipal, ExecutionAuthenticator, require_execution_principal, require_execution_scope
 from .oidc import OIDCConfig, OIDCJWTAuthenticator, OIDCConfigurationError
 from .scorpio_ai import (
@@ -14,7 +15,7 @@ from .scorpio_ai import (
 __all__ = [
     "ExecutionJob", "JobAttempt", "JobAttemptStatus", "JobStatus", "JobStore", "JobConflictError",
     "JobNotFoundError", "GenerationProvider", "ProviderSubmission", "ProviderStatus",
-    "MockGenerationProvider", "ExecutionService", "AuthorizationError", "LeaseHeartbeat",
+    "MockGenerationProvider", "ExecutionService", "ExecutionBackend", "ExecutionWorker", "LocalExecutionBackend", "AuthorizationError", "LeaseHeartbeat",
     "ExecutionRejectedError", "ExecutionPrincipal", "ExecutionAuthenticator", "require_execution_principal", "require_execution_scope", "ScorpioAIConfig", "ScorpioAIProvider",
     "ScorpioAIConfigurationError", "ScorpioAIIntegrationPending", "OIDCConfig", "OIDCJWTAuthenticator", "OIDCConfigurationError",
 ]
