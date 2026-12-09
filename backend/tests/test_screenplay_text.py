@@ -61,13 +61,13 @@ def test_normalizes_character_cue_case_and_whitespace():
 
 
 def test_supports_voiceover_cue_suffix_without_changing_actor_identity():
-    raw = "INT. ROOM - NIGHT\\n\\nALICE (V.O.)\\nI remember that night."
+    raw = "INT. ROOM - NIGHT\n\nALICE (V.O.)\nI remember that night."
     parsed = parse_screenplay_text(raw, actor_id_by_name={"ALICE": "actor-alice"})
     assert parsed["scenes"][0]["beats"][0]["speaker"] == "actor-alice"
 
 
 def test_rejects_unknown_scene_set_binding_instead_of_silently_ignoring_it():
-    raw = "INT. ROOM - NIGHT\\n\\nALICE\\nHello."
+    raw = "INT. ROOM - NIGHT\n\nALICE\nHello."
     with pytest.raises(ScreenplayTextError, match="unknown scene IDs"):
         parse_screenplay_text(
             raw,
