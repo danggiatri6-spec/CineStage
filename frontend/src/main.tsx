@@ -60,7 +60,7 @@ function App() {
   const [audioHistoryBusy, setAudioHistoryBusy] = useState(false);
   const audioDragRef = useRef<{
     trackId: string; clipId: string; startX: number; startFrame: number;
-    mode: "move" | "trim-start" | "trim-end"; sourceIn: number; sourceOut: number | null;
+    mode: "move" | "trim-start" | "trim-end"; sourceIn: number; sourceOut: number | null; mediaTotal: number | null;
   } | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const audioBuffersRef = useRef<Map<string, AudioBuffer>>(new Map());
@@ -401,7 +401,7 @@ function App() {
       setError("波形資料尚未載入，暫時無法裁切片段尾端。");
       return;
     }
-    const nextSourceOut = Math.max(drag.sourceIn + 1, drag.sourceOut + deltaSamples);
+    const nextSourceOut = Math.min(drag.mediaTotal ?? Number.MAX_SAFE_INTEGER, Math.max(drag.sourceIn + 1, drag.sourceOut + deltaSamples));
     if (nextSourceOut === drag.sourceOut) return;
     void applyAudioOperations([{
       type: "trim_clip", track_id: drag.trackId, clip_id: drag.clipId,
@@ -551,7 +551,7 @@ function App() {
 
   const trimAudioClipStart = (trackId: string, clip: AudioClip) => {
     const end = clip.source_out_sample ?? audioWaveforms[clip.clip_id]?.total_samples;
-    const next = clip.source_in_sample + 48000;
+    const next = clip.source_in_sample + (audioProject?.sample_rate ?? 48000);
     if (end === undefined || next >= end) {
       setError("素材長度不足，無法再向前裁切一秒。");
       return;
@@ -571,7 +571,7 @@ function App() {
     }
     void applyAudioOperations([{
       type: "trim_clip", track_id: trackId, clip_id: clip.clip_id,
-      source_out_sample: end - 48000,
+      source_out_sample: end - (audioProject?.sample_rate ?? 48000),
     }]);
   };
 
@@ -1042,13 +1042,13 @@ function App() {
                     onPointerDown={(event) => {
                       if ((event.target as HTMLElement).closest("button")) return;
                       const trimHandle = (event.target as HTMLElement).closest<HTMLElement>("[data-audio-trim]");
-                      const sourceOut = clip.source_out_sample ?? waveform?.total_samples ?? null;
+                      const sourceOut = clip.source_out_sample ?? waveform?.total_samples ?? null;\n                      const mediaTotal = waveform?.total_samples ?? null;
                       audioDragRef.current = {
                         trackId: track.track_id, clipId: clip.clip_id, startX: event.clientX,
                         startFrame: clip.start_frame,
                         mode: trimHandle?.dataset.audioTrim === "start" ? "trim-start"
                           : trimHandle?.dataset.audioTrim === "end" ? "trim-end" : "move",
-                        sourceIn: clip.source_in_sample, sourceOut,
+                        sourceIn: clip.source_in_sample, sourceOut, mediaTotal,
                       };
                       event.currentTarget.setPointerCapture(event.pointerId);
                     }}
