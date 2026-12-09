@@ -195,10 +195,12 @@ def test_wardrobe_requires_explicit_actor_and_bible_wears_relationship():
     with pytest.raises(ValueError, match="explicit actor assignment"):
         build_scene_wardrobe_prop_references_from_bible(**args)
     with pytest.raises(ValueError, match="no WEARS relationship"):
+        without_relationship = dict(args)
+        without_relationship["bible"] = _continuity_bible(wardrobe_relationship=False)
         build_scene_wardrobe_prop_references_from_bible(
-            **{**args, "actor_entity_by_actor": {"actor-hero": "hero-entity"},
+            **{**without_relationship,
+               "actor_entity_by_actor": {"actor-hero": "hero-entity"},
                "wardrobe_actor_by_entity": {"coat-entity": "actor-hero"}},
-            bible=_continuity_bible(wardrobe_relationship=False),
         )
 
 
