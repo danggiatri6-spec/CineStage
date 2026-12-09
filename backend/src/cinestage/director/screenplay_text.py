@@ -55,7 +55,7 @@ def parse_screenplay_text(text: str, *, screenplay_id: str = "imported-screenpla
     if len(text) > 1_000_000:
         raise ScreenplayTextParseError("screenplay text exceeds 1,000,000 characters")
 
-    normalized_lines = text.replace("\\r\\n", "\\n").replace("\\r", "\\n").split("\\n")
+    normalized_lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if not any(_is_scene_heading(line) for line in normalized_lines):
         raise ScreenplayTextParseError("no scene headings found; use INT., EXT., 内景、外景 or 场景")
 
