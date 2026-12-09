@@ -22,6 +22,8 @@ def test_viseme_track_projects_to_native_puppet_key_actions():
     assert {action["on"] for action in actions} == {"shot-lead"}
     assert {action["do"] for action in actions} == {"key"}
     assert {action["ease"] for action in actions} == {"linear"}
+    assert all(set(action) == {"on", "do", "t", "channel", "value", "ease"} for action in actions)
+    assert {action["channel"] for action in actions} == {"mouth_open", "mouth_w", "mouth_round"}
     mouth_open = [item for item in actions if item["channel"] == "mouth_open"]
     assert [(item["t"], item["value"]) for item in mouth_open] == [
         (0.0, 0.0), (0.5, 0.8), (1.0, 0.2), (2.0, 0.0)
