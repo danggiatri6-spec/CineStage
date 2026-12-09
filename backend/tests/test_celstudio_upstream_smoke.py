@@ -324,3 +324,47 @@ def test_native_episode_audio_project_round_trip_and_revision_guard(tmp_path, re
         adapter.save_episode_audio(
             series_root, "episode-01", audio_data, expected_revision=0
         )
+
+
+def test_performance_visemes_compile_into_native_puppet_channels(real_celstudio_project):
+    from celstudio.v2 import project
+    from cinestage.celstudio.performance_adapter import viseme_actions_for_celstudio
+    from cinestage.editorial.performance import PerformanceTrack, VisemeKeyframe
+
+    root = real_celstudio_project
+    script = project.load(root)
+    shot = next(item for item in script["shots"] if item["id"] == "s01")
+    actor_id = shot["actors"][0]["id"]
+    duration_frames = int(round(shot["duration"] * script["fps"]))
+    track = PerformanceTrack(
+        actor_id=actor_id,
+        sample_rate=48000,
+        fps_num=int(script["fps"]),
+        visemes=(
+            VisemeKeyframe(0, 0.0, 1.0, 0.0),
+            VisemeKeyframe(12, 0.75, 0.55, 0.3),
+            VisemeKeyframe(24, 0.1, 0.9, 0.05),
+        ),
+    )
+    actions = viseme_actions_for_celstudio(
+        track, duration_frames=duration_frames
+    )
+    shot.setdefault("actions", []).extend(actions)
+
+    assert project.check(script, root) == []
+    compiled = project.compile_script(script, root)
+    compiled_shot = next(item for item in compiled["shots"] if item["id"] == "s01")
+    compiled_actor = next(item for item in compiled_shot["actors"] if item["id"] == actor_id)
+    mouth_keys = compiled_actor["channels"]["mouth_open"]
+    assert mouth_keys == [
+        [0.0, 0.0, "linear"],
+        [0.5, 0.75, "linear"],
+        [1.0, 0.1, "linear"],
+        [6.0, 0.0, "linear"],
+    ]
+    assert compiled_actor["channels"]["mouth_w"] == [
+        [0.0, 1.0, "linear"],
+        [0.5, 0.55, "linear"],
+        [1.0, 0.9, "linear"],
+        [6.0, 1.0, "linear"],
+    ]
