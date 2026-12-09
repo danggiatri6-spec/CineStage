@@ -1,6 +1,7 @@
 """Thin, version-pinned facade over the native CelStudio project compiler and renderer."""
 from __future__ import annotations
 import copy
+import uuid
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
@@ -419,6 +420,16 @@ class NativeCelStudioAdapter:
         import json
         persisted = json.loads((path / "audio.json").read_text(encoding="utf-8"))
         return {"audio_project": persisted, "revision": saved.revision}
+
+    def import_episode_audio_media(self, root, episode_id, source):
+        """Import uploaded media into a normalized, project-owned Episode WAV asset."""
+        path = self._episode_root(root, episode_id)
+        try:
+            audio_project = import_module("celstudio.v2.audio_project")
+        except ImportError as exc:
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no native audio import API") from exc
+        relative = f"audio/imports/{uuid.uuid4().hex}.wav"
+        return audio_project.import_media(path, source, relative)
 
     def create_episode(self, root, episode_id, title=""):
         path = self._series_root(root)
