@@ -100,3 +100,36 @@ class PerformanceTrack:
 
     def sample_to_frame(self, sample: int) -> int:
         return sample_boundary_to_frame(sample, self.fps_num, self.fps_den, self.sample_rate)
+
+    def viseme_at(self, frame: int) -> tuple[float, float, float] | None:
+        """Linearly sample mouth controls at an integer frame; hold endpoint values."""
+        if frame < 0:
+            raise ValueError("frame must be non-negative")
+        if not self.visemes:
+            return None
+        if frame <= self.visemes[0].frame:
+            first = self.visemes[0]
+            return (first.mouth_open, first.mouth_w, first.mouth_round)
+        if frame >= self.visemes[-1].frame:
+            last = self.visemes[-1]
+            return (last.mouth_open, last.mouth_w, last.mouth_round)
+        for left, right in zip(self.visemes, self.visemes[1:]):
+            if left.frame <= frame <= right.frame:
+                if frame == left.frame:
+                    return (left.mouth_open, left.mouth_w, left.mouth_round)
+                ratio = (frame - left.frame) / (right.frame - left.frame)
+                return tuple(
+                    getattr(left, field) + (getattr(right, field) - getattr(left, field)) * ratio
+                    for field in ("mouth_open", "mouth_w", "mouth_round")
+                )
+        return None
+
+    def active_phonemes(self, sample: int) -> tuple[PhonemeEvent, ...]:
+        if sample < 0:
+            raise ValueError("sample must be non-negative")
+        return tuple(item for item in self.phonemes if item.start_sample <= sample < item.end_sample)
+
+    def active_acting_cues(self, frame: int) -> tuple[ActingCue, ...]:
+        if frame < 0:
+            raise ValueError("frame must be non-negative")
+        return tuple(item for item in self.acting if item.start_frame <= frame < item.end_frame)
