@@ -565,7 +565,7 @@ function App() {
 
   const trimAudioClipEnd = (trackId: string, clip: AudioClip) => {
     const end = clip.source_out_sample ?? audioWaveforms[clip.clip_id]?.total_samples;
-    if (end === undefined || end - 48000 <= clip.source_in_sample) {
+    if (end === undefined || end - (audioProject?.sample_rate ?? 48000) <= clip.source_in_sample) {
       setError("素材長度不足，無法再向後裁切一秒。");
       return;
     }
