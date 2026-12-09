@@ -1,6 +1,7 @@
 """Opt-in smoke test against the real, pinned CelStudio checkout."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -18,11 +19,16 @@ def real_celstudio_project(tmp_path):
     if not checkout_value:
         pytest.skip("Set CINESTAGE_CELSTUDIO_ROOT to the pinned CartoonAI checkout")
     checkout = Path(checkout_value).expanduser().resolve()
-    actual = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=checkout, check=True,
-        capture_output=True, text=True,
-    ).stdout.strip()
-    assert actual == PINNED_COMMIT, f"Unexpected CelStudio checkout: {actual}"
+    marker = checkout / ".cinestage-source.json"
+    if marker.is_file():
+        metadata = json.loads(marker.read_text(encoding="utf-8"))
+        actual = metadata.get("upstream_commit")
+    else:
+        actual = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=checkout, check=True,
+            capture_output=True, text=True,
+        ).stdout.strip()
+    assert actual == PINNED_COMMIT, f"Unexpected CelStudio source revision: {actual}"
     source = checkout / "projects" / "taller-v3"
     assert (source / "script.json").is_file()
     target = tmp_path / "taller-v3"
