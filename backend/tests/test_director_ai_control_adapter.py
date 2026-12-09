@@ -37,7 +37,16 @@ def _shot(shot_id, scene="scene-1", frames=48, actor="hero", size="MCU"):
 
 
 def _sequence(shots):
-    return {"fps": 24, "shots": shots}
+    cursor = 0
+    for shot in shots:
+        shot["start_frame"] = cursor
+        shot["end_frame"] = cursor + shot["duration_frames"]
+        cursor = shot["end_frame"]
+    return {
+        "fps": 24,
+        "timeline": {"unit": "frames", "total_frames": cursor},
+        "shots": shots,
+    }
 
 
 def test_builds_frame_accurate_manifests_and_same_scene_continuity_chain():
@@ -139,5 +148,35 @@ def test_duplicate_participant_actor_ids_are_rejected():
     with pytest.raises(AIControlAdapterError, match="duplicate participant"):
         director_sequence_to_manifests(
             _sequence([shot]), project_id="p1", episode_id="e1",
+            asset_bindings={"hero": [_ref()]},
+        )
+
+
+def test_rejects_gaps_overlaps_and_duration_frame_mismatches():
+    sequence = _sequence([_shot("s1"), _shot("s2")])
+    sequence["shots"][1]["start_frame"] += 1
+    with pytest.raises(AIControlAdapterError, match="gap, overlap"):
+        director_sequence_to_manifests(
+            sequence, project_id="p1", episode_id="e1",
+            asset_bindings={"hero": [_ref()]},
+        )
+
+
+def test_rejects_sequence_that_does_not_cover_declared_timeline():
+    sequence = _sequence([_shot("s1")])
+    sequence["timeline"]["total_frames"] += 1
+    with pytest.raises(AIControlAdapterError, match="exactly cover"):
+        director_sequence_to_manifests(
+            sequence, project_id="p1", episode_id="e1",
+            asset_bindings={"hero": [_ref()]},
+        )
+
+
+def test_requires_explicit_frame_timebase():
+    sequence = _sequence([_shot("s1")])
+    sequence["timeline"]["unit"] = "seconds"
+    with pytest.raises(AIControlAdapterError, match="frame units"):
+        director_sequence_to_manifests(
+            sequence, project_id="p1", episode_id="e1",
             asset_bindings={"hero": [_ref()]},
         )
