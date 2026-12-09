@@ -365,6 +365,15 @@ class FakeSeriesAdapter(FakeAdapter):
             raise type("ScriptError", (Exception,), {})("stale revision")
         return SimpleNamespace(root=Path(root) / "episodes" / episode_id, script=script,
                                revision=3, stored_script={**script, "revision": 3})
+    def import_episode_audio_media(self, root, episode_id, source):
+        from pathlib import Path
+        payload = Path(source).read_bytes()
+        return {
+            "path": "audio/imports/test.wav",
+            "sample_rate": 48000,
+            "channels": 2,
+            "bytes_received": len(payload),
+        }
     def load_episode_audio(self, root, episode_id):
         return {
             "audio_project": {
@@ -620,3 +629,28 @@ def test_series_episode_audio_routes_enforce_scopes_and_project_boundary(tmp_pat
 
     cross_project = make_series_client(tmp_path, project_id="another-project")
     assert cross_project.get(base).status_code == 403
+
+
+
+def test_series_episode_audio_media_upload_streams_to_native_importer(tmp_path):
+    client = make_series_client(tmp_path)
+    path = "/api/v1/celstudio/series/demo/episodes/ep-01/audio/media"
+    response = client.post(
+        path,
+        content=b"fake-audio-upload",
+        headers={"content-type": "application/octet-stream", "x-filename": "dialogue.wav"},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["media"]["path"] == "audio/imports/test.wav"
+    assert response.json()["media"]["bytes_received"] == len(b"fake-audio-upload")
+
+
+def test_series_episode_audio_media_upload_requires_write_scope_and_nonempty_body(tmp_path):
+    path = "/api/v1/celstudio/series/demo/episodes/ep-01/audio/media"
+    reader = make_series_client(tmp_path, scopes=frozenset({"scripts:read"}))
+    denied = reader.post(path, content=b"audio")
+    assert denied.status_code == 403
+
+    writer = make_series_client(tmp_path)
+    empty = writer.post(path, content=b"")
+    assert empty.status_code == 400
