@@ -793,7 +793,7 @@ def test_series_episode_audio_media_stream_rejects_unsafe_paths_and_requires_rea
     path = "/api/v1/celstudio/series/demo/episodes/ep-01/audio/media"
     client = make_series_client(tmp_path)
     unsafe = client.get(path, params={"media_path": "../preview.wav"})
-    assert unsafe.status_code == 400
+    assert unsafe.status_code == 422
 
     denied = make_series_client(tmp_path, scopes=frozenset())
     assert denied.get(path, params={"media_path": "preview.wav"}).status_code == 403
