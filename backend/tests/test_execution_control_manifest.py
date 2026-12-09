@@ -47,3 +47,11 @@ def test_continuity_links_require_group_and_cannot_self_reference():
     )
     assert manifest.continuity_previous_shot_id == "s1"
     assert manifest.continuity_next_shot_id == "s3"
+
+
+def test_blank_continuity_group_and_required_control_are_rejected():
+    base = dict(project_id="p", episode_id="e", shot_id="s", duration_seconds=2, prompt="shot")
+    with pytest.raises(ValidationError, match="continuity_group must be non-empty"):
+        ShotControlManifest(**base, continuity_group="   ")
+    with pytest.raises(ValidationError, match="required control names"):
+        ShotControlManifest(**base, required_controls=frozenset({"camera", "  "}))
