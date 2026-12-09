@@ -40,7 +40,12 @@ class WorkspaceLeaseHeartbeat:
         with self._lock:
             if self.error is not None:
                 raise RuntimeError("workspace lease heartbeat has failed") from self.error
-            self._lease = self.store.renew(self._lease, lease_seconds=self.lease_seconds)
+            try:
+                self._lease = self.store.renew(self._lease, lease_seconds=self.lease_seconds)
+            except Exception as exc:
+                self.error = exc
+                self._stop.set()
+                raise
             return self._lease
 
     def assert_healthy(self) -> None:
