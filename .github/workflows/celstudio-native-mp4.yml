@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/native-offline-export
+      - work/real-production-e2e
   pull_request:
     branches:
       - feature/director-core-v1
