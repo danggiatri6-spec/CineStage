@@ -58,7 +58,7 @@ per-launch bearer token, and starts the local server. It prints the token once;
 copy it into the editor connection panel. Pass `-Port 8010` or `-Token` to
 override the defaults.
 
-Prerequisites: Windows PowerShell, Python 3.11+, Git, and Node.js 22+ with npm.
+Prerequisites: Windows PowerShell, Python 3.11+, Git, Node.js 22+ with npm, and FFmpeg available as `ffmpeg.exe` on PATH (required for native MP4 export).
 The supplied Series directory must already exist and contain `series.json`.
 The first launch requires network access to retrieve pinned source and package
 dependencies. The native CelStudio animation/render/export path does not require
