@@ -1,0 +1,38 @@
+name: CelStudio Runtime Integration
+
+on:
+  push:
+    branches:
+      - feature/celstudio-runtime-ci-v1
+  pull_request:
+    branches:
+      - feature/director-core-v1
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-runtime-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout CineStage
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install CineStage backend
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "backend[dev]"
+
+      - name: Provision pinned native CelStudio runtime and run integration tests
+        run: |
+          scripts/bootstrap_celstudio.sh python -m pytest backend/tests/test_celstudio_runtime_integration.py
