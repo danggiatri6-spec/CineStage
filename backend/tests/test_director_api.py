@@ -131,8 +131,8 @@ def test_parse_screenplay_text_endpoint_returns_reviewable_structure():
         "/api/v1/director/parse-screenplay-text",
         json={
             "screenplay_id": "pilot",
-            "text": "INT. KITCHEN - NIGHT\\nALICE: Where were you?\\nBOB: At home.\\n"
-                    "内景：客厅 - 夜\\n张三：你去哪了？",
+            "text": "INT. KITCHEN - NIGHT\nALICE: Where were you?\nBOB: At home.\n"
+                    "内景：客厅 - 夜\n张三：你去哪了？",
         },
     )
     assert response.status_code == 200, response.text
@@ -155,7 +155,7 @@ def test_parsed_text_can_feed_existing_screenplay_coverage_planner():
     client = TestClient(app)
     parsed = client.post(
         "/api/v1/director/parse-screenplay-text",
-        json={"text": "內景：客廳 - 夜\\n張三：你去哪了？\\n李四：我在家。"},
+        json={"text": "內景：客廳 - 夜\n張三：你去哪了？\n李四：我在家。"},
     )
     assert parsed.status_code == 200, parsed.text
     planned = client.post(
