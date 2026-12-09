@@ -1,0 +1,79 @@
+# CineStage Audio Production Pipeline
+
+## Status and scope
+
+This document defines the next production milestone after the native audio/MP4 end-to-end showcase. The showcase proves that native CelStudio animation, episode audio import, timeline persistence, waveform retrieval, mixing, and MP4 muxing can run together. It does not establish production dialogue quality: the current showcase uses eSpeak NG Mandarin speech and a synthetic tone bed.
+
+The goal is to make dialogue and sound design production-ready without making AI a requirement for native editing or export.
+
+## Product requirements
+
+1. A project remains fully editable and exportable when no AI provider is configured, unavailable, or out of credit.
+2. Dialogue generation is provider-neutral. Never hard-code a provider endpoint, authentication scheme, request body, or response shape without a verified provider contract.
+3. Each character has a reusable voice profile. A voice profile is a project-level creative identity, not a promise that every provider can reproduce it exactly.
+4. Each line can carry acting direction: emotion, delivery, pace, pitch intent, emphasis spans, pauses, pronunciation hints, and locale.
+5. Generated speech must return or be paired with word/phoneme alignment when the provider supports it. If alignment is unavailable, mark it unavailable; do not fabricate timestamps. Permit manual alignment and later forced-alignment adapters.
+6. Every generated take is an asset with provider/model metadata, voice-profile revision, prompt/settings provenance, duration, sample rate, channel layout, checksum, and review status.
+7. Preserve take selection and re-generation history. Re-generating one line must not silently replace a previously approved take.
+8. Dialogue, ambience, Foley/SFX, music, and room tone remain separate editable tracks. Final mix is a derived render, never a destructive rewrite of source clips.
+9. Support native offline recording/import/editing/export independently of AI.
+10. Keep the existing canonical editorial timeline and sample-clock model authoritative. Frame/sample conversion must remain rational and deterministic.
+
+## Milestone sequence
+
+### M1 — Dialogue and voice data model
+
+Add typed, versioned project records for:
+- VoiceProfile: stable id, character id, locale, descriptive voice brief, optional provider voice binding, pronunciation dictionary, and revision.
+- DialogueLine: stable line id, speaker, text, locale, acting direction, shot/scene association, and editorial timing intent.
+- SpeechTake: immutable generated/imported audio asset reference, generation provenance, alignment status, duration/sample metadata, checksum, and review state.
+- WordAlignment / PhonemeAlignment: explicit start/end sample or rational time boundaries, source take id, and alignment method/confidence where supplied.
+- DialogueRenderRequest: provider-neutral request with line text, voice profile, acting direction, and requested output constraints.
+
+Validation must reject negative or inverted intervals, unknown speakers, duplicate IDs, invalid sample metadata, and alignment outside the take duration. Unknown provider capability must remain unknown, not be inferred.
+
+### M2 — Provider capability and adapter seam
+
+Define a SpeechProvider protocol and capability declaration covering supported locales/languages, voice selection or voice cloning availability, acting controls, pronunciation dictionary support, output formats/sample rates, word/phoneme alignment support, streaming vs asynchronous generation, maximum text length and request limits.
+
+The gateway must negotiate required controls before submission. If a requested control is unsupported, report it as omitted or block the request when required. Do not silently pretend that emotion, voice identity, or alignment is supported.
+
+Provider adapters own their verified transport details. The core must not contain guessed URLs, API keys, or provider-specific request schemas. Secrets stay in server-side secret storage and are never written to project files or logs.
+
+### M3 — Dialogue generation and take review
+
+Implement asynchronous job lifecycle: queued, submitted, running, succeeded, failed, cancelled. Persist provider job identifiers and sanitized errors. Support cancellation, bounded retries, idempotency keys, and explicit retry/fallback policy.
+
+A successful provider response is not automatically approved. Store it as a new take; users or an explicit quality gate select the approved take. Preserve previous takes and their provenance.
+
+### M4 — Alignment to native CelStudio performance
+
+Use provider-supplied alignment only when it is valid and tied to the exact audio take. Add a forced-alignment adapter seam for providers/tools that can align text to existing audio. Convert explicit phoneme/viseme labels into the existing PerformanceTrack and CelStudio mouth keyframes. Do not derive visemes from raw text or guessed phoneme timing.
+
+If no alignment is available, the audio remains usable; lip-sync is marked pending and can be aligned manually.
+
+### M5 — Sound design and mix quality
+
+Add track roles and non-destructive mix controls for dialogue, ambience, Foley/SFX, music, and room tone. Add a reproducible final-mix pipeline with dialogue intelligibility priority and ducking side-chain; clip/track gain, pan, fades, automation; peak and true-peak measurement where tooling supports it; integrated loudness measurement and configurable delivery targets; clipping detection, silence/gap checks, and duration validation; explicit export profile (sample rate, channel layout, codec/bitrate).
+
+Do not apply one universal loudness target to every platform; delivery profiles must define their own targets. Keep original source media untouched.
+
+## Quality gates
+
+A dialogue take must pass technical validation (decodable, non-empty, finite samples, expected channel/sample metadata, no unexpected clipping) before it can be auditioned. Human approval remains the default for creative quality.
+
+An episode mix must pass: no missing referenced media; no unintended timeline gaps in required dialogue; no clipping above configured threshold; expected duration and frame/sample boundary checks; codec/channel/sample-rate checks after mux; loudness report attached to export metadata.
+
+CI should test deterministic fixtures and fake providers. It must not call paid external speech APIs or require credentials. A separate opt-in integration suite may run only when a real provider contract and credentials are configured.
+
+## First implementation slice
+
+Start with M1 typed models and validators, plus provider capability contracts and fake-provider tests. This is the safest useful increment: it gives the project a stable speech representation before any commercial TTS integration is chosen. Keep the current eSpeak showcase explicitly labelled as an engineering fixture, not a quality baseline.
+
+## Non-goals for this milestone
+
+- Do not claim a provider delivers natural acting until real listening evaluation confirms it.
+- Do not implement voice cloning without consent, rights, and provider-policy checks.
+- Do not synthesize phoneme timestamps from character count or average speaking rate.
+- Do not replace CelStudio's native animation or audio editing with an AI-only workflow.
+- Do not introduce a dependency on a specific cloud vendor or TTS provider.
