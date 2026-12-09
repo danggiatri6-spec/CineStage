@@ -11,6 +11,10 @@ import secrets
 import shutil
 import subprocess
 import sys
+import signal
+import time
+from urllib.error import URLError
+from urllib.request import urlopen
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,7 +55,7 @@ def main() -> int:
     if sys.version_info < (3, 11):
         print("Python 3.11 or newer is required.", file=sys.stderr)
         return 2
-    missing_tools = [name for name in ("git", "ffmpeg", "ffprobe") if shutil.which(name) is None]
+    missing_tools = [name for name in ("git", "ffmpeg", "ffprobe", "node", "npm") if shutil.which(name) is None]
     if missing_tools:
         print("Required command-line tools missing from PATH: " + ", ".join(missing_tools), file=sys.stderr)
         return 2
@@ -119,16 +123,100 @@ def main() -> int:
     env["CINESTAGE_LOCAL_SERIES_ROOT"] = str(series_root)
     env["CINESTAGE_LOCAL_ACCESS_TOKEN"] = token
 
-    print("\nCineStage local PC runtime is configured.")
-    print("API: http://127.0.0.1:8000")
-    print("Series ID: " + args.series_id)
-    print("Bearer token (paste into the Studio Access token field):")
-    print(token)
-    print("\nThe API is loopback-only. Keep this terminal open; Ctrl+C stops the runtime.")
+    frontend_root = ROOT / "frontend"
+    if not (frontend_root / "node_modules" / "vite").is_dir():
+        print("Installing Studio frontend dependencies...")
+        npm_path = shutil.which("npm")
+        install_command = f'"{npm_path}" install' if os.name == "nt" else [npm_path, "install"]
+        install = subprocess.run(
+            install_command, cwd=frontend_root, env=env, shell=(os.name == "nt"),
+        )
+        if install.returncode:
+            return install.returncode
+
+    def spawn(command, *, cwd, shell=False):
+        return subprocess.Popen(
+            command, cwd=cwd, env=env, shell=shell,
+            creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0),
+            start_new_session=(os.name != "nt"),
+        )
+
+    def stop_process(process):
+        if process is None or process.poll() is not None:
+            return
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                capture_output=True, check=False,
+            )
+        else:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            if os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                    capture_output=True, check=False,
+                )
+            else:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            process.wait(timeout=10)
+
+    def wait_for_http(url, process, timeout=90):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError(f"Service exited before becoming ready: {url}")
+            try:
+                with urlopen(url, timeout=2) as response:
+                    if response.status == 200:
+                        return
+            except (OSError, URLError):
+                time.sleep(0.5)
+        raise RuntimeError(f"Service did not become ready within {timeout} seconds: {url}")
+
+    api_process = None
+    studio_process = None
+    npm_path = shutil.which("npm")
+    studio_command = (
+        f'"{npm_path}" run dev -- --host 127.0.0.1 --strictPort --port 5173'
+        if os.name == "nt"
+        else [npm_path, "run", "dev", "--", "--host", "127.0.0.1", "--strictPort", "--port", "5173"]
+    )
     try:
-        return subprocess.call([sys.executable, "-m", "cinestage.director.api"], cwd=ROOT, env=env)
+        api_process = spawn(
+            [sys.executable, "-m", "cinestage.director.api"], cwd=ROOT,
+        )
+        wait_for_http("http://127.0.0.1:8000/health", api_process)
+        studio_process = spawn(
+            studio_command, cwd=frontend_root, shell=(os.name == "nt"),
+        )
+        wait_for_http("http://127.0.0.1:5173/", studio_process)
+        print("\nCineStage local PC Studio is ready.")
+        print("Studio: http://127.0.0.1:5173")
+        print("API:    http://127.0.0.1:8000")
+        print("Series ID: " + args.series_id)
+        print("Bearer token (paste into the Studio Access token field):")
+        print(token)
+        print("\nBoth services are loopback-only. Keep this terminal open; Ctrl+C stops both.")
+        while api_process.poll() is None and studio_process.poll() is None:
+            time.sleep(0.5)
+        return api_process.returncode or studio_process.returncode or 1
     except KeyboardInterrupt:
         return 130
+    except Exception as exc:
+        print(f"Could not start CineStage Studio: {exc}", file=sys.stderr)
+        return 3
+    finally:
+        stop_process(studio_process)
+        stop_process(api_process)
 
 
 if __name__ == "__main__":
