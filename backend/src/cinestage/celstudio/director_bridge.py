@@ -535,3 +535,57 @@ def compile_director_to_celstudio_script(
     script["shots"].append(shot)
     script["fps"] = fps
     return DirectorBridgeResult(script=script, findings=tuple(findings))
+
+
+class DirectorEpisodeImportRejected(ValueError):
+    """A Director plan could not be safely committed to a native Episode."""
+
+
+def import_director_plan_into_episode(
+    director_plan: Any,
+    adapter: Any,
+    series_root: Any,
+    episode_id: str,
+    mapping: CelStudioDirectorMapping,
+    *,
+    expected_revision: int,
+) -> dict[str, Any]:
+    """Compile, validate and revision-safely save one Director shot into an Episode.
+
+    The operation is deliberately fail-closed: unresolved bridge findings or native
+    CelStudio compiler diagnostics prevent any write. The adapter's optimistic
+    revision check is the final concurrency guard.
+    """
+    if not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 0:
+        raise ValueError("expected_revision must be a non-negative integer")
+    loaded = adapter.load_episode(series_root, episode_id)
+    if loaded.get("revision") != expected_revision:
+        raise DirectorEpisodeImportRejected(
+            f"Episode revision conflict: expected {expected_revision}, current {loaded.get('revision')}"
+        )
+    result = compile_director_to_celstudio_script(
+        director_plan, loaded["script"], mapping,
+        native_adapter=adapter, project_root=loaded["root"],
+    )
+    if result.findings:
+        raise DirectorEpisodeImportRejected({
+            "reason": "director bridge requires review",
+            "findings": list(result.findings),
+        })
+    diagnostics = adapter.validate(loaded["root"], result.script)
+    if diagnostics:
+        raise DirectorEpisodeImportRejected({
+            "reason": "native CelStudio validation failed",
+            "native_validation": diagnostics,
+        })
+    saved = adapter.save_episode(
+        series_root, episode_id, result.script, expected_revision=expected_revision,
+    )
+    return {
+        "script": saved.script,
+        "revision": saved.revision,
+        "shot_id": result.script["shots"][-1]["id"],
+        "saved": True,
+        "findings": [],
+        "native_validation": [],
+    }
