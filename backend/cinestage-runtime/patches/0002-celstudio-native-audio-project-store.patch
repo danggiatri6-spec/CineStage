@@ -2,7 +2,7 @@ diff --git a/celstudio/v2/audio_project.py b/celstudio/v2/audio_project.py
 new file mode 100644
 --- /dev/null
 +++ b/celstudio/v2/audio_project.py
-@@ -0,0 +1,506 @@
+@@ -0,0 +1,584 @@
 +"""Versioned native audio-project persistence for CelStudio v2.
 +
 +Audio is stored separately from script.json so audio edits have their own
@@ -221,6 +221,80 @@ new file mode 100644
 +
 +
 +
++HISTORY_FILE = "audio.history.json"
++HISTORY_LIMIT = 50
++
++
++def _write_json_atomic(root: Path, target: Path, data: dict) -> None:
++    temporary = None
++    try:
++        with tempfile.NamedTemporaryFile(
++            mode="w", encoding="utf-8", newline="\n",
++            prefix=".audio-history.", suffix=".tmp", dir=root, delete=False,
++        ) as handle:
++            temporary = handle.name
++            json.dump(data, handle, ensure_ascii=False, indent=2)
++            handle.write("\n")
++            handle.flush()
++            os.fsync(handle.fileno())
++        os.replace(temporary, target)
++        temporary = None
++    finally:
++        if temporary and os.path.exists(temporary):
++            os.unlink(temporary)
++
++
++def _load_history(root: Path) -> dict:
++    path = root / HISTORY_FILE
++    if not path.exists():
++        return {"undo": [], "redo": []}
++    try:
++        history = json.loads(path.read_text(encoding="utf-8"))
++    except (OSError, json.JSONDecodeError) as exc:
++        raise AudioProjectError(f"invalid native audio history: {exc}") from exc
++    if not isinstance(history, dict) or not isinstance(history.get("undo"), list) or not isinstance(history.get("redo"), list):
++        raise AudioProjectError("invalid native audio history structure")
++    return history
++
++
++def _record_history(root: Path, previous: dict) -> None:
++    history = _load_history(root)
++    history["undo"].append(previous)
++    history["undo"] = history["undo"][-HISTORY_LIMIT:]
++    history["redo"] = []
++    _write_json_atomic(root, root / HISTORY_FILE, history)
++
++
++def restore_history(root: str | Path, direction: str, expected_revision: int) -> StoredAudioProject:
++    """Undo/redo an audio edit as a new revision, retaining bounded snapshot history."""
++    project_root, target = _project_file(root)
++    if direction not in {"undo", "redo"}:
++        raise AudioProjectError("history direction must be undo or redo")
++    current = load_project(project_root)
++    if expected_revision != current.revision:
++        raise AudioProjectError(
++            f"audio project revision conflict: expected {expected_revision}, current {current.revision}"
++        )
++    history = _load_history(project_root)
++    source = history[direction]
++    destination = history["redo" if direction == "undo" else "undo"]
++    if not source:
++        raise AudioProjectError(f"nothing to {direction}")
++    current_data = json.loads(target.read_text(encoding="utf-8"))
++    restored = source.pop()
++    destination.append(current_data)
++    destination[:] = destination[-HISTORY_LIMIT:]
++    restored = dict(restored)
++    restored["revision"] = current.revision + 1
++    _timeline_from_data(project_root, restored)
++    _write_json_atomic(project_root, target, restored)
++    _write_json_atomic(project_root, project_root / HISTORY_FILE, history)
++    return StoredAudioProject(
++        timeline=_timeline_from_data(project_root, restored),
++        revision=restored["revision"],
++    )
++
++
 +def edit_project(root: str | Path, operations: list[dict], expected_revision: int) -> StoredAudioProject:
 +    """Apply validated, ID-addressed native audio timeline edits atomically."""
 +    if not isinstance(operations, list) or not 1 <= len(operations) <= 200:
@@ -331,7 +405,11 @@ new file mode 100644
 +
 +    updated = replace(timeline, tracks=tuple(tracks))
 +    _validate_timeline(updated, 0)
-+    return save_project(root, updated, expected_revision=expected_revision)
++    project_root, target = _project_file(root)
++    previous_data = json.loads(target.read_text(encoding="utf-8"))
++    saved = save_project(root, updated, expected_revision=expected_revision)
++    _record_history(project_root, previous_data)
++    return saved
 +
 +
 +def import_media(
