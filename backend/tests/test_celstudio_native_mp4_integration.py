@@ -44,7 +44,7 @@ def test_pinned_celstudio_renders_real_mp4_and_ffprobe_validates_it(tmp_path: Pa
     assert isinstance(shots, list) and shots, "fixture must contain at least one shot"
     script["shots"] = shots[:1]
     script_path.write_text(
-        json.dumps(script, ensure_ascii=False, indent=2) + "\\n",
+        json.dumps(script, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
 
