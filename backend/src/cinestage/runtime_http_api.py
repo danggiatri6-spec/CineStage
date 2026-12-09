@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from cinestage.execution.principal import (
     ExecutionPrincipal,
@@ -22,7 +22,7 @@ def _adapter(request):
 
 @router.get("")
 def describe_runtime(
-    request,
+    request: Request,
     principal: ExecutionPrincipal = Depends(require_execution_principal),
 ):
     """Return only the selected runtime's explicit capabilities; never local paths."""
