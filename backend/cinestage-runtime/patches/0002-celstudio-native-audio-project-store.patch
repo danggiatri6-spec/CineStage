@@ -2,7 +2,6 @@ diff --git a/celstudio/v2/audio_project.py b/celstudio/v2/audio_project.py
 new file mode 100644
 --- /dev/null
 +++ b/celstudio/v2/audio_project.py
-new file mode 100644
 @@ -0,0 +1,502 @@
 +"""Versioned native audio-project persistence for CelStudio v2.
 +
