@@ -292,3 +292,29 @@ def test_shot_rejects_explicit_character_identity_for_nonparticipant():
             asset_bindings={"hero": [_ref()]},
             references_by_shot_id={"s1": [extra]},
         )
+
+
+def test_asset_bible_reference_requires_version_pin_and_signed_https_url():
+    from cinestage.execution.control_manifest import ReferenceAsset
+
+    no_version = ReferenceAsset(
+        asset_id="room-v1", role="scene", content_sha256="b" * 64,
+        uri="https://media.example.test/room",
+    )
+    with pytest.raises(AIControlAdapterError, match="pin an approved asset version"):
+        director_sequence_to_manifests(
+            _sequence([_shot("s1")]), project_id="p1", episode_id="e1",
+            asset_bindings={"hero": [_ref()]},
+            references_by_shot_id={"s1": [no_version]},
+        )
+
+    insecure = ReferenceAsset(
+        asset_id="room-v1", role="scene", version_id="room-version",
+        content_sha256="b" * 64, uri="http://media.example.test/room",
+    )
+    with pytest.raises(AIControlAdapterError, match="signed HTTPS media URL"):
+        director_sequence_to_manifests(
+            _sequence([_shot("s1")]), project_id="p1", episode_id="e1",
+            asset_bindings={"hero": [_ref()]},
+            references_by_shot_id={"s1": [insecure]},
+        )
