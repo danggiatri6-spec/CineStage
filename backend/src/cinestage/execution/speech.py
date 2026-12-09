@@ -112,7 +112,6 @@ async def generate_dialogue_take_durable(
     A crashed worker's lease can be reclaimed after expiry using the same
     provider idempotency key. The store must provide atomic claim/complete methods.
     """
-    import asyncio
     from cinestage.execution.speech_store import SpeechJobStateError
 
     request = {
