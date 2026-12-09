@@ -1,0 +1,139 @@
+"""Bridge canonical Director coverage shots into provider-neutral AI controls.
+References are accepted only as explicit content-addressed bindings supplied by caller.
+"""
+from __future__ import annotations
+from collections.abc import Mapping, Sequence
+from typing import Any
+from pydantic import ValidationError
+from cinestage.execution.control_manifest import CameraIntent, MotionIntent, ReferenceAsset, ShotControlManifest
+
+class AIControlAdapterError(ValueError):
+    """A Director shot cannot be represented without guessing."""
+
+_SHOT_SIZE = {"EWS":"extreme_wide", "WS":"wide", "MS":"medium", "MCU":"close_up", "CU":"close_up", "ECU":"extreme_close_up"}
+
+def _binding_refs(bindings: Mapping[str, Sequence[Mapping[str, Any]]], key: str) -> list[ReferenceAsset]:
+    raw = bindings.get(key, ())
+    if not isinstance(raw, (tuple, list)):
+        raise AIControlAdapterError(f"asset binding {key!r} must be a list")
+    refs = []
+    for item in raw:
+        try:
+            refs.append(ReferenceAsset.model_validate(item))
+        except ValidationError as exc:
+            raise AIControlAdapterError(f"invalid asset binding for {key!r}: {exc}") from exc
+    return refs
+
+def _shot_prompt(plan: Mapping[str, Any]) -> str:
+    parts = []
+    summary = plan.get("scene_summary")
+    if isinstance(summary, str) and summary.strip():
+        parts.append(summary.strip())
+    for beat in plan.get("beats", ()):
+        if not isinstance(beat, Mapping):
+            continue
+        action, dialogue = beat.get("action"), beat.get("dialogue_text")
+        if isinstance(action, str) and action.strip():
+            parts.append(action.strip())
+        if isinstance(dialogue, str) and dialogue.strip():
+            parts.append("Dialogue (preserve exact wording): " + dialogue.strip())
+    return "\n".join(dict.fromkeys(parts))
+
+def director_sequence_to_manifests(
+    coverage_sequence: Mapping[str, Any], *, project_id: str, episode_id: str,
+    asset_bindings: Mapping[str, Sequence[Mapping[str, Any]]],
+    required_controls: frozenset[str] = frozenset(), negative_prompt: str = "",
+    aspect_ratio: str = "16:9",
+) -> tuple[ShotControlManifest, ...]:
+    """Convert frame-based coverage shots into ordered AI manifests.
+    Binding keys: actor IDs, scene:<scene_id>, prop:<entity_id>, wardrobe:<entity_id>.
+    Every participant must have an explicit character reference binding.
+    """
+    if not project_id.strip() or not episode_id.strip():
+        raise AIControlAdapterError("project_id and episode_id are required")
+    if not isinstance(coverage_sequence, Mapping):
+        raise AIControlAdapterError("coverage_sequence must be an object")
+    shots, fps = coverage_sequence.get("shots"), coverage_sequence.get("fps")
+    if not isinstance(shots, list) or not shots:
+        raise AIControlAdapterError("coverage_sequence.shots must be a non-empty list")
+    if isinstance(fps, bool) or not isinstance(fps, (int, float)) or fps <= 0 or fps > 120:
+        raise AIControlAdapterError("coverage_sequence.fps must be in (0, 120]")
+    if not isinstance(asset_bindings, Mapping):
+        raise AIControlAdapterError("asset_bindings must be an explicit mapping")
+    manifests, seen = [], set()
+    for index, shot in enumerate(shots):
+        if not isinstance(shot, Mapping):
+            raise AIControlAdapterError(f"shots[{index}] must be an object")
+        shot_id = shot.get("shot_id")
+        if not isinstance(shot_id, str) or not shot_id.strip() or shot_id in seen:
+            raise AIControlAdapterError(f"shots[{index}] has a missing or duplicate shot_id")
+        seen.add(shot_id)
+        frames, plan = shot.get("duration_frames"), shot.get("director_plan")
+        if isinstance(frames, bool) or not isinstance(frames, int) or frames <= 0:
+            raise AIControlAdapterError(f"{shot_id}: duration_frames must be a positive integer")
+        if not isinstance(plan, Mapping):
+            raise AIControlAdapterError(f"{shot_id}: director_plan is required")
+        participants = plan.get("participants", ())
+        if not isinstance(participants, (tuple, list)):
+            raise AIControlAdapterError(f"{shot_id}: participants must be a list")
+        refs, actor_ids = [], []
+        for participant in participants:
+            if not isinstance(participant, Mapping):
+                raise AIControlAdapterError(f"{shot_id}: invalid participant")
+            actor_id = participant.get("actor_id")
+            if not isinstance(actor_id, str) or not actor_id.strip():
+                raise AIControlAdapterError(f"{shot_id}: participant actor_id is required")
+            actor_ids.append(actor_id)
+            actor_refs = _binding_refs(asset_bindings, actor_id)
+            character_refs = [ref for ref in actor_refs if ref.role == "character"]
+            if not character_refs:
+                raise AIControlAdapterError(f"{shot_id}: missing character asset binding for actor {actor_id!r}")
+            if any(ref.actor_id != actor_id for ref in character_refs):
+                raise AIControlAdapterError(f"{shot_id}: character reference actor_id mismatch for {actor_id!r}")
+            refs.extend(actor_refs)
+        scene_id = shot.get("scene_id") or plan.get("scene_id")
+        if scene_id:
+            refs.extend(_binding_refs(asset_bindings, f"scene:{scene_id}"))
+        for event in plan.get("prop_state_events", ()):
+            if isinstance(event, Mapping) and isinstance(event.get("entity_id"), str):
+                refs.extend(_binding_refs(asset_bindings, f"prop:{event['entity_id']}"))
+        for constraint in plan.get("hard_constraints", ()):
+            if isinstance(constraint, Mapping) and isinstance(constraint.get("entity_id"), str):
+                refs.extend(_binding_refs(asset_bindings, f"wardrobe:{constraint['entity_id']}"))
+        unique = {}
+        for ref in refs:
+            if ref.asset_id in unique and unique[ref.asset_id] != ref:
+                raise AIControlAdapterError(f"{shot_id}: conflicting bindings for asset {ref.asset_id!r}")
+            unique[ref.asset_id] = ref
+        camera = plan.get("camera") or {}
+        if not isinstance(camera, Mapping):
+            raise AIControlAdapterError(f"{shot_id}: camera intent must be an object")
+        raw_size = shot.get("shot_size") or camera.get("shot_size")
+        movement = camera.get("movement")
+        if movement is not None and movement not in {"static","pan","tilt","dolly","tracking","handheld","crane"}:
+            movement = None
+        prompt = _shot_prompt(plan)
+        if not prompt:
+            raise AIControlAdapterError(f"{shot_id}: no grounded scene or beat description is available")
+        actions = [str(b["action"]).strip() for b in plan.get("beats", ())
+                   if isinstance(b, Mapping) and isinstance(b.get("action"), str) and b["action"].strip()]
+        scene_group = f"scene:{scene_id}" if scene_id else None
+        try:
+            manifest = ShotControlManifest(
+                project_id=project_id, episode_id=episode_id, shot_id=shot_id,
+                duration_seconds=frames / float(fps), prompt=prompt, negative_prompt=negative_prompt,
+                references=tuple(unique.values()),
+                camera=CameraIntent(shot_size=_SHOT_SIZE.get(raw_size), movement=movement,
+                                    frame_rate=float(fps), aspect_ratio=aspect_ratio),
+                motion=MotionIntent(description="; ".join(actions) or None),
+                continuity_group=scene_group, required_controls=required_controls,
+            )
+        except ValidationError as exc:
+            raise AIControlAdapterError(f"{shot_id}: manifest validation failed: {exc}") from exc
+        manifests.append(manifest)
+    linked = []
+    for i, manifest in enumerate(manifests):
+        prev_id = manifests[i-1].shot_id if i and manifest.continuity_group and manifests[i-1].continuity_group == manifest.continuity_group else None
+        next_id = manifests[i+1].shot_id if i+1 < len(manifests) and manifest.continuity_group and manifests[i+1].continuity_group == manifest.continuity_group else None
+        linked.append(manifest.model_copy(update={"continuity_previous_shot_id":prev_id,"continuity_next_shot_id":next_id}))
+    return tuple(linked)
