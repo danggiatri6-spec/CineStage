@@ -14,8 +14,8 @@ on:
       - "scripts/bootstrap_celstudio.py"
       - "scripts/run_pc_mvp.py"
       - "scripts/smoke_pc_mvp_startup.py"
-      - "scripts/run_pc_mvp.py"
-      - "scripts/smoke_pc_mvp_startup.py"
+      - "scripts/pc_mvp_preflight.py"
+      - "frontend/**"
       - ".github/workflows/celstudio-native-smoke.yml"
   pull_request:
     paths:
