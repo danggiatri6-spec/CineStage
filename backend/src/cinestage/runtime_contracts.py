@@ -1,0 +1,76 @@
+"""Deployment-neutral runtime capability contract shared by desktop and cloud clients.
+
+This module describes a selected runtime; it does not start processes, discover
+cloud workers, or grant authorization. Concrete local/remote adapters must
+implement health and capability reporting at their trust boundary.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal, Protocol, runtime_checkable
+
+
+DeploymentKind = Literal["desktop_local", "cloud_remote"]
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeCapability:
+    name: str
+    available: bool
+    reason: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.name or self.name.strip() != self.name:
+            raise ValueError("capability name must be non-empty and trimmed")
+        if self.available and self.reason:
+            raise ValueError("available capability cannot carry an unavailable reason")
+        if not self.available and not self.reason:
+            raise ValueError("unavailable capability must explain why")
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeDescriptor:
+    runtime_id: str
+    deployment: DeploymentKind
+    version: str
+    capabilities: tuple[RuntimeCapability, ...]
+    project_format_version: str
+    engine_id: str = "celstudio"
+
+    def __post_init__(self) -> None:
+        for name in ("runtime_id", "version", "project_format_version", "engine_id"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} is required")
+        names = [item.name for item in self.capabilities]
+        if len(names) != len(set(names)):
+            raise ValueError("runtime capability names must be unique")
+        if self.engine_id != "celstudio":
+            raise ValueError("native runtime engine must remain celstudio")
+
+    def supports(self, capability: str) -> bool:
+        return any(item.name == capability and item.available for item in self.capabilities)
+
+    def unavailable_reason(self, capability: str) -> str | None:
+        for item in self.capabilities:
+            if item.name == capability:
+                return None if item.available else item.reason
+        return "capability was not declared by this runtime"
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeHealth:
+    healthy: bool
+    checked_at: str
+    message: str | None = None
+
+
+@runtime_checkable
+class RuntimeAdapter(Protocol):
+    def describe(self) -> RuntimeDescriptor:
+        """Return an explicit, non-inferred runtime capability descriptor."""
+        ...
+
+    def health(self) -> RuntimeHealth:
+        """Return the runtime health without exposing local filesystem paths."""
+        ...
