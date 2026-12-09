@@ -346,7 +346,7 @@ function App() {
     const drag = audioDragRef.current;
     audioDragRef.current = null;
     if (!drag) return;
-    const deltaFrames = Math.round(((event.clientX - drag.startX) / audioZoom) * (timeline?.fps ?? 24));
+    const deltaFrames = Math.round(((event.clientX - drag.startX) / audioZoom) * projectFps);
     if (Math.abs(deltaFrames) < 1) return;
     void applyAudioOperations([{
       type: "move_clip", track_id: drag.trackId, clip_id: drag.clipId,
@@ -394,13 +394,13 @@ function App() {
   const moveAudioClip = (trackId: string, clip: AudioClip, direction: number) =>
     applyAudioOperations([{
       type: "move_clip", track_id: trackId, clip_id: clip.clip_id,
-      start_frame: Math.max(0, clip.start_frame + direction * (timeline?.fps ?? 24)),
+      start_frame: Math.max(0, clip.start_frame + direction * projectFps),
     }]);
 
   const splitAudioClip = (trackId: string, clip: AudioClip) =>
     applyAudioOperations([{
       type: "split_clip", track_id: trackId, clip_id: clip.clip_id,
-      at_frame: clip.start_frame + (timeline?.fps ?? 24),
+      at_frame: clip.start_frame + projectFps,
     }]);
 
   const trimAudioClipStart = (trackId: string, clip: AudioClip) => {
@@ -413,7 +413,7 @@ function App() {
     void applyAudioOperations([{
       type: "trim_clip", track_id: trackId, clip_id: clip.clip_id,
       source_in_sample: next,
-      start_frame: clip.start_frame + (timeline?.fps ?? 24),
+      start_frame: clip.start_frame + projectFps,
     }]);
   };
 
@@ -457,17 +457,39 @@ function App() {
     if (!isPlaying || !timeline) return;
     const duration = Math.max(0, Number(timeline.duration ?? timeline.shots?.reduce((sum, shot) => sum + Math.max(0, Number(shot.duration ?? 0)), 0) ?? 0));
     if (playheadSeconds >= duration) { setIsPlaying(false); return; }
-    const timer = window.setInterval(() => {
+    let frameRequest = 0;
+    let previousTime = 0;
+    const tick = (now: number) => {
+      if (previousTime === 0) previousTime = now;
+      const elapsed = Math.max(0, Math.min(0.1, (now - previousTime) / 1000));
+      previousTime = now;
       setPlayheadSeconds((current) => {
-        const next = Math.min(duration, current + 0.05);
+        const next = Math.min(duration, current + elapsed);
         if (next >= duration) setIsPlaying(false);
         return next;
       });
-    }, 50);
-    return () => window.clearInterval(timer);
+      if (now / 1000 < Number.POSITIVE_INFINITY) frameRequest = window.requestAnimationFrame(tick);
+    };
+    frameRequest = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frameRequest);
   }, [isPlaying, timeline?.duration]);
 
   const shots = timeline?.shots ?? [];
+  const projectFps = audioProject && audioProject.fps_num > 0 && audioProject.fps_den > 0
+    ? audioProject.fps_num / audioProject.fps_den
+    : timeline?.fps ?? 24;
+  const seekPlayhead = (seconds: number) => {
+    const duration = Math.max(0, Number(timeline?.duration ?? shots.reduce((sum, shot) => sum + Math.max(0, Number(shot.duration ?? 0)), 0)));
+    setIsPlaying(false);
+    setPlayheadSeconds(Math.max(0, Math.min(duration, seconds)));
+  };
+  const seekFromTimelinePointer = (event: PointerEvent<HTMLDivElement>) => {
+    const container = event.currentTarget;
+    const bounds = container.getBoundingClientRect();
+    const scroll = container.scrollLeft;
+    const seconds = Math.max(0, (event.clientX - bounds.left + scroll) / audioZoom);
+    seekPlayhead(seconds);
+  };
   const playbackPosition = useMemo(() => {
     let offset = 0;
     for (const shot of shots) {
@@ -825,7 +847,7 @@ function App() {
             <div className="panel-title"><div><span className="step">05</span><strong>CelStudio 原生音訊時間軸</strong></div><span className="subtle">{audioProject ? `REV ${audioProject.revision} · ${audioProject.sample_rate} HZ` : "等待載入"}</span></div>
             <div className="audio-toolbar">
               <button className="primary-button" onClick={() => setIsPlaying((value) => !value)} disabled={!timeline || !shots.length}>{isPlaying ? "暫停" : "播放"}</button>
-              <label>播放頭（秒）<input type="number" min="0" max={timeline?.duration ?? 0} step="0.01" value={playheadSeconds.toFixed(2)} onChange={(event) => { setIsPlaying(false); setPlayheadSeconds(Math.max(0, Math.min(Number(timeline?.duration ?? 0), Number(event.target.value) || 0))); }} /></label>
+              <label>播放頭（秒）<input type="number" min="0" max={timeline?.duration ?? 0} step="0.01" value={playheadSeconds.toFixed(2)} onChange={(event) => seekPlayhead(Number(event.target.value) || 0)} /></label>
               <span className="subtle">播放頭 {playbackPosition.shotId || "—"} · {playbackPosition.localTime.toFixed(2)}s</span>
               <label className="audio-file-field">匯入音訊素材<input id="audio-media-file" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg" onChange={(event) => setAudioFile(event.target.files?.[0] ?? null)} /></label>
               <button className="small-button" onClick={() => void uploadAudioMedia()} disabled={audioBusy || !audioFile}>{audioBusy ? "處理中…" : "匯入素材"}</button>
@@ -838,7 +860,7 @@ function App() {
             </div>
             {audioMediaPath && <div className="audio-imported">已匯入：<code>{audioMediaPath}</code></div>}
             {audioProject?.tracks.length ? <div className="audio-track-list">
-              <div className="audio-ruler-scroll"><div className="audio-ruler" style={{ width: `${Math.max(2400, audioZoom * 60)}px`, backgroundImage: `repeating-linear-gradient(90deg, transparent 0, transparent ${5 * audioZoom - 1}px, #343843 ${5 * audioZoom - 1}px, #343843 ${5 * audioZoom}px)` }}>
+              <div className="audio-ruler-scroll" onClick={seekFromTimelinePointer} role="presentation"><div className="audio-ruler" style={{ width: `${Math.max(2400, audioZoom * 60)}px`, backgroundImage: `repeating-linear-gradient(90deg, transparent 0, transparent ${5 * audioZoom - 1}px, #343843 ${5 * audioZoom - 1}px, #343843 ${5 * audioZoom}px)` }}>
                 <div className="audio-playhead audio-playhead-ruler" style={{ left: `${playheadSeconds * audioZoom}px` }} />
                 {Array.from({ length: 13 }, (_, index) => <span key={index} style={{ left: `${index * 5 * audioZoom}px` }}>{index * 5}s</span>)}
               </div></div>
@@ -852,14 +874,14 @@ function App() {
                   <button className="small-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "set_track", track_id: track.track_id, gain_db: Math.min(24, track.gain_db + 1) }])}>音量 ＋</button>
                   <button className="small-button danger-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "remove_track", track_id: track.track_id }])}>刪除音軌</button>
                 </div>
-                <div className="audio-lane-scroll"><div className="audio-lane" style={{ width: `${Math.max(2400, audioZoom * 60)}px`, backgroundImage: `repeating-linear-gradient(90deg, transparent 0, transparent ${5 * audioZoom - 1}px, #292d36 ${5 * audioZoom - 1}px, #292d36 ${5 * audioZoom}px)` }}>
+                <div className="audio-lane-scroll" onClick={seekFromTimelinePointer} role="presentation"><div className="audio-lane" style={{ width: `${Math.max(2400, audioZoom * 60)}px`, backgroundImage: `repeating-linear-gradient(90deg, transparent 0, transparent ${5 * audioZoom - 1}px, #292d36 ${5 * audioZoom - 1}px, #292d36 ${5 * audioZoom}px)` }}>
                 <div className="audio-playhead" style={{ left: `${playheadSeconds * audioZoom}px` }} />
                 {track.clips.map((clip) => {
                   const waveform = audioWaveforms[clip.clip_id];
                   const sourceEnd = clip.source_out_sample ?? waveform?.total_samples ?? (clip.source_in_sample + 48000);
                   const clipSeconds = Math.max(0.5, (sourceEnd - clip.source_in_sample) / 48000);
                   const clipWidth = Math.max(120, clipSeconds * audioZoom);
-                  const clipLeft = (clip.start_frame / (timeline?.fps ?? 24)) * audioZoom;
+                  const clipLeft = (clip.start_frame / projectFps) * audioZoom;
                   return <div className="audio-clip" key={clip.clip_id}
                     style={{ left: `${clipLeft}px`, width: `${clipWidth}px` }}
                     onPointerDown={(event) => {
