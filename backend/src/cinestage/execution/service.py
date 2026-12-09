@@ -42,16 +42,44 @@ class ExecutionService:
         return provider
 
     @staticmethod
-    def _reference_ids(package: dict[str, Any]) -> tuple[str, ...]:
+    def _shot_manifests(package: dict[str, Any]) -> tuple[dict[str, Any], ...]:
+        raw = package.get("shot_control_manifests") or ()
+        if not isinstance(raw, (list, tuple)):
+            raise ExecutionRejectedError("shot_control_manifests must be a list")
+        from .control_manifest import ShotControlManifest
+        manifests = []
+        seen_shots = set()
+        for item in raw:
+            try:
+                manifest = ShotControlManifest.model_validate(item)
+            except Exception as exc:
+                raise ExecutionRejectedError(f"invalid shot control manifest: {exc}") from exc
+            if manifest.shot_id in seen_shots:
+                raise ExecutionRejectedError("shot control manifest IDs must be unique")
+            seen_shots.add(manifest.shot_id)
+            manifests.append(manifest.model_dump(mode="json"))
+        return tuple(manifests)
+
+    @classmethod
+    def _reference_ids(cls, package: dict[str, Any]) -> tuple[str, ...]:
         ids = []
         for binding in package.get("asset_bindings") or ():
             for reference_id in binding.get("reference_images") or ():
                 if not isinstance(reference_id, str) or not reference_id.strip():
                     raise ExecutionRejectedError("asset reference image IDs must be non-empty strings")
                 ids.append(reference_id)
-        if len(ids) != len(set(ids)):
+        legacy_ids = tuple(ids)
+        if len(legacy_ids) != len(set(legacy_ids)):
             raise ExecutionRejectedError("duplicate asset reference image IDs are not allowed")
-        return tuple(ids)
+        # Asset Bible ReferenceAsset.content_sha256 is the content-addressed
+        # reference ID. Repeated use across shots is valid and resolved once.
+        for manifest in cls._shot_manifests(package):
+            for reference in manifest.get("references", ()):
+                reference_id = reference.get("content_sha256")
+                if not isinstance(reference_id, str) or len(reference_id) != 64:
+                    raise ExecutionRejectedError("shot references require a content-addressed SHA-256 reference ID")
+                ids.append(reference_id)
+        return tuple(dict.fromkeys(ids))
 
     def _require_media_resolver(self, package: dict[str, Any]) -> None:
         if self._reference_ids(package) and self.media_resolver is None:
