@@ -2,7 +2,10 @@ diff --git a/celstudio/v2/audio_project.py b/celstudio/v2/audio_project.py
 new file mode 100644
 --- /dev/null
 +++ b/celstudio/v2/audio_project.py
-@@ -0,0 +1,386 @@
+new file mode 100644
+--- /dev/null
++++ b/celstudio/v2/audio_project.py
+@@ -0,0 +1,502 @@
 +"""Versioned native audio-project persistence for CelStudio v2.
 +
 +Audio is stored separately from script.json so audio edits have their own
@@ -21,8 +24,10 @@ new file mode 100644
 +import subprocess
 +import tempfile
 +import wave
++from dataclasses import replace
++import uuid
 +
-+from .audio import AudioClip, AudioTimeline, AudioTrack, _validate_timeline, mixdown
++from .audio import AudioClip, AudioTimeline, AudioTrack, _validate_timeline, frame_to_sample, mixdown
 +
 +
 +SCHEMA_VERSION = 1
@@ -88,11 +93,13 @@ new file mode 100644
 +                "pan": clip.pan,
 +                "fade_in_frames": clip.fade_in_frames,
 +                "fade_out_frames": clip.fade_out_frames,
++                "clip_id": clip.clip_id,
 +            })
 +        tracks.append({
 +            "gain_db": track.gain_db,
 +            "muted": track.muted,
 +            "clips": clips,
++            "track_id": track.track_id,
 +        })
 +    return {
 +        "schema_version": SCHEMA_VERSION,
@@ -129,11 +136,13 @@ new file mode 100644
 +                    pan=clip_data.get("pan", 0.0),
 +                    fade_in_frames=clip_data.get("fade_in_frames", 0),
 +                    fade_out_frames=clip_data.get("fade_out_frames", 0),
++                    clip_id=clip_data.get("clip_id") or uuid.uuid4().hex,
 +                ))
 +            tracks.append(AudioTrack(
 +                clips=tuple(clips),
 +                gain_db=track_data.get("gain_db", 0.0),
 +                muted=track_data.get("muted", False),
++                track_id=track_data.get("track_id") or uuid.uuid4().hex,
 +            ))
 +        timeline = AudioTimeline(
 +            fps_num=data["fps_num"],
@@ -212,6 +221,116 @@ new file mode 100644
 +            os.unlink(temporary)
 +
 +    return StoredAudioProject(timeline=timeline, revision=current + 1)
++
++
++
++def edit_project(root: str | Path, operations: list[dict], expected_revision: int) -> StoredAudioProject:
++    """Apply validated, ID-addressed native audio timeline edits atomically."""
++    if not isinstance(operations, list) or not 1 <= len(operations) <= 200:
++        raise AudioProjectError("audio edit operations must contain 1 to 200 operations")
++    stored = load_project(root)
++    if expected_revision != stored.revision:
++        raise AudioProjectError(
++            f"audio project revision conflict: expected {expected_revision}, current {stored.revision}"
++        )
++    timeline = stored.timeline
++    tracks = list(timeline.tracks)
++
++    def find_track(track_id):
++        for index, track in enumerate(tracks):
++            if track.track_id == track_id:
++                return index, track
++        raise AudioProjectError(f"audio track not found: {track_id}")
++
++    def find_clip(track_id, clip_id):
++        track_index, track = find_track(track_id)
++        for clip_index, clip in enumerate(track.clips):
++            if clip.clip_id == clip_id:
++                return track_index, track, clip_index, clip
++        raise AudioProjectError(f"audio clip not found: {clip_id}")
++
++    for operation in operations:
++        if not isinstance(operation, dict):
++            raise AudioProjectError("each audio edit operation must be an object")
++        kind = operation.get("type")
++        try:
++            if kind == "add_track":
++                tracks.append(AudioTrack(
++                    gain_db=operation.get("gain_db", 0.0),
++                    muted=operation.get("muted", False),
++                    track_id=operation.get("track_id") or uuid.uuid4().hex,
++                ))
++            elif kind == "remove_track":
++                index, _ = find_track(operation["track_id"])
++                tracks.pop(index)
++            elif kind == "set_track":
++                index, track = find_track(operation["track_id"])
++                tracks[index] = replace(track,
++                    gain_db=operation.get("gain_db", track.gain_db),
++                    muted=operation.get("muted", track.muted))
++            elif kind == "add_clip":
++                index, track = find_track(operation["track_id"])
++                media = _media_path(Path(root).expanduser().resolve(), operation["path"])
++                clip = AudioClip(
++                    path=media, start_frame=operation["start_frame"],
++                    source_in_sample=operation.get("source_in_sample", 0),
++                    source_out_sample=operation.get("source_out_sample"),
++                    gain_db=operation.get("gain_db", 0.0), pan=operation.get("pan", 0.0),
++                    fade_in_frames=operation.get("fade_in_frames", 0),
++                    fade_out_frames=operation.get("fade_out_frames", 0),
++                    clip_id=operation.get("clip_id") or uuid.uuid4().hex)
++                tracks[index] = replace(track, clips=track.clips + (clip,))
++            elif kind in {"remove_clip", "move_clip", "trim_clip", "set_clip"}:
++                index, track, clip_index, clip = find_clip(operation["track_id"], operation["clip_id"])
++                clips = list(track.clips)
++                if kind == "remove_clip":
++                    clips.pop(clip_index)
++                elif kind == "move_clip":
++                    clips[clip_index] = replace(clip, start_frame=operation["start_frame"])
++                elif kind == "trim_clip":
++                    clips[clip_index] = replace(
++                        clip, start_frame=operation.get("start_frame", clip.start_frame),
++                        source_in_sample=operation.get("source_in_sample", clip.source_in_sample),
++                        source_out_sample=operation.get("source_out_sample", clip.source_out_sample))
++                else:
++                    allowed = {"gain_db", "pan", "fade_in_frames", "fade_out_frames", "start_frame",
++                               "source_in_sample", "source_out_sample"}
++                    clips[clip_index] = replace(clip, **{
++                        key: value for key, value in operation.items() if key in allowed})
++                tracks[index] = replace(track, clips=tuple(clips))
++            elif kind == "split_clip":
++                index, track, clip_index, clip = find_clip(operation["track_id"], operation["clip_id"])
++                split_frame = operation["at_frame"]
++                if isinstance(split_frame, bool) or not isinstance(split_frame, int):
++                    raise AudioProjectError("split frame must be an integer")
++                split_samples = frame_to_sample(
++                    split_frame - clip.start_frame, timeline.fps_num, timeline.fps_den, timeline.sample_rate)
++                source_out = clip.source_out_sample
++                if source_out is None:
++                    media = _media_path(Path(root).expanduser().resolve(), str(clip.path))
++                    with wave.open(str(media), "rb") as reader:
++                        source_out = reader.getnframes()
++                split_sample = clip.source_in_sample + split_samples
++                if split_samples <= 0 or split_sample >= source_out:
++                    raise AudioProjectError("split point must be inside the clip")
++                left = replace(clip, source_out_sample=split_sample, fade_out_frames=0)
++                right = replace(clip, start_frame=split_frame, source_in_sample=split_sample,
++                                fade_in_frames=0, clip_id=uuid.uuid4().hex)
++                clips = list(track.clips)
++                clips[clip_index:clip_index + 1] = [left, right]
++                tracks[index] = replace(track, clips=tuple(clips))
++            else:
++                raise AudioProjectError(f"unsupported audio edit operation: {kind}")
++        except KeyError as exc:
++            raise AudioProjectError(f"missing field for {kind} operation: {exc.args[0]}") from exc
++        except (TypeError, ValueError) as exc:
++            if isinstance(exc, AudioProjectError):
++                raise
++            raise AudioProjectError(f"invalid {kind} operation: {exc}") from exc
++
++    updated = replace(timeline, tracks=tuple(tracks))
++    _validate_timeline(updated, 0)
++    return save_project(root, updated, expected_revision=expected_revision)
 +
 +
 +def import_media(
