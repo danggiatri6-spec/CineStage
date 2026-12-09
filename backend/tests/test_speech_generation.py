@@ -90,3 +90,36 @@ def test_generation_requires_matching_character_and_voice_profile():
     with pytest.raises(Exception, match="different voice profile"):
         asyncio.run(generate_dialogue_take(provider, line.model_copy(update={"voice_profile_id": "other"}), voice, idempotency_key="request-123"))
     assert provider.calls == 0
+
+
+
+def test_generation_rejects_undeclared_output_sample_rate():
+    line, voice = setup_request()
+    wrong_take = SpeechTake(
+        take_id='take-rate', line_id='line-1', media_uri='asset://speech/take-rate.wav',
+        content_sha256='e' * 64, duration_samples=48000, sample_rate=44100, channels=1,
+        provider_id='fake-tts', voice_profile_revision=3,
+    )
+    provider = FakeSpeechProvider(take_override=wrong_take)
+    with pytest.raises(SpeechProviderResultError, match="sample_rate"):
+        asyncio.run(generate_dialogue_take(provider, line, voice, idempotency_key="request-123"))
+
+
+def test_generation_rejects_unsafe_media_uri():
+    line, voice = setup_request()
+    unsafe_take = SpeechTake(
+        take_id='take-uri', line_id='line-1', media_uri='file:///etc/passwd',
+        content_sha256='f' * 64, duration_samples=48000, sample_rate=48000, channels=1,
+        provider_id='fake-tts', voice_profile_revision=3,
+    )
+    provider = FakeSpeechProvider(take_override=unsafe_take)
+    with pytest.raises(SpeechProviderResultError, match="HTTPS or an asset URI"):
+        asyncio.run(generate_dialogue_take(provider, line, voice, idempotency_key="request-123"))
+
+
+def test_generation_rejects_locale_mismatch_before_provider_call():
+    line, voice = setup_request()
+    provider = FakeSpeechProvider()
+    with pytest.raises(Exception, match="locale does not match"):
+        asyncio.run(generate_dialogue_take(provider, line, voice.model_copy(update={"locale": "en-US"}), idempotency_key="request-123"))
+    assert provider.calls == 0
