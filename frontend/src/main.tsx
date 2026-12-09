@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 
@@ -56,6 +56,9 @@ function App() {
   const [selectedAudioTrack, setSelectedAudioTrack] = useState("");
   const [audioBusy, setAudioBusy] = useState(false);
   const [audioWaveforms, setAudioWaveforms] = useState<Record<string, AudioWaveform>>({});
+  const [audioZoom, setAudioZoom] = useState(80);
+  const [audioHistoryBusy, setAudioHistoryBusy] = useState(false);
+  const audioDragRef = useRef<{ trackId: string; clipId: string; startX: number; startFrame: number } | null>(null);
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [selectedShot, setSelectedShot] = useState("");
   const [previewTime, setPreviewTime] = useState("0");
@@ -311,6 +314,39 @@ function App() {
     } finally {
       setAudioBusy(false);
     }
+  };
+
+  const restoreAudioHistory = async (direction: "undo" | "redo") => {
+    if (!audioProject) return;
+    setAudioHistoryBusy(true);
+    setError("");
+    try {
+      const response = await request(`${audioEndpoint()}/history/${direction}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expected_revision: audioProject.revision }),
+      });
+      const saved = await response.json() as { audio_project: AudioProject; revision: number };
+      setAudioProject({ ...saved.audio_project, revision: saved.revision });
+    } catch (err) {
+      setError(err instanceof Error && err.message.includes("HTTP 409")
+        ? "沒有可用的歷史記錄，或工程已被其他操作修改。"
+        : err instanceof Error ? err.message : "音訊歷史操作失敗");
+    } finally {
+      setAudioHistoryBusy(false);
+    }
+  };
+
+  const finishAudioDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = audioDragRef.current;
+    audioDragRef.current = null;
+    if (!drag) return;
+    const deltaFrames = Math.round(((event.clientX - drag.startX) / audioZoom) * (timeline?.fps ?? 24));
+    if (Math.abs(deltaFrames) < 1) return;
+    void applyAudioOperations([{
+      type: "move_clip", track_id: drag.trackId, clip_id: drag.clipId,
+      start_frame: Math.max(0, drag.startFrame + deltaFrames),
+    }]);
   };
 
   const uploadAudioMedia = async () => {
@@ -755,11 +791,17 @@ function App() {
               <label className="audio-file-field">匯入音訊素材<input id="audio-media-file" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg" onChange={(event) => setAudioFile(event.target.files?.[0] ?? null)} /></label>
               <button className="small-button" onClick={() => void uploadAudioMedia()} disabled={audioBusy || !audioFile}>{audioBusy ? "處理中…" : "匯入素材"}</button>
               <button className="small-button" onClick={() => void addAudioTrack()} disabled={audioBusy || !audioProject}>＋ 新增音軌</button>
+              <button className="small-button" onClick={() => void restoreAudioHistory("undo")} disabled={!audioProject || audioBusy || audioHistoryBusy}>↶ 撤銷</button>
+              <button className="small-button" onClick={() => void restoreAudioHistory("redo")} disabled={!audioProject || audioBusy || audioHistoryBusy}>↷ 重做</button>
+              <label>時間軸縮放<input type="range" min="40" max="180" step="10" value={audioZoom} onChange={(event) => setAudioZoom(Number(event.target.value))} /></label>
               <label>素材位置（幀）<input type="number" min="0" value={audioStartFrame} onChange={(event) => setAudioStartFrame(event.target.value)} /></label>
               <button className="primary-button" onClick={() => void addAudioClip()} disabled={audioBusy || !audioMediaPath || !selectedAudioTrack}>加入所選音軌</button>
             </div>
             {audioMediaPath && <div className="audio-imported">已匯入：<code>{audioMediaPath}</code></div>}
             {audioProject?.tracks.length ? <div className="audio-track-list">
+              <div className="audio-ruler-scroll"><div className="audio-ruler" style={{ width: `${Math.max(2400, audioZoom * 60)}px` }}>
+                {Array.from({ length: 13 }, (_, index) => <span key={index} style={{ left: `${index * 5 * audioZoom}px` }}>{index * 5}s</span>)}
+              </div></div>
               {audioProject.tracks.map((track, trackIndex) => <article className="audio-track" key={track.track_id}>
                 <div className="audio-track-head">
                   <button className={selectedAudioTrack === track.track_id ? "audio-track-select active" : "audio-track-select"} onClick={() => setSelectedAudioTrack(track.track_id)}>A{String(trackIndex + 1).padStart(2, "0")} · {track.track_id.slice(0, 8)}</button>
@@ -770,9 +812,22 @@ function App() {
                   <button className="small-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "set_track", track_id: track.track_id, gain_db: Math.min(24, track.gain_db + 1) }])}>音量 ＋</button>
                   <button className="small-button danger-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "remove_track", track_id: track.track_id }])}>刪除音軌</button>
                 </div>
+                <div className="audio-lane-scroll"><div className="audio-lane" style={{ width: `${Math.max(2400, audioZoom * 60)}px` }}>
                 {track.clips.map((clip) => {
                   const waveform = audioWaveforms[clip.clip_id];
-                  return <div className="audio-clip" key={clip.clip_id}>
+                  const sourceEnd = clip.source_out_sample ?? waveform?.total_samples ?? (clip.source_in_sample + 48000);
+                  const clipSeconds = Math.max(0.5, (sourceEnd - clip.source_in_sample) / 48000);
+                  const clipWidth = Math.max(120, clipSeconds * audioZoom);
+                  const clipLeft = (clip.start_frame / (timeline?.fps ?? 24)) * audioZoom;
+                  return <div className="audio-clip" key={clip.clip_id}
+                    style={{ left: `${clipLeft}px`, width: `${clipWidth}px` }}
+                    onPointerDown={(event) => {
+                      if ((event.target as HTMLElement).closest("button")) return;
+                      audioDragRef.current = { trackId: track.track_id, clipId: clip.clip_id, startX: event.clientX, startFrame: clip.start_frame };
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                    }}
+                    onPointerUp={finishAudioDrag}
+                    onPointerCancel={() => { audioDragRef.current = null; }}>
                     <div className="audio-clip-meta"><strong>{clip.path.split("/").pop()}</strong><span>{clip.start_frame} f · {clip.gain_db.toFixed(1)} dB · Pan {clip.pan.toFixed(2)}</span></div>
                     <div className="audio-waveform" aria-label="音訊波形">
                       {waveform?.peaks.map((peak, index) => {
@@ -797,6 +852,7 @@ function App() {
                   </div>;
                 })}
                 {!track.clips.length && <div className="audio-empty">選取此音軌後，匯入素材並加入片段。</div>}
+                </div></div>
               </article>)}
             </div> : <div className="audio-empty">尚無音軌。先新增音軌，再匯入音訊並加入時間軸。所有編輯均儲存到 CelStudio 原生 Episode AudioProject。</div>}
           </section>
