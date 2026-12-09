@@ -1,6 +1,6 @@
 # 41 · CelStudio Native Audio Engine
 
-**Status:** Architecture decision / implementation specification  
+**Status:** Architecture decision / phased implementation in progress  
 **Foundation:** Pinned CelStudio runtime `scorpile/CartoonAI@ebda4deae5753768e5b42136981799b6fcdbf466`  
 **Product rule:** CelStudio must remain capable of producing a complete animation film without any AI service.
 
@@ -11,6 +11,15 @@ CelStudio's deterministic animation pipeline remains the primary picture-product
 `script.json → native compile → Stage/Puppet/Animation render → image sequence/video`
 
 The audio system extends this pipeline. It does not replace the renderer and does not make AI a runtime dependency.
+
+## 1.1 Implemented native foundation (current branch)
+
+The first native implementation slices are being maintained as ordered patches against the pinned upstream source:
+- `celstudio/v2/audio.py`: deterministic PCM16 WAV timeline mixdown, rational frame-to-sample conversion (nearest sample, exact ties round up), clip/track gain, pan, mute, fades and saturating output.
+- `celstudio/v2/audio_project.py`: versioned `audio.json` persistence, independent optimistic revision counter, previous-version backup, project-relative media references and path-traversal/symlink escape checks.
+- CineStage-owned regression tests exercise the native modules when the pinned CelStudio runtime is present; backend-only test runs skip these optional runtime tests.
+
+This is a foundation, not completion of P0. Current limits: PCM16 WAV only, source sample rate must already match the project rate, mono/stereo only, no resampler/prober, no waveform cache, no bus/automation system, and no FFmpeg mux/export integration yet.
 
 The first audio milestone is not "AI voice generation". It is a deterministic, editable, frame-aligned native audio timeline that can use:
 - user-recorded/imported audio;
