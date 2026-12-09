@@ -729,11 +729,11 @@ function App() {
       setIsPlaying(false);
       return;
     }
-    if (!audioProject || !timeline) return;
+    if (!audioProject) return;
     const context = audioContextRef.current ?? new AudioContext();
     audioContextRef.current = context;
     await context.resume();
-    const duration = Math.max(0, Number(timeline.duration ?? shots.reduce((sum, shot) => sum + Math.max(0, Number(shot.duration ?? 0)), 0)));
+    const duration = audioDurationSeconds();
     const offset = Math.max(0, Math.min(duration, playheadSeconds));
     if (offset >= duration) { setPlayheadSeconds(0); return; }
 
@@ -903,8 +903,8 @@ function App() {
   }, [audioProject, seriesId, episodeId, token]);
 
   useEffect(() => {
-    if (!isPlaying || !timeline) return;
-    const duration = Math.max(0, Number(timeline.duration ?? timeline.shots?.reduce((sum, shot) => sum + Math.max(0, Number(shot.duration ?? 0)), 0) ?? 0));
+    if (!isPlaying) return;
+    const duration = audioDurationSeconds();
     let frameRequest = 0;
     const tick = () => {
       const context = audioContextRef.current;
@@ -922,14 +922,29 @@ function App() {
     };
     frameRequest = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(frameRequest);
-  }, [isPlaying, timeline?.duration]);
+  }, [isPlaying, timeline?.duration, audioProject, audioWaveforms]);
 
   const shots = timeline?.shots ?? [];
+  const audioDurationSeconds = () => {
+    const timelineDuration = Math.max(
+      0,
+      Number(timeline?.duration ?? shots.reduce((sum, shot) => sum + Math.max(0, Number(shot.duration ?? 0)), 0)),
+    );
+    if (!audioProject) return timelineDuration;
+    const audioDuration = audioProject.tracks.flatMap((track) => track.clips).reduce((latest, clip) => {
+      const sourceEnd = clip.source_out_sample ?? audioWaveforms[clip.clip_id]?.total_samples;
+      if (sourceEnd === undefined || audioProject.sample_rate <= 0) return latest;
+      const clipEnd = clip.start_frame / projectFps +
+        Math.max(0, sourceEnd - clip.source_in_sample) / audioProject.sample_rate;
+      return Math.max(latest, clipEnd);
+    }, 0);
+    return Math.max(timelineDuration, audioDuration);
+  };
   const projectFps = audioProject && audioProject.fps_num > 0 && audioProject.fps_den > 0
     ? audioProject.fps_num / audioProject.fps_den
     : timeline?.fps ?? 24;
   const seekPlayhead = (seconds: number) => {
-    const duration = Math.max(0, Number(timeline?.duration ?? shots.reduce((sum, shot) => sum + Math.max(0, Number(shot.duration ?? 0)), 0)));
+    const duration = audioDurationSeconds();
     stopScheduledAudio();
     audioClockRef.current = null;
     setIsPlaying(false);
@@ -1367,8 +1382,8 @@ function App() {
                 audioClockRef.current = null;
                 setIsPlaying(false);
                 setError(err instanceof Error ? err.message : "音訊播放失敗");
-              }); }} disabled={!timeline || !shots.length || !audioProject}>{isPlaying ? "暫停" : "播放"}</button>
-              <label>播放頭（秒）<input type="number" min="0" max={timeline?.duration ?? 0} step="0.01" value={playheadSeconds.toFixed(2)} onChange={(event) => seekPlayhead(Number(event.target.value) || 0)} /></label>
+              }); }} disabled={!audioProject || !audioProject.tracks.some((track) => !track.muted && track.clips.length > 0)}>{isPlaying ? "暫停" : "播放"}</button>
+              <label>播放頭（秒）<input type="number" min="0" max={audioDurationSeconds()} step="0.01" value={playheadSeconds.toFixed(2)} onChange={(event) => seekPlayhead(Number(event.target.value) || 0)} /></label>
               <span className="subtle">播放頭 {playbackPosition.shotId || "—"} · {playbackPosition.localTime.toFixed(2)}s</span>
               <label className="audio-file-field">匯入音訊素材<input id="audio-media-file" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg" onChange={(event) => setAudioFile(event.target.files?.[0] ?? null)} /></label>
               <button className="small-button" onClick={() => void uploadAudioMedia()} disabled={audioBusy || !audioFile}>{audioBusy ? "處理中…" : "匯入素材"}</button>
