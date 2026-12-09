@@ -24,8 +24,8 @@ class ReferenceAsset(ControlModel):
 
     @model_validator(mode="after")
     def require_character_actor_binding(self):
-        if self.role == "character" and not (self.actor_id and self.actor_id.strip()):
-            raise ValueError("character references must identify their actor_id")
+        if self.role in {"character", "wardrobe"} and not (self.actor_id and self.actor_id.strip()):
+            raise ValueError(f"{self.role} references must identify their actor_id")
         return self
 
 
