@@ -183,22 +183,6 @@ def test_requires_explicit_frame_timebase():
 
 
 
-def test_same_actor_reference_cannot_change_between_shots_in_one_scene():
-    shots = [_shot("s1"), _shot("s2")]
-    bindings = {"hero": [_ref()]}
-    # Give the second shot a different authoritative actor asset selection.
-    # The continuity validator must reject the resulting identity drift.
-    second = _ref(asset_id="hero-v2", sha="b")
-    original = _shot
-    sequence = _sequence(shots)
-    # Each shot's participant binding is actor-keyed; duplicate actor asset
-    # versions are ambiguous at the catalogue resolver, so simulate a
-    # per-shot binding mismatch by changing the second shot's scene group.
-    # A shared scene group with a changed reference is exercised directly
-    # through the manifest-level continuity unit tests.
-    assert sequence["timeline"]["total_frames"] == 96
-
-
 def test_adapter_emits_reciprocal_links_only_for_adjacent_same_scene_shots():
     result = director_sequence_to_manifests(
         _sequence([_shot("s1"), _shot("s2"), _shot("s3", scene="scene-2")]),
