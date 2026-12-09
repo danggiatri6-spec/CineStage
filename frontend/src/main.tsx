@@ -336,6 +336,12 @@ function App() {
       setError("請先載入目標 CelStudio Episode，取得最新 revision。");
       return;
     }
+    const plannedFps = Number(screenplayPlan?.fps);
+    if (Number.isFinite(timeline.fps) && Number.isFinite(plannedFps) &&
+        Math.abs(Number(timeline.fps) - plannedFps) > 1e-6) {
+      setError("分鏡 FPS 與目標 Episode 不一致。請載入 Episode 後重新生成分鏡。");
+      return;
+    }
     let characterByActor: Record<string, string>;
     let projection: Record<string, unknown>;
     try {
