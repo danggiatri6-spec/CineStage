@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import wave
 
 import pytest
 
@@ -271,3 +272,55 @@ def test_pinned_upstream_episode_library_inheritance_and_local_override(real_cel
     assert [ref["id"] for ref in stripped["references"]] == ["ref-local"]
     assert "fps" not in stripped and "width" not in stripped and "height" not in stripped
     assert "style" not in stripped
+
+
+
+def test_native_episode_audio_project_round_trip_and_revision_guard(tmp_path, real_celstudio_project):
+    from celstudio.v2 import project
+    from cinestage.celstudio.native import NativeCelStudioAdapter
+
+    series_root = project.create_series(tmp_path, "audio-series", "Audio Series")
+    adapter = NativeCelStudioAdapter(project)
+    adapter.create_episode(series_root, "episode-01", "Audio Episode")
+
+    empty = adapter.load_episode_audio(series_root, "episode-01")
+    assert empty["revision"] == 0
+    assert empty["audio_project"]["schema_version"] == 1
+    assert empty["audio_project"]["fps_num"] == 24
+
+    episode_root = series_root / "episodes" / "episode-01"
+    media_dir = episode_root / "audio"
+    media_dir.mkdir()
+    media = media_dir / "dialogue.wav"
+    with wave.open(str(media), "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(48000)
+        writer.writeframes((1000).to_bytes(2, "little", signed=True) * 480)
+
+    audio_data = {
+        "schema_version": 1,
+        "fps_num": 24,
+        "fps_den": 1,
+        "sample_rate": 48000,
+        "channels": 2,
+        "tracks": [{
+            "gain_db": 0,
+            "muted": False,
+            "clips": [{"path": "audio/dialogue.wav", "start_frame": 12}],
+        }],
+    }
+    saved = adapter.save_episode_audio(
+        series_root, "episode-01", audio_data, expected_revision=0
+    )
+    assert saved["revision"] == 1
+    assert saved["audio_project"]["tracks"][0]["clips"][0]["path"] == "audio/dialogue.wav"
+
+    loaded = adapter.load_episode_audio(series_root, "episode-01")
+    assert loaded["revision"] == 1
+    assert loaded["audio_project"]["tracks"][0]["clips"][0]["start_frame"] == 12
+
+    with pytest.raises(ValueError, match="revision conflict"):
+        adapter.save_episode_audio(
+            series_root, "episode-01", audio_data, expected_revision=0
+        )
