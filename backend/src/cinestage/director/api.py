@@ -1,5 +1,6 @@
 """HTTP boundary for Director Core, CelStudio, and project assets."""
 from __future__ import annotations
+import os
 from pathlib import Path
 from typing import Mapping
 from fastapi import FastAPI, HTTPException
@@ -8,6 +9,7 @@ from pydantic import BaseModel, ConfigDict
 from .compiler_models import AssetSnapshot, CompilationRequest, DirectorExecutionPlan, ProviderCapabilities
 from .models import DirectorIntent
 from .screenplay_planner import ScreenplayPlanningError, plan_screenplay
+from .screenplay_text import ScreenplayTextParseError, parse_screenplay_text
 from .scene_coverage import SceneCoverageError, build_scene_coverage
 from .plan_compiler import DirectorPlanCompilationError, compile_director_plan
 from .validation import validate_director_intent
@@ -18,6 +20,12 @@ from cinestage.assets.media import AssetMediaStore
 from cinestage.assets.repository import AssetBibleRepository
 from cinestage.celstudio.manifest_repository import CelStudioAssetManifestRepository
 from cinestage.execution.providers import ProviderRegistry
+
+
+class ParseScreenplayTextRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str
+    screenplay_id: str = "imported-screenplay"
 
 
 class PlanScreenplayRequest(BaseModel):
@@ -141,6 +149,13 @@ def create_app() -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok", "service": "cinestage-director-core"}
 
+    @app.post("/api/v1/director/parse-screenplay-text")
+    def parse_screenplay_text_endpoint(payload: ParseScreenplayTextRequest) -> dict:
+        try:
+            return parse_screenplay_text(payload.text, screenplay_id=payload.screenplay_id)
+        except ScreenplayTextParseError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     @app.post("/api/v1/director/plan-screenplay")
     def plan_screenplay_endpoint(payload: PlanScreenplayRequest) -> dict:
         try:
@@ -180,10 +195,58 @@ def create_app() -> FastAPI:
     return app
 
 
+def configure_local_desktop_runtime(app: FastAPI, *, environ=None, adapter=None) -> bool:
+    """Opt in to one trusted, loopback-only local CelStudio Series workspace.
+
+    No local identity is created unless all three environment variables are
+    explicitly present. The default API remains fail-closed.
+    """
+    env = os.environ if environ is None else environ
+    series_id = env.get("CINESTAGE_LOCAL_SERIES_ID")
+    series_root = env.get("CINESTAGE_LOCAL_SERIES_ROOT")
+    access_token = env.get("CINESTAGE_LOCAL_ACCESS_TOKEN")
+    supplied = (series_id, series_root, access_token)
+    if not any(supplied):
+        return False
+    if not all(isinstance(value, str) and value.strip() for value in supplied):
+        raise RuntimeError(
+            "Local desktop mode requires CINESTAGE_LOCAL_SERIES_ID, "
+            "CINESTAGE_LOCAL_SERIES_ROOT, and CINESTAGE_LOCAL_ACCESS_TOKEN together"
+        )
+    if len(access_token) < 32:
+        raise RuntimeError("CINESTAGE_LOCAL_ACCESS_TOKEN must contain at least 32 characters")
+
+    from cinestage.execution.local_auth import LocalDesktopBearerAuthenticator
+    from cinestage.assets.media import LocalAssetMediaStore
+    from cinestage.assets.repository import LocalJsonAssetBibleRepository
+    from cinestage.celstudio.manifest_repository import LocalJsonCelStudioAssetManifestRepository
+
+    root = Path(series_root).expanduser().resolve()
+    configure_celstudio_series(app, {series_id: root}, adapter=adapter)
+    local_data_root = root / ".cinestage"
+    configure_asset_services(
+        app,
+        repository=LocalJsonAssetBibleRepository(local_data_root / "asset-bibles"),
+        media_store=LocalAssetMediaStore(local_data_root / "asset-media"),
+        celstudio_manifest_repository=LocalJsonCelStudioAssetManifestRepository(
+            local_data_root / "asset-manifests"
+        ),
+    )
+    app.state.execution_authenticator = LocalDesktopBearerAuthenticator(
+        token=access_token, project_id=series_id
+    )
+    return True
+
+
 app = create_app()
+configure_local_desktop_runtime(app)
 
 
 def run() -> None:
-    """Run the local development API server."""
+    """Run the local API server on loopback only."""
     import uvicorn
-    uvicorn.run("cinestage.director.api:app", host="127.0.0.1", port=8000, reload=False)
+    uvicorn.run(app, host="127.0.0.1", port=8000, reload=False)
+
+
+if __name__ == "__main__":
+    run()

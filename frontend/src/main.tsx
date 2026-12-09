@@ -47,6 +47,10 @@ type GenerationSnapshot = { snapshot: { snapshot_id: string; assets: Array<{ ent
 function App() {
   const [seriesId, setSeriesId] = useState("");
   const [episodeId, setEpisodeId] = useState("");
+  const [episodeTitle, setEpisodeTitle] = useState("Episode 01");
+  const [episodeList, setEpisodeList] = useState<Array<{ id: string; title?: string }>>([]);
+  const [loadingEpisodes, setLoadingEpisodes] = useState(false);
+  const [creatingEpisode, setCreatingEpisode] = useState(false);
   const [token, setToken] = useState("");
   const [timeline, setTimeline] = useState<Timeline | null>(null);
   const [audioProject, setAudioProject] = useState<AudioProject | null>(null);
@@ -98,6 +102,31 @@ function App() {
   const [uploadView, setUploadView] = useState("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadingReference, setUploadingReference] = useState(false);
+
+  const [screenplayTextDraft, setScreenplayTextDraft] = useState("INT. 客廳 - 夜\n主角：你真的要走嗎？\n朋友：我們沒有時間了。\n主角拿起背包，走向門口。");
+  const [screenplayDraft, setScreenplayDraft] = useState(JSON.stringify({
+    screenplay_id: "demo-short",
+    scenes: [{
+      scene_id: "scene-01",
+      summary: "室內，主角與朋友交談",
+      set_id: "living-room",
+      characters: ["hero", "friend"],
+      beats: [
+        { type: "dialogue", speaker: "hero", text: "我們必須在天亮之前離開。", emotion: "urgent" },
+        { type: "dialogue", speaker: "friend", text: "我已經準備好了。" },
+        { type: "action", actor_id: "hero", text: "拿起桌上的背包，走向門口。", duration_seconds: 3 }
+      ]
+    }]
+  }, null, 2));
+  const [screenplayPlan, setScreenplayPlan] = useState<Record<string, unknown> | null>(null);
+  const [planningScreenplay, setPlanningScreenplay] = useState(false);
+  const [exportingEpisode, setExportingEpisode] = useState(false);
+  const [exportStatus, setExportStatus] = useState("");
+  const [approvedCoverageShotIds, setApprovedCoverageShotIds] = useState<string[]>([]);
+  const [celstudioSetName, setCelstudioSetName] = useState("");
+  const [characterMappingDraft, setCharacterMappingDraft] = useState("{}");
+  const [projectionDraft, setProjectionDraft] = useState("{}");
+  const [importingDirectorSequence, setImportingDirectorSequence] = useState(false);
 
   useEffect(() => () => {
     for (const source of audioSourcesRef.current) {
@@ -275,6 +304,160 @@ function App() {
     }
   };
 
+
+  const parseScreenplayTextDraft = async () => {
+    setPlanningScreenplay(true);
+    setScreenplayPlan(null);
+    setApprovedCoverageShotIds([]);
+    setError("");
+    try {
+      const response = await request("/api/v1/director/parse-screenplay-text", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: screenplayTextDraft, screenplay_id: "creator-import" }),
+      });
+      const parsed = await response.json() as Record<string, unknown>;
+      setScreenplayDraft(JSON.stringify(parsed, null, 2));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "劇本文本解析失敗");
+    } finally {
+      setPlanningScreenplay(false);
+    }
+  };
+
+
+  const generateScreenplayPlan = async () => {
+    let screenplay: unknown;
+    try {
+      screenplay = JSON.parse(screenplayDraft);
+    } catch {
+      setError("劇本 JSON 格式錯誤，請修正後再試。");
+      return;
+    }
+    setPlanningScreenplay(true);
+    setApprovedCoverageShotIds([]);
+    setError("");
+    try {
+      const response = await request("/api/v1/director/plan-screenplay-coverage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ screenplay, fps: timeline?.fps ?? 24 }),
+      });
+      setScreenplayPlan(await response.json() as Record<string, unknown>);
+    } catch (err) {
+      setScreenplayPlan(null);
+      setError(err instanceof Error ? err.message : "分鏡規劃失敗");
+    } finally {
+      setPlanningScreenplay(false);
+    }
+  };
+
+
+  const importApprovedDirectorSequence = async () => {
+    const shots = (screenplayPlan?.shots as Array<Record<string, unknown>> | undefined) ?? [];
+    const selected = shots.filter((shot) => approvedCoverageShotIds.includes(String(shot.shot_id)));
+    if (!selected.length) {
+      setError("請先明確勾選至少一個要匯入的鏡頭。");
+      return;
+    }
+    if (!timeline || !connected) {
+      setError("請先載入目標 CelStudio Episode，取得最新 revision。");
+      return;
+    }
+    const plannedFps = Number(screenplayPlan?.fps);
+    if (Number.isFinite(timeline.fps) && Number.isFinite(plannedFps) &&
+        Math.abs(Number(timeline.fps) - plannedFps) > 1e-6) {
+      setError("分鏡 FPS 與目標 Episode 不一致。請載入 Episode 後重新生成分鏡。");
+      return;
+    }
+    let characterByActor: Record<string, string>;
+    let projection: Record<string, unknown>;
+    try {
+      characterByActor = JSON.parse(characterMappingDraft) as Record<string, string>;
+      projection = JSON.parse(projectionDraft) as Record<string, unknown>;
+    } catch {
+      setError("角色映射或 2D 投影 JSON 格式錯誤。");
+      return;
+    }
+    if (!celstudioSetName.trim()) {
+      setError("請填入目標 Episode 中已存在的 CelStudio Set 名稱。");
+      return;
+    }
+    const requiredActors = [...new Set(selected.flatMap((shot) => {
+      const plan = shot.director_plan as Record<string, unknown> | undefined;
+      return ((plan?.participants as Array<Record<string, unknown>> | undefined) ?? [])
+        .map((participant) => String(participant.actor_id ?? ""));
+    }).filter(Boolean))];
+    const missingActors = requiredActors.filter((actor) =>
+      typeof characterByActor[actor] !== "string" || !characterByActor[actor].trim()
+    );
+    if (missingActors.length) {
+      setError("缺少明確的 CelStudio 角色映射：" + missingActors.join(", "));
+      return;
+    }
+    const numericProjection = ["pixels_per_meter", "origin_x", "ground_y"];
+    if (numericProjection.some((key) => typeof projection[key] !== "number" || !Number.isFinite(projection[key]))) {
+      setError("投影必須明確提供有效數值：pixels_per_meter、origin_x、ground_y。");
+      return;
+    }
+    if (!["x", "z"].includes(String(projection.screen_right_axis)) ||
+        !["x", "z"].includes(String(projection.depth_axis)) ||
+        projection.screen_right_axis === projection.depth_axis) {
+      setError("screen_right_axis 和 depth_axis 必須分別指定 x、z，且不能相同。");
+      return;
+    }
+    setImportingDirectorSequence(true);
+    setError("");
+    try {
+      await request(
+        `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}/episodes/${encodeURIComponent(episodeId.trim())}/director-sequence-import`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            director_plans: selected.map((shot) => shot.director_plan),
+            approved_shot_ids: selected.map((shot) => String(shot.shot_id)),
+            set_name: celstudioSetName.trim(),
+            character_by_actor: characterByActor,
+            projection,
+            expected_revision: timeline.revision ?? 0,
+          }),
+        },
+      );
+      setApprovedCoverageShotIds([]);
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Director 序列匯入失敗");
+    } finally {
+      setImportingDirectorSequence(false);
+    }
+  };
+
+  const loadEpisodeList = async () => {
+    if (!seriesId.trim()) {
+      setError("請先輸入 Series ID。");
+      return;
+    }
+    setLoadingEpisodes(true);
+    setError("");
+    try {
+      const response = await request(
+        `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}/episodes`,
+      );
+      const payload = await response.json() as { episodes: Array<{ id: string; title?: string }> };
+      const episodes = Array.isArray(payload.episodes) ? payload.episodes : [];
+      setEpisodeList(episodes);
+      if (episodeId.trim() && episodes.some((item) => item.id === episodeId.trim())) {
+        return;
+      }
+      if (episodes.length === 1) setEpisodeId(episodes[0].id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Episode 清單載入失敗");
+    } finally {
+      setLoadingEpisodes(false);
+    }
+  };
+
   const loadWorkspace = async () => {
     if (!seriesId.trim() || !episodeId.trim()) {
       setError("請輸入 Series ID 和 Episode ID。");
@@ -311,6 +494,65 @@ function App() {
       setError(err instanceof Error ? err.message : "載入失敗");
     } finally {
       setBusy(false);
+    }
+  };
+
+
+  const exportEpisodeMp4 = async () => {
+    if (!connected || !timeline || !shots.length) {
+      setError("請先載入包含鏡頭的 Episode，再執行 MP4 匯出。");
+      return;
+    }
+    setExportingEpisode(true);
+    setExportStatus("");
+    setError("");
+    try {
+      const endpoint = `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}/episodes/${encodeURIComponent(episodeId.trim())}/export?include_audio=true`;
+      const response = await request(endpoint, { method: "POST" });
+      const blob = await response.blob();
+      if (!blob.size) throw new Error("匯出結果為空檔案");
+      const disposition = response.headers.get("Content-Disposition") ?? "";
+      const filename = /filename="?([^";]+)"?/i.exec(disposition)?.[1] ?? `${episodeId.trim()}.mp4`;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      const frames = response.headers.get("X-CineStage-Frames");
+      const fps = response.headers.get("X-CineStage-FPS");
+      setExportStatus(`已匯出 ${filename}${frames && fps ? ` · ${frames} frames · ${fps} FPS` : ""} · 音訊軌道存在時一併混音`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "MP4 匯出失敗");
+    } finally {
+      setExportingEpisode(false);
+    }
+  };
+
+  const createEpisode = async () => {
+    if (!seriesId.trim() || !episodeId.trim()) {
+      setError("請先輸入 Series ID 和新的 Episode ID。");
+      return;
+    }
+    setCreatingEpisode(true);
+    setError("");
+    try {
+      await request(
+        `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}/episodes`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ episode_id: episodeId.trim(), title: episodeTitle.trim() }),
+        },
+      );
+      await loadEpisodeList();
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "建立 Episode 失敗");
+    } finally {
+      setCreatingEpisode(false);
     }
   };
 
@@ -487,11 +729,11 @@ function App() {
       setIsPlaying(false);
       return;
     }
-    if (!audioProject || !timeline) return;
+    if (!audioProject) return;
     const context = audioContextRef.current ?? new AudioContext();
     audioContextRef.current = context;
     await context.resume();
-    const duration = Math.max(0, Number(timeline.duration ?? shots.reduce((sum, shot) => sum + Math.max(0, Number(shot.duration ?? 0)), 0)));
+    const duration = audioDurationSeconds();
     const offset = Math.max(0, Math.min(duration, playheadSeconds));
     if (offset >= duration) { setPlayheadSeconds(0); return; }
 
@@ -661,8 +903,8 @@ function App() {
   }, [audioProject, seriesId, episodeId, token]);
 
   useEffect(() => {
-    if (!isPlaying || !timeline) return;
-    const duration = Math.max(0, Number(timeline.duration ?? timeline.shots?.reduce((sum, shot) => sum + Math.max(0, Number(shot.duration ?? 0)), 0) ?? 0));
+    if (!isPlaying) return;
+    const duration = audioDurationSeconds();
     let frameRequest = 0;
     const tick = () => {
       const context = audioContextRef.current;
@@ -680,14 +922,29 @@ function App() {
     };
     frameRequest = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(frameRequest);
-  }, [isPlaying, timeline?.duration]);
+  }, [isPlaying, timeline?.duration, audioProject, audioWaveforms]);
 
   const shots = timeline?.shots ?? [];
+  const audioDurationSeconds = () => {
+    const timelineDuration = Math.max(
+      0,
+      Number(timeline?.duration ?? shots.reduce((sum, shot) => sum + Math.max(0, Number(shot.duration ?? 0)), 0)),
+    );
+    if (!audioProject) return timelineDuration;
+    const audioDuration = audioProject.tracks.flatMap((track) => track.clips).reduce((latest, clip) => {
+      const sourceEnd = clip.source_out_sample ?? audioWaveforms[clip.clip_id]?.total_samples;
+      if (sourceEnd === undefined || audioProject.sample_rate <= 0) return latest;
+      const clipEnd = clip.start_frame / projectFps +
+        Math.max(0, sourceEnd - clip.source_in_sample) / audioProject.sample_rate;
+      return Math.max(latest, clipEnd);
+    }, 0);
+    return Math.max(timelineDuration, audioDuration);
+  };
   const projectFps = audioProject && audioProject.fps_num > 0 && audioProject.fps_den > 0
     ? audioProject.fps_num / audioProject.fps_den
     : timeline?.fps ?? 24;
   const seekPlayhead = (seconds: number) => {
-    const duration = Math.max(0, Number(timeline?.duration ?? shots.reduce((sum, shot) => sum + Math.max(0, Number(shot.duration ?? 0)), 0)));
+    const duration = audioDurationSeconds();
     stopScheduledAudio();
     audioClockRef.current = null;
     setIsPlaying(false);
@@ -934,17 +1191,80 @@ function App() {
         </aside>
 
         <section className="main-panel">
-          <div className="page-heading"><div><div className="eyebrow">FILM PRODUCTION / DIRECTOR</div><h1>導演工作台</h1><p>以 CelStudio 原生 Project、Episode 和 Stage 作為創作基礎。</p></div><div className="heading-chip">CELSTUDIO NATIVE</div></div>
+          <div className="page-heading"><div><div className="eyebrow">FILM PRODUCTION / DIRECTOR</div><h1>導演工作台</h1><p>以 CelStudio 原生 Project、Episode 和 Stage 作為創作基礎。</p></div><div className="heading-actions">{exportStatus && <span className="export-status">{exportStatus}</span>}<button className="primary-button" onClick={() => void exportEpisodeMp4()} disabled={!connected || !shots.length || exportingEpisode}>{exportingEpisode ? "正在渲染 MP4…" : "匯出 MP4 ↓"}</button><div className="heading-chip">CELSTUDIO NATIVE</div></div></div>
 
           <section className="connection panel-card">
             <div className="panel-title"><div><span className="step">01</span><strong>連接製作專案</strong></div><span className="subtle">API: /api/v1/celstudio/series</span></div>
             <div className="connection-fields">
               <label>Series ID<input value={seriesId} onChange={(e) => setSeriesId(e.target.value)} placeholder="例如：my-series" /></label>
               <label>Episode ID<input value={episodeId} onChange={(e) => setEpisodeId(e.target.value)} placeholder="例如：episode-01" /></label>
-              <label className="token-field">Access token<input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="由你的登入系統提供；不會儲存" autoComplete="off" /></label>
-              <button className="primary-button" onClick={() => void loadWorkspace()} disabled={busy}>{busy ? "載入中…" : "載入 Episode ↗"}</button>
+              <label>Episode 標題<input value={episodeTitle} onChange={(e) => setEpisodeTitle(e.target.value)} placeholder="例如：第一集" /></label>
+              <label className="episode-picker">現有 Episode
+                <select value={episodeList.some((item) => item.id === episodeId) ? episodeId : ""} onChange={(e) => setEpisodeId(e.target.value)}>
+                  <option value="">選擇已有 Episode…</option>
+                  {episodeList.map((item) => <option key={item.id} value={item.id}>{item.title ? `${item.title} · ${item.id}` : item.id}</option>)}
+                </select>
+              </label>
+              <label className="token-field">Access token<input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="由本地啟動器提供；不會儲存" autoComplete="off" /></label>
+              <button className="primary-button" onClick={() => void loadWorkspace()} disabled={busy || creatingEpisode}>{busy ? "載入中…" : "載入 Episode ↗"}</button>
+              <button className="small-button" onClick={() => void loadEpisodeList()} disabled={loadingEpisodes || !seriesId.trim()}>{loadingEpisodes ? "讀取中…" : "↻ 更新 Episode 清單"}</button>
+              <button className="small-button" onClick={() => void createEpisode()} disabled={busy || creatingEpisode}>{creatingEpisode ? "建立中…" : "＋ 建立 Episode"}</button>
             </div>
             {error && <div className="error-banner" role="alert">{error}</div>}
+          </section>
+
+
+          <section className="panel-card screenplay-panel">
+            <div className="panel-title"><div><span className="step">00</span><strong>劇本轉分鏡（MVP）</strong></div><span className="subtle">DETERMINISTIC · REVIEW REQUIRED</span></div>
+            <p className="screenplay-help">可先貼入帶有場景標題和角色提示的普通劇本文本，再解析為可審核結構；也可直接編輯 JSON。解析器不會猜測人物身份、走位或場景資產，匯入 Episode 前仍須審核並映射角色。</p>
+            <label className="screenplay-input-label">劇本文本（例如 INT./EXT.、內景/外景；角色名：台詞）
+              <textarea className="screenplay-json" spellCheck={false} value={screenplayTextDraft} onChange={(event) => setScreenplayTextDraft(event.target.value)} />
+            </label>
+            <div className="screenplay-actions">
+              <button className="small-button" onClick={() => void parseScreenplayTextDraft()} disabled={planningScreenplay}>{planningScreenplay ? "解析中…" : "解析文本並填入結構"}</button>
+            </div>
+            <label className="screenplay-input-label">可審核劇本結構（JSON）
+              <textarea className="screenplay-json" spellCheck={false} value={screenplayDraft} onChange={(event) => setScreenplayDraft(event.target.value)} />
+            </label>
+            <div className="screenplay-actions">
+              <button className="primary-button" onClick={() => void generateScreenplayPlan()} disabled={planningScreenplay}>{planningScreenplay ? "正在拆分鏡頭…" : "生成分鏡方案"}</button>
+              {screenplayPlan && <span className="subtle">{String((screenplayPlan.shots as unknown[] | undefined)?.length ?? 0)} SHOTS · 待審核</span>}
+            </div>
+
+            {screenplayPlan && <div className="screenplay-results">
+              {((screenplayPlan.shots as Array<Record<string, unknown>> | undefined) ?? []).map((shot, index) => {
+                const shotId = String(shot.shot_id);
+                const checked = approvedCoverageShotIds.includes(shotId);
+                return <article className="screenplay-shot" key={shotId}>
+                  <label className="screenplay-approval">
+                    <input type="checkbox" checked={checked} onChange={(event) => setApprovedCoverageShotIds((current) =>
+                      event.target.checked ? [...current, shotId] : current.filter((id) => id !== shotId)
+                    )} />
+                    <strong>{String(index + 1).padStart(2, "0")} · {String(shot.coverage_role ?? "shot")}</strong>
+                  </label>
+                  <span>{String(shot.scene_id ?? "scene")} · {String(shot.shot_size ?? "—")} · {Number(shot.duration_seconds ?? 0).toFixed(2)}s</span>
+                  <small>{shotId} · {String(shot.status ?? "review_required")}</small>
+                </article>;
+              })}
+            </div>}
+            {screenplayPlan && <div className="director-import-panel">
+              <div className="form-heading">審核與匯入 CelStudio</div>
+              <p className="screenplay-help">只有勾選的鏡頭會提交。請明確填入 Episode 中已存在的 Set、角色 ID，以及經場景校準的 2D 投影；不會自動建立或猜測素材。</p>
+              <label>CelStudio Set 名稱<input value={celstudioSetName} onChange={(event) => setCelstudioSetName(event.target.value)} placeholder="例如：living_room（必須已存在）" /></label>
+              <label>角色映射 JSON（Director actor ID → CelStudio character ID）
+                <textarea className="screenplay-json compact" spellCheck={false} value={characterMappingDraft} onChange={(event) => setCharacterMappingDraft(event.target.value)} />
+              </label>
+              <label>2D 投影校準 JSON
+                <textarea className="screenplay-json compact" spellCheck={false} placeholder={'{"pixels_per_meter": 120, "origin_x": 960, "ground_y": 900, "screen_right_axis": "x", "depth_axis": "z"}'} value={projectionDraft} onChange={(event) => setProjectionDraft(event.target.value)} />
+              </label>
+              <div className="screenplay-actions">
+                <span className="subtle">{approvedCoverageShotIds.length} 個鏡頭已勾選 · Episode REV {timeline?.revision ?? "—"}</span>
+                <button className="primary-button" onClick={() => void importApprovedDirectorSequence()} disabled={importingDirectorSequence || !connected || approvedCoverageShotIds.length === 0}>
+                  {importingDirectorSequence ? "正在驗證並匯入…" : "匯入已批准鏡頭"}
+                </button>
+              </div>
+            </div>}
+
           </section>
 
           <section className="panel-card asset-bible-panel">
@@ -1062,8 +1382,8 @@ function App() {
                 audioClockRef.current = null;
                 setIsPlaying(false);
                 setError(err instanceof Error ? err.message : "音訊播放失敗");
-              }); }} disabled={!timeline || !shots.length || !audioProject}>{isPlaying ? "暫停" : "播放"}</button>
-              <label>播放頭（秒）<input type="number" min="0" max={timeline?.duration ?? 0} step="0.01" value={playheadSeconds.toFixed(2)} onChange={(event) => seekPlayhead(Number(event.target.value) || 0)} /></label>
+              }); }} disabled={!audioProject || !audioProject.tracks.some((track) => !track.muted && track.clips.length > 0)}>{isPlaying ? "暫停" : "播放"}</button>
+              <label>播放頭（秒）<input type="number" min="0" max={audioDurationSeconds()} step="0.01" value={playheadSeconds.toFixed(2)} onChange={(event) => seekPlayhead(Number(event.target.value) || 0)} /></label>
               <span className="subtle">播放頭 {playbackPosition.shotId || "—"} · {playbackPosition.localTime.toFixed(2)}s</span>
               <label className="audio-file-field">匯入音訊素材<input id="audio-media-file" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg" onChange={(event) => setAudioFile(event.target.files?.[0] ?? null)} /></label>
               <button className="small-button" onClick={() => void uploadAudioMedia()} disabled={audioBusy || !audioFile}>{audioBusy ? "處理中…" : "匯入素材"}</button>
