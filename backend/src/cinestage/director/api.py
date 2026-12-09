@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict
 from .compiler_models import AssetSnapshot, CompilationRequest, DirectorExecutionPlan, ProviderCapabilities
 from .models import DirectorIntent
 from .screenplay_planner import ScreenplayPlanningError, plan_screenplay
+from .screenplay_text import ScreenplayTextParseError, parse_screenplay_text
 from .scene_coverage import SceneCoverageError, build_scene_coverage
 from .plan_compiler import DirectorPlanCompilationError, compile_director_plan
 from .validation import validate_director_intent
@@ -19,6 +20,12 @@ from cinestage.assets.media import AssetMediaStore
 from cinestage.assets.repository import AssetBibleRepository
 from cinestage.celstudio.manifest_repository import CelStudioAssetManifestRepository
 from cinestage.execution.providers import ProviderRegistry
+
+
+class ParseScreenplayTextRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str
+    screenplay_id: str = "imported-screenplay"
 
 
 class PlanScreenplayRequest(BaseModel):
@@ -141,6 +148,13 @@ def create_app() -> FastAPI:
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "service": "cinestage-director-core"}
+
+    @app.post("/api/v1/director/parse-screenplay-text")
+    def parse_screenplay_text_endpoint(payload: ParseScreenplayTextRequest) -> dict:
+        try:
+            return parse_screenplay_text(payload.text, screenplay_id=payload.screenplay_id)
+        except ScreenplayTextParseError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.post("/api/v1/director/plan-screenplay")
     def plan_screenplay_endpoint(payload: PlanScreenplayRequest) -> dict:

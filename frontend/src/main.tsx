@@ -101,6 +101,7 @@ function App() {
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadingReference, setUploadingReference] = useState(false);
 
+  const [screenplayTextDraft, setScreenplayTextDraft] = useState("INT. 客廳 - 夜\n主角：你真的要走嗎？\n朋友：我們沒有時間了。\n主角拿起背包，走向門口。");
   const [screenplayDraft, setScreenplayDraft] = useState(JSON.stringify({
     screenplay_id: "demo-short",
     scenes: [{
@@ -298,6 +299,27 @@ function App() {
       setError(err instanceof Error ? err.message : "參考圖審核失敗");
     } finally {
       setReviewingReference(null);
+    }
+  };
+
+
+  const parseScreenplayTextDraft = async () => {
+    setPlanningScreenplay(true);
+    setScreenplayPlan(null);
+    setApprovedCoverageShotIds([]);
+    setError("");
+    try {
+      const response = await request("/api/v1/director/parse-screenplay-text", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: screenplayTextDraft, screenplay_id: "creator-import" }),
+      });
+      const parsed = await response.json() as Record<string, unknown>;
+      setScreenplayDraft(JSON.stringify(parsed, null, 2));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "劇本文本解析失敗");
+    } finally {
+      setPlanningScreenplay(false);
     }
   };
 
@@ -1144,8 +1166,14 @@ function App() {
 
           <section className="panel-card screenplay-panel">
             <div className="panel-title"><div><span className="step">00</span><strong>劇本轉分鏡（MVP）</strong></div><span className="subtle">DETERMINISTIC · REVIEW REQUIRED</span></div>
-            <p className="screenplay-help">輸入結構化劇本 JSON。系統會按台詞與動作建立鏡頭、估算時長並提供景別方案；不會自行猜測角色資產或自動覆蓋 Episode。</p>
-            <label className="screenplay-input-label">劇本結構
+            <p className="screenplay-help">可先貼入帶有場景標題和角色提示的普通劇本文本，再解析為可審核結構；也可直接編輯 JSON。解析器不會猜測人物身份、走位或場景資產，匯入 Episode 前仍須審核並映射角色。</p>
+            <label className="screenplay-input-label">劇本文本（例如 INT./EXT.、內景/外景；角色名：台詞）
+              <textarea className="screenplay-json" spellCheck={false} value={screenplayTextDraft} onChange={(event) => setScreenplayTextDraft(event.target.value)} />
+            </label>
+            <div className="screenplay-actions">
+              <button className="small-button" onClick={() => void parseScreenplayTextDraft()} disabled={planningScreenplay}>{planningScreenplay ? "解析中…" : "解析文本並填入結構"}</button>
+            </div>
+            <label className="screenplay-input-label">可審核劇本結構（JSON）
               <textarea className="screenplay-json" spellCheck={false} value={screenplayDraft} onChange={(event) => setScreenplayDraft(event.target.value)} />
             </label>
             <div className="screenplay-actions">
