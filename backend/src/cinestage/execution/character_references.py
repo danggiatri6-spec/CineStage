@@ -109,6 +109,10 @@ def build_character_references_from_bible(
 
     if not isinstance(bible, AssetBible):
         raise TypeError("bible must be an AssetBible")
+    try:
+        bible.require_generation_ready()
+    except ValueError as exc:
+        raise ValueError(f"Asset Bible is not generation-ready: {exc}") from exc
     requested = tuple(actor_ids)
     if any(not isinstance(actor_id, str) or not actor_id.strip() for actor_id in requested):
         raise ValueError("actor IDs must be non-empty strings")
