@@ -16,10 +16,36 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def ensure_series_root(
+    series_root: Path, series_id: str, series_title: str, *,
+    create: bool, project_module=None,
+) -> Path:
+    """Validate an existing Series or create a new one through native CelStudio."""
+    root = series_root.expanduser().resolve()
+    if not create:
+        if not root.is_dir() or not (root / "series.json").is_file():
+            raise ValueError(f"Not a CelStudio Series directory: {root}")
+        return root
+
+    if root.name != series_id:
+        raise ValueError("For --create-series, the --series-root folder name must equal --series-id")
+    if root.exists():
+        raise FileExistsError(f"Refusing to overwrite existing Series path: {root}")
+    if project_module is None:
+        from celstudio.v2 import project as project_module
+    root.parent.mkdir(parents=True, exist_ok=True)
+    created = Path(project_module.create_series(root.parent, series_id, series_title or series_id)).resolve()
+    if created != root or not (created / "series.json").is_file():
+        raise RuntimeError("CelStudio did not create the expected Series directory")
+    return created
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--series-id", required=True, help="Path-safe logical ID for the local CelStudio Series")
-    parser.add_argument("--series-root", required=True, type=Path, help="Existing directory containing series.json")
+    parser.add_argument("--series-root", required=True, type=Path, help="Existing Series directory, or new <workspace>/<series-id> path with --create-series")
+    parser.add_argument("--create-series", action="store_true", help="Create a new native CelStudio Series at --series-root")
+    parser.add_argument("--series-title", default="", help="Display title used only with --create-series")
     args = parser.parse_args()
 
     if sys.version_info < (3, 11):
@@ -34,7 +60,11 @@ def main() -> int:
         return 2
 
     series_root = args.series_root.expanduser().resolve()
-    if not series_root.is_dir() or not (series_root / "series.json").is_file():
+    if args.create_series:
+        if series_root.name != args.series_id or series_root.exists():
+            print("For --create-series, --series-root must be a new folder whose name equals --series-id.", file=sys.stderr)
+            return 2
+    elif not series_root.is_dir() or not (series_root / "series.json").is_file():
         print(f"Not a CelStudio Series directory: {series_root}", file=sys.stderr)
         return 2
 
@@ -63,6 +93,17 @@ def main() -> int:
     if not active_source or not Path(active_source).is_dir():
         print("Bootstrap did not return a verified active CelStudio source directory.", file=sys.stderr)
         return 3
+
+    if args.create_series:
+        sys.path.insert(0, active_source)
+    try:
+        series_root = ensure_series_root(
+            series_root, args.series_id, args.series_title,
+            create=args.create_series,
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
 
     token = os.environ.get("CINESTAGE_LOCAL_ACCESS_TOKEN") or secrets.token_urlsafe(32)
     if len(token) < 32:
