@@ -8,7 +8,7 @@ on:
   pull_request:
     branches:
       - feature/director-core-v1
-      - work/native-offline-export
+      - feature/native-offline-export
       - main
     paths:
       - "backend/**"
