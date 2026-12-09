@@ -11,7 +11,7 @@ The pin currently targets `scorpile/CartoonAI@ebda4deae5753768e5b42136981799b6fc
 Run:
 
 ```bash
-scripts/bootstrap_celstudio.sh
+bash scripts/bootstrap_celstudio.sh
 ```
 
 The script clones or updates `.runtime/celstudio`, checks the configured remote, checks out the exact commit detached, verifies the resulting SHA, installs the upstream-declared requirements, and prepares `PYTHONPATH` for commands passed to the script.
