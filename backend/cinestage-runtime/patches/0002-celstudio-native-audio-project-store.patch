@@ -2,7 +2,7 @@ diff --git a/celstudio/v2/audio_project.py b/celstudio/v2/audio_project.py
 new file mode 100644
 --- /dev/null
 +++ b/celstudio/v2/audio_project.py
-@@ -0,0 +1,385 @@
+@@ -0,0 +1,386 @@
 +"""Versioned native audio-project persistence for CelStudio v2.
 +
 +Audio is stored separately from script.json so audio edits have their own
@@ -20,6 +20,7 @@ new file mode 100644
 +import sys
 +import subprocess
 +import tempfile
++import wave
 +
 +from .audio import AudioClip, AudioTimeline, AudioTrack, _validate_timeline, mixdown
 +
