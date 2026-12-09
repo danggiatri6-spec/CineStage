@@ -150,3 +150,26 @@ def test_native_export_reports_ffmpeg_failure_without_pipe_deadlock(monkeypatch,
             FakeAdapter(episode), tmp_path, "ep01", include_audio=False
         )
     assert not list((episode / "renders").glob("*.mp4"))
+
+
+
+def test_native_export_handles_ffmpeg_closed_stdin_during_cleanup(monkeypatch, tmp_path):
+    episode = tmp_path / "episodes" / "ep01"
+    episode.mkdir(parents=True)
+    monkeypatch.setattr(render_export.shutil, "which", lambda name: "/usr/bin/ffmpeg")
+
+    class BrokenPipeProcess(FakeProcess):
+        def write(self, data):
+            self.returncode = 1
+            raise BrokenPipeError("FFmpeg closed stdin")
+
+        def close(self):
+            self.closed = True
+            raise BrokenPipeError("stdin already closed")
+
+    monkeypatch.setattr(render_export.subprocess, "Popen", BrokenPipeProcess)
+    with pytest.raises(render_export.NativeEpisodeExportError, match="FFmpeg closed stdin"):
+        render_export.render_episode_video(
+            FakeAdapter(episode), tmp_path, "ep01", include_audio=False
+        )
+    assert not list((episode / "renders").glob("*.mp4"))
