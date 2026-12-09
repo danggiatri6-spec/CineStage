@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Windows, macOS, or Linux with Python 3.11+ and Git on PATH.
+- Windows, macOS, or Linux with Python 3.11+, Git, FFmpeg, and ffprobe on PATH.
 - CineStage backend dependencies installed in the selected Python environment:
   `python -m pip install -e backend`
 - An existing CelStudio Series directory containing `series.json`.
