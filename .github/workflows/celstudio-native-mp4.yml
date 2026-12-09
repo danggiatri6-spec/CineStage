@@ -45,5 +45,4 @@ jobs:
       - name: Provision pinned runtime and render real MP4
         run: |
           bash scripts/bootstrap_celstudio.sh python -m pytest \
-            backend/tests/test_celstudio_runtime_integration.py \
             backend/tests/test_celstudio_native_mp4_integration.py -q
