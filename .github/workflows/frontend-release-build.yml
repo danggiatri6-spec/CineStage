@@ -112,6 +112,30 @@ jobs:
           curl --fail --silent http://127.0.0.1:4173/ | grep -q '<div id="root">'
           curl --fail --silent http://127.0.0.1:8000/health | grep -q 'cinestage-director-core'
 
+      - name: Verify Director and CelStudio API routes are registered
+        run: |
+          python - <<'PY'
+          import json
+          from urllib.request import urlopen
+          with urlopen("http://127.0.0.1:8000/openapi.json") as response:
+              schema = json.load(response)
+          paths = schema.get("paths", {})
+          required = {
+              "/api/v1/director/compile",
+              "/api/v1/celstudio/series/{series_id}",
+              "/api/v1/celstudio/series/{series_id}/episodes",
+              "/api/v1/celstudio/series/{series_id}/episodes/{episode_id}/timeline",
+              "/api/v1/celstudio/series/{series_id}/episodes/{episode_id}/shots/{shot_id}/frame",
+              "/api/v1/celstudio/series/{series_id}/episodes/{episode_id}/audio",
+              "/api/v1/celstudio/series/{series_id}/episodes/{episode_id}/audio/media",
+              "/api/v1/celstudio/series/{series_id}/episodes/{episode_id}/audio/waveform",
+          }
+          missing = sorted(required - paths.keys())
+          if missing:
+              raise SystemExit("Missing API routes: " + ", ".join(missing))
+          print(f"Verified {len(required)} Director/CelStudio routes in OpenAPI")
+          PY
+
       - name: Print service logs on failure
         if: failure()
         run: |
