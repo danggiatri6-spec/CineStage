@@ -30,6 +30,7 @@ def make_asset(*, asset_id, entity_id, kind, version_id, reference_approved=True
                     reference_id=digest,
                     asset_version_id=version_id,
                     role=ReferenceRole.IDENTITY,
+                    content_sha256=digest,
                     approved=reference_approved,
                 ),
             ),
