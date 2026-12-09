@@ -86,7 +86,6 @@ def render_episode_video(adapter, series_root, episode_id: str, *, width: int | 
     process = None
     try:
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        global_frame = 0
         for shot, count in zip(film["shots"], frame_counts):
             for index in range(count):
                 t = min(index / fps, float(shot["duration"]))
@@ -95,7 +94,6 @@ def render_episode_video(adapter, series_root, episode_id: str, *, width: int | 
                 if encoded is None:
                     raise NativeEpisodeExportError("Skia failed to encode a native animation frame")
                 process.stdin.write(bytes(encoded))
-                global_frame += 1
         process.stdin.close()
         stderr = process.stderr.read()
         return_code = process.wait()
