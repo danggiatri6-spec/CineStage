@@ -17,6 +17,8 @@ on:
     paths:
       - "backend/src/cinestage/celstudio/**"
       - "backend/tests/test_celstudio_upstream_smoke.py"
+      - "backend/tests/test_celstudio_audio.py"
+      - "backend/tests/test_celstudio_audio_project.py"
       - "backend/tests/test_celstudio_bootstrap.py"
       - "backend/cinestage-runtime/patches/**"
       - "backend/cinestage-runtime/celstudio.lock.json"
