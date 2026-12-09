@@ -52,3 +52,8 @@ def test_runtime_contract_rejects_unknown_deployment_and_invalid_health_timestam
         )
     with pytest.raises(ValueError, match="ISO-8601"):
         RuntimeHealth(True, "not-a-time")
+
+
+def test_runtime_health_rejects_timezone_naive_timestamp():
+    with pytest.raises(ValueError, match="timezone"):
+        RuntimeHealth(True, "2026-12-09T12:00:00")
