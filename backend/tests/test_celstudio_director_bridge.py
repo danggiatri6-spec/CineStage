@@ -309,3 +309,76 @@ def test_bridge_does_not_guess_surface_or_two_hand_prop_placement():
     codes = {f["code"] for f in result.findings}
     assert "celstudio.prop_surface_anchor_unsupported" in codes
     assert "celstudio.prop_owner_anchor_incomplete" in codes
+
+
+def test_director_plan_import_saves_only_after_native_validation():
+    from types import SimpleNamespace
+    from cinestage.celstudio.director_bridge import import_director_plan_into_episode
+
+    class Adapter:
+        def __init__(self):
+            self.saved = None
+        def load_episode(self, root, episode_id):
+            return {"root": "episode-root", "script": base_script(), "revision": 4}
+        def validate(self, root, script):
+            assert root == "episode-root"
+            assert script["shots"][-1]["id"] == "shot-01"
+            return []
+        def save_episode(self, root, episode_id, script, *, expected_revision):
+            self.saved = (root, episode_id, script, expected_revision)
+            return SimpleNamespace(script=script, revision=5)
+
+    adapter = Adapter()
+    result = import_director_plan_into_episode(
+        director_plan(), adapter, "series-root", "ep01", mapping(),
+        expected_revision=4,
+    )
+    assert result["saved"] is True
+    assert result["revision"] == 5
+    assert result["shot_id"] == "shot-01"
+    assert adapter.saved[0:2] == ("series-root", "ep01")
+    assert adapter.saved[3] == 4
+
+
+def test_director_plan_import_refuses_native_diagnostics_without_writing():
+    from cinestage.celstudio.director_bridge import (
+        DirectorEpisodeImportRejected, import_director_plan_into_episode,
+    )
+
+    class Adapter:
+        saved = False
+        def load_episode(self, root, episode_id):
+            return {"root": "episode-root", "script": base_script(), "revision": 4}
+        def validate(self, root, script):
+            return ["native schema error"]
+        def save_episode(self, *args, **kwargs):
+            self.saved = True
+            raise AssertionError("must not save an invalid native script")
+
+    adapter = Adapter()
+    with pytest.raises(DirectorEpisodeImportRejected, match="native CelStudio validation failed"):
+        import_director_plan_into_episode(
+            director_plan(), adapter, "series-root", "ep01", mapping(),
+            expected_revision=4,
+        )
+    assert adapter.saved is False
+
+
+def test_director_plan_import_refuses_stale_episode_revision():
+    from cinestage.celstudio.director_bridge import (
+        DirectorEpisodeImportRejected, import_director_plan_into_episode,
+    )
+
+    class Adapter:
+        def load_episode(self, root, episode_id):
+            return {"root": "episode-root", "script": base_script(), "revision": 5}
+        def validate(self, root, script):
+            return []
+        def save_episode(self, *args, **kwargs):
+            raise AssertionError("must not save a stale revision")
+
+    with pytest.raises(DirectorEpisodeImportRejected, match="revision conflict"):
+        import_director_plan_into_episode(
+            director_plan(), Adapter(), "series-root", "ep01", mapping(),
+            expected_revision=4,
+        )
