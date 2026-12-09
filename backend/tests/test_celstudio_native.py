@@ -196,3 +196,39 @@ def test_native_episode_audio_media_path_is_episode_scoped_and_wav_only(tmp_path
     with pytest.raises(FileNotFoundError, match="WAV"):
         (episode / "audio" / "imports" / "voice.mp3").write_bytes(b"MP3")
         adapter.episode_audio_media_path(series, "ep-01", "audio/imports/voice.mp3")
+
+
+def test_native_episode_renderer_uses_shared_series_asset_root(tmp_path):
+    series_root = tmp_path / "series"
+    episode_root = series_root / "episodes" / "ep-01"
+    episode_root.mkdir(parents=True)
+    (series_root / "series.json").write_text('{"kind":"series","id":"series"}', encoding="utf-8")
+    (series_root / "characters").mkdir()
+    (series_root / "characters" / "luma.json").write_text("{}", encoding="utf-8")
+    script = {
+        "kind": "script", "schema_version": 2, "id": "ep-01", "revision": 1,
+        "fps": 24, "characters": {"luma": "characters/luma.json"}, "sets": {},
+        "shots": [{"id": "s1", "duration": 1.0}],
+    }
+    (episode_root / "script.json").write_text(json.dumps(script), encoding="utf-8")
+
+    project = fake_module()
+    project.episode_ids = lambda root: ["ep-01"]
+    project.compile_script = lambda value, root: {
+        "schema_version": 2, "fps": 24, "characters": {"luma": "characters/luma.json"},
+        "shots": [{"id": "s1", "duration": 1.0}],
+    }
+    class Encoded:
+        def encodeToData(self):
+            return b"PNG-FRAME"
+    class FakeStage:
+        def __init__(self, film, root, width=None):
+            assert Path(root) == series_root.resolve()
+            assert width == 320
+        def frame(self, shot, t, frame_index=0):
+            assert shot["id"] == "s1"
+            return Encoded()
+    stage = ModuleType("fake_series_stage")
+    stage.Stage = FakeStage
+    adapter = NativeCelStudioAdapter(project, stage)
+    assert adapter.render_episode_frame(series_root, "ep-01", "s1", 0.0, 320) == b"PNG-FRAME"
