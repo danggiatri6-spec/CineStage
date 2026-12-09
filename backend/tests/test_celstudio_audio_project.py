@@ -17,6 +17,7 @@ load_project = audio_project.load_project
 save_project = audio_project.save_project
 render_project_audio = audio_project.render_project_audio
 import_media = audio_project.import_media
+edit_project = audio_project.edit_project
 
 
 def test_audio_project_round_trip_and_independent_revision(tmp_path):
@@ -271,3 +272,12 @@ def test_native_audio_edit_operations_reject_invalid_and_stale_edits(tmp_path):
         edit_project(tmp_path, [{"type": "add_track"}], expected_revision=0)
     with pytest.raises(AudioProjectError, match="unsupported"):
         edit_project(tmp_path, [{"type": "teleport_clip"}], expected_revision=1)
+
+
+
+def test_native_audio_edit_operations_reject_duplicate_ids(tmp_path):
+    with pytest.raises(ValueError, match="track IDs"):
+        save_project(tmp_path, AudioTimeline(
+            fps_num=24,
+            tracks=(AudioTrack(track_id="same"), AudioTrack(track_id="same")),
+        ), expected_revision=0)
