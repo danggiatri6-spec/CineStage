@@ -4,6 +4,7 @@ References are accepted only as explicit content-addressed bindings supplied by 
 from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
+from urllib.parse import urlparse
 from pydantic import ValidationError
 from cinestage.execution.control_manifest import CameraIntent, MotionIntent, ReferenceAsset, ShotControlManifest
 from cinestage.execution.continuity import validate_shot_continuity
@@ -149,6 +150,11 @@ def director_sequence_to_manifests(
                 ref = raw_ref if isinstance(raw_ref, ReferenceAsset) else ReferenceAsset.model_validate(raw_ref)
             except (ValidationError, TypeError) as exc:
                 raise AIControlAdapterError(f"{shot_id}: invalid explicit Asset Bible reference: {exc}") from exc
+            if ref.version_id is None or not ref.version_id.strip():
+                raise AIControlAdapterError(f"{shot_id}: Asset Bible references must pin an approved asset version")
+            parsed_uri = urlparse(ref.uri)
+            if parsed_uri.scheme != "https" or not parsed_uri.netloc or parsed_uri.username or parsed_uri.password:
+                raise AIControlAdapterError(f"{shot_id}: Asset Bible references require a signed HTTPS media URL")
             if ref.role == "character" and ref.actor_id not in actor_ids:
                 raise AIControlAdapterError(f"{shot_id}: character reference is not bound to a shot participant")
             if ref.role == "wardrobe" and ref.actor_id not in actor_ids:
