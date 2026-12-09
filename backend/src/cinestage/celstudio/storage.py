@@ -58,8 +58,6 @@ class LocalSeriesWorkspaceProvider:
         return path
 
     def resolve_principal_series(self, principal: ExecutionPrincipal) -> Path:
-        if principal.project_id != principal.project_id.strip():
-            raise SeriesWorkspaceNotFound("CelStudio Series not found")
         return self.resolve_series(principal.project_id)
 
 
