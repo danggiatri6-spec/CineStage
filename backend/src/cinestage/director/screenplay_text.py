@@ -128,7 +128,12 @@ def parse_screenplay_text(
 
         if _CHARACTER.match(line) and not line.endswith((".", "!", "?", ":")):
             flush_action()
-            cue_name = line
+            cue_name = re.sub(
+                r"\s+\((?:V\.O\.|O\.S\.|CONT'D|CONTINUED)\)$",
+                "",
+                line,
+                flags=re.IGNORECASE,
+            ).strip()
             mode = "dialogue"
             continue
 
@@ -142,6 +147,12 @@ def parse_screenplay_text(
     if not scenes:
         raise ScreenplayTextError("no supported INT./EXT. scene headings found")
 
+    scene_ids = {scene["scene_id"] for scene in scenes}
+    unknown_set_scenes = sorted(set(set_id_by_scene or {}) - scene_ids)
+    if unknown_set_scenes:
+        raise ScreenplayTextError(
+            "set_id_by_scene references unknown scene IDs: " + ", ".join(unknown_set_scenes)
+        )
     for scene in scenes:
         speakers = list(dict.fromkeys(
             beat["speaker"] for beat in scene["beats"] if beat["type"] == "dialogue"
