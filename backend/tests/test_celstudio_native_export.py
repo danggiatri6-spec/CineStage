@@ -19,6 +19,8 @@ class FakeStage:
 
     def frame(self, shot, t, frame_index=0):
         assert frame_index >= 0
+        self.frame_indices = getattr(self, "frame_indices", [])
+        self.frame_indices.append((shot["id"], frame_index))
         return FakeFrame()
 
 
@@ -52,7 +54,12 @@ class FakeProcess:
 class FakeAdapter:
     def __init__(self, root):
         self.root = root
-        self._stage = SimpleNamespace(Stage=FakeStage)
+        self.stage_instances = []
+        def make_stage(*args, **kwargs):
+            instance = FakeStage(*args, **kwargs)
+            self.stage_instances.append(instance)
+            return instance
+        self._stage = SimpleNamespace(Stage=make_stage)
 
     def _episode_root(self, series_root, episode_id):
         return self.root
@@ -61,7 +68,10 @@ class FakeAdapter:
         return {
             "film": {
                 "fps": 24,
-                "shots": [{"id": "shot-1", "duration": 1.0}],
+                "shots": [
+                    {"id": "shot-1", "duration": 1.0},
+                    {"id": "shot-2", "duration": 0.5},
+                ],
             }
         }
 
@@ -79,9 +89,9 @@ def test_native_export_writes_complete_mp4_without_ai(monkeypatch, tmp_path):
     output = Path(result["file"])
     assert output.is_file()
     assert output.read_bytes() == b"mp4"
-    assert result["frames"] == 24
+    assert result["frames"] == 36
     assert result["fps"] == 24
-    assert result["duration"] == 1
+    assert result["duration"] == 1.5
     assert result["audio_included"] is False
     assert result["filename"].endswith(".mp4")
 
@@ -104,3 +114,17 @@ def test_native_export_rejects_empty_film(monkeypatch, tmp_path):
     monkeypatch.setattr(render_export.shutil, "which", lambda name: "/usr/bin/ffmpeg")
     with pytest.raises(render_export.NativeEpisodeExportError, match="no compiled shots"):
         render_export.render_episode_video(adapter, tmp_path, "ep01")
+
+
+def test_native_export_resets_frame_index_for_each_shot(monkeypatch, tmp_path):
+    episode = tmp_path / "episodes" / "ep01"
+    episode.mkdir(parents=True)
+    adapter = FakeAdapter(episode)
+    monkeypatch.setattr(render_export.shutil, "which", lambda name: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(render_export.subprocess, "Popen", FakeProcess)
+
+    render_export.render_episode_video(adapter, tmp_path, "ep01", include_audio=False)
+
+    frames = adapter.stage_instances[0].frame_indices
+    assert frames[:2] == [("shot-1", 0), ("shot-1", 1)]
+    assert frames[24:26] == [("shot-2", 0), ("shot-2", 1)]
