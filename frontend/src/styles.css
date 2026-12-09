@@ -67,3 +67,5 @@
 
 
 .heading-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap}.export-status{max-width:280px;color:#91c5a3;font-size:9px;line-height:1.5;text-align:right}
+
+.connection-fields select{height:36px;border:1px solid #3a3e49;border-radius:5px;background:#12151b;color:#e8e9ee;padding:0 10px;outline:none;font-size:12px;min-width:0}.connection-fields select:focus{border-color:#b88d5d}.episode-picker{min-width:150px}
