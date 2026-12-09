@@ -69,7 +69,7 @@ class ActingCue:
     def __post_init__(self):
         if self.start_frame < 0 or self.end_frame <= self.start_frame:
             raise ValueError("acting cue frame interval must be positive")
-        if not self.value.strip() or not 0.0 <= self.intensity <= 1.0:
+        if not self.value.strip() or not math.isfinite(self.intensity) or not 0.0 <= self.intensity <= 1.0:
             raise ValueError("acting cue value/intensity is invalid")
 
 
