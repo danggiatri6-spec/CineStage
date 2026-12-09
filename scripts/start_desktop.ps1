@@ -49,6 +49,8 @@ $Node = Get-Command npm -ErrorAction SilentlyContinue
 if (-not $Node) { throw "Node.js 22+ and npm are required. Install Node.js, then retry." }
 $Git = Get-Command git -ErrorAction SilentlyContinue
 if (-not $Git) { throw "Git is required to provision the pinned CelStudio runtime." }
+$FFmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
+if (-not $FFmpeg) { throw "FFmpeg is required for native MP4 export. Install FFmpeg and ensure ffmpeg.exe is on PATH." }
 
 Write-Host "Installing CineStage backend..."
 & $VenvPython -m pip install --upgrade pip
