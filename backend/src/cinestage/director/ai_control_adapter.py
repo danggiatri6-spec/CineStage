@@ -159,6 +159,18 @@ def director_sequence_to_manifests(
             if ref.asset_id in unique and unique[ref.asset_id] != ref:
                 raise AIControlAdapterError(f"{shot_id}: conflicting bindings for asset {ref.asset_id!r}")
             unique[ref.asset_id] = ref
+        character_refs_by_actor: dict[str, list[ReferenceAsset]] = {}
+        for ref in unique.values():
+            if ref.role == "character":
+                if ref.actor_id not in actor_ids:
+                    raise AIControlAdapterError(f"{shot_id}: character reference is not bound to a shot participant")
+                character_refs_by_actor.setdefault(ref.actor_id, []).append(ref)
+        for actor_id in actor_ids:
+            actor_character_refs = character_refs_by_actor.get(actor_id, [])
+            if len(actor_character_refs) != 1:
+                raise AIControlAdapterError(
+                    f"{shot_id}: actor {actor_id!r} must have exactly one character identity reference"
+                )
         scene_refs = [ref for ref in unique.values() if ref.role == "scene"]
         if len(scene_refs) > 1:
             raise AIControlAdapterError(f"{shot_id}: at most one scene reference may be bound to a shot")
