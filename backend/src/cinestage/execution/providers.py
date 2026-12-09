@@ -44,6 +44,7 @@ class ProviderRegistry(dict[str, GenerationProvider]):
     def __init__(self) -> None:
         super().__init__()
         self._capabilities: dict[tuple[str, str], ProviderCapabilities] = {}
+        self._providers_by_model: dict[tuple[str, str], GenerationProvider] = {}
 
     def register(self, provider: GenerationProvider,
                  capabilities: ProviderCapabilities) -> None:
@@ -54,8 +55,15 @@ class ProviderRegistry(dict[str, GenerationProvider]):
         key = (provider.provider_id, provider.model_id)
         if key in self._capabilities:
             raise ValueError(f"provider/model already registered: {key[0]}/{key[1]}")
-        self[provider.provider_id] = provider
+        self._providers_by_model[key] = provider
+        # Keep the first provider under the legacy provider_id key for dict consumers.
+        # ExecutionService uses provider_for() to resolve the exact registered model.
+        self.setdefault(provider.provider_id, provider)
         self._capabilities[key] = capabilities
+
+    def provider_for(self, provider_id: str, model_id: str) -> GenerationProvider | None:
+        """Resolve an exact provider/model pair without collapsing model variants."""
+        return self._providers_by_model.get((provider_id, model_id))
 
     def capabilities_for(self, provider_id: str, model_id: str) -> ProviderCapabilities:
         try:
