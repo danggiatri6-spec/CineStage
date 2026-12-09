@@ -196,7 +196,7 @@ def test_real_http_screenplay_to_native_episode_mp4(tmp_path: Path) -> None:
     assert media["sample_rate"] == 48000
     assert media["channels"] == 2
     assert media["encoding"] == "pcm_s16le"
-    assert media["duration_seconds"] == pytest.approx(4.0, abs=0.002)
+    assert media["duration_seconds"] == pytest.approx(20.0, abs=0.002)
 
     saved_audio = client.put(
         f"/api/v1/celstudio/series/{series_id}/episodes/e2e-episode/audio",
