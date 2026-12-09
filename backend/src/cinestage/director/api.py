@@ -203,7 +203,21 @@ def configure_local_desktop_runtime(app: FastAPI, *, environ=None, adapter=None)
         raise RuntimeError("CINESTAGE_LOCAL_ACCESS_TOKEN must contain at least 32 characters")
 
     from cinestage.execution.local_auth import LocalDesktopBearerAuthenticator
-    configure_celstudio_series(app, {series_id: Path(series_root)}, adapter=adapter)
+    from cinestage.assets.media import LocalAssetMediaStore
+    from cinestage.assets.repository import LocalJsonAssetBibleRepository
+    from cinestage.celstudio.manifest_repository import LocalJsonCelStudioAssetManifestRepository
+
+    root = Path(series_root).expanduser().resolve()
+    configure_celstudio_series(app, {series_id: root}, adapter=adapter)
+    local_data_root = root / ".cinestage"
+    configure_asset_services(
+        app,
+        repository=LocalJsonAssetBibleRepository(local_data_root / "asset-bibles"),
+        media_store=LocalAssetMediaStore(local_data_root / "asset-media"),
+        celstudio_manifest_repository=LocalJsonCelStudioAssetManifestRepository(
+            local_data_root / "asset-manifests"
+        ),
+    )
     app.state.execution_authenticator = LocalDesktopBearerAuthenticator(
         token=access_token, project_id=series_id
     )
