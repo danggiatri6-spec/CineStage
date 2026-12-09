@@ -397,11 +397,11 @@ function App() {
       }]);
       return;
     }
-    if (drag.sourceOut === null) {
+    if (drag.sourceOut === null || drag.mediaTotal === null) {
       setError("波形資料尚未載入，暫時無法裁切片段尾端。");
       return;
     }
-    const nextSourceOut = Math.min(drag.mediaTotal ?? Number.MAX_SAFE_INTEGER, Math.max(drag.sourceIn + 1, drag.sourceOut + deltaSamples));
+    const nextSourceOut = Math.min(drag.mediaTotal, Math.max(drag.sourceIn + 1, drag.sourceOut + deltaSamples));
     if (nextSourceOut === drag.sourceOut) return;
     void applyAudioOperations([{
       type: "trim_clip", track_id: drag.trackId, clip_id: drag.clipId,
