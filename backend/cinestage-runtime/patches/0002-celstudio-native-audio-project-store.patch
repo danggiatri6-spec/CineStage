@@ -2,7 +2,7 @@ diff --git a/celstudio/v2/audio_project.py b/celstudio/v2/audio_project.py
 new file mode 100644
 --- /dev/null
 +++ b/celstudio/v2/audio_project.py
-@@ -0,0 +1,502 @@
+@@ -0,0 +1,506 @@
 +"""Versioned native audio-project persistence for CelStudio v2.
 +
 +Audio is stored separately from script.json so audio edits have their own
@@ -304,7 +304,11 @@ new file mode 100644
 +                    split_frame - clip.start_frame, timeline.fps_num, timeline.fps_den, timeline.sample_rate)
 +                source_out = clip.source_out_sample
 +                if source_out is None:
-+                    media = _media_path(Path(root).expanduser().resolve(), str(clip.path))
++                    media = Path(clip.path).expanduser().resolve()
++                    try:
++                        media.relative_to(Path(root).expanduser().resolve())
++                    except ValueError:
++                        raise AudioProjectError("audio clip media must stay inside the project") from None
 +                    with wave.open(str(media), "rb") as reader:
 +                        source_out = reader.getnframes()
 +                split_sample = clip.source_in_sample + split_samples
