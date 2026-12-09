@@ -2,7 +2,7 @@ diff --git a/celstudio/v2/audio_project.py b/celstudio/v2/audio_project.py
 new file mode 100644
 --- /dev/null
 +++ b/celstudio/v2/audio_project.py
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,321 @@
 +"""Versioned native audio-project persistence for CelStudio v2.
 +
 +Audio is stored separately from script.json so audio edits have their own
@@ -209,6 +209,70 @@ new file mode 100644
 +            os.unlink(temporary)
 +
 +    return StoredAudioProject(timeline=timeline, revision=current + 1)
++
++
++def import_media(
++    root: str | Path,
++    source: str | Path,
++    destination_relative: str,
++    ffmpeg: str | None = None,
++) -> dict:
++    """Transcode an uploaded source into project-owned, normalized PCM16 WAV."""
++    project_root, _ = _project_file(root)
++    source_path = Path(source).expanduser().resolve()
++    if not source_path.is_file() or source_path.stat().st_size == 0:
++        raise AudioProjectError("uploaded audio source is missing or empty")
++    if not isinstance(destination_relative, str) or not destination_relative:
++        raise AudioProjectError("destination must be a project-relative WAV path")
++    relative = Path(destination_relative)
++    if relative.is_absolute() or ".." in relative.parts or relative.suffix.lower() != ".wav":
++        raise AudioProjectError("destination must be a safe project-relative .wav path")
++    target = (project_root / relative).resolve()
++    try:
++        target.relative_to(project_root)
++    except ValueError:
++        raise AudioProjectError("audio import destination escapes the project") from None
++    if target.exists():
++        raise AudioProjectError("audio import destination already exists")
++    executable = ffmpeg or shutil.which("ffmpeg")
++    if not executable:
++        raise AudioProjectError("FFmpeg is required to import and normalize audio media")
++    target.parent.mkdir(parents=True, exist_ok=True)
++    temporary = None
++    try:
++        with tempfile.NamedTemporaryFile(
++            prefix=".audio-import-", suffix=".wav", dir=target.parent, delete=False
++        ) as handle:
++            temporary = Path(handle.name)
++        command = [
++            executable, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
++            "-i", str(source_path), "-map", "0:a:0", "-map_metadata", "-1",
++            "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le",
++            str(temporary),
++        ]
++        try:
++            subprocess.run(command, check=True, capture_output=True, text=True)
++        except (OSError, subprocess.CalledProcessError) as exc:
++            detail = getattr(exc, "stderr", None) or str(exc)
++            raise AudioProjectError(f"FFmpeg audio import failed: {detail[-2000:]}") from exc
++        channels, samples = _read_pcm16(temporary, 48000)
++        frame_count = len(samples) // channels
++        if frame_count <= 0:
++            raise AudioProjectError("audio import produced an empty WAV")
++        os.replace(temporary, target)
++        temporary = None
++        return {
++            "path": relative.as_posix(),
++            "sample_rate": 48000,
++            "channels": channels,
++            "samples": frame_count,
++            "duration_seconds": frame_count / 48000,
++            "encoding": "pcm_s16le",
++        }
++    finally:
++        if temporary is not None:
++            temporary.unlink(missing_ok=True)
++
 +
 +def render_project_audio(
 +    root: str | Path,
