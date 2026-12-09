@@ -21,13 +21,13 @@ def _stable_id(prefix: str, *parts: str) -> str:
     return f"{prefix}-{digest}"
 
 
-def _duration(item: dict[str, Any], words: int, default_pause: float) -> float:
+def _duration(item: dict[str, Any], words: int, words_per_second: float, default_pause: float) -> float:
     explicit = item.get("duration_seconds")
     if explicit is not None:
         value = float(explicit)
     else:
         # 2.7 spoken words/second plus a short acting beat.
-        value = max(1.2, words / 2.7 + default_pause)
+        value = max(1.2, words / words_per_second + default_pause)
     if not math.isfinite(value) or value <= 0 or value > 120:
         raise ScreenplayPlanningError("Each dialogue/action duration must be in (0, 120] seconds")
     return round(value, 3)
@@ -118,7 +118,7 @@ def plan_screenplay(
                 })
                 performance = {"actor_id": actor_id}
                 if beat["type"] == "dialogue" and actor_id == speaker:
-                    performance["emotional_state"] = beat.get("emotion") or "neutral"
+                    if beat.get("emotion"):\n                        performance["emotional_state"] = beat["emotion"]
                     performance["performance_notes"] = beat.get("delivery") or "Deliver the supplied line naturally"
                 elif beat["type"] == "dialogue":
                     performance["gaze_target"] = {"entity": {"entity_id": speaker}}
