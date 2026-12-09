@@ -95,7 +95,7 @@ def test_desktop_authenticator_rejects_non_ascii_header_without_server_error():
     request = Request({
         "type": "http", "http_version": "1.1", "method": "GET",
         "scheme": "http", "path": "/", "raw_path": b"/", "query_string": b"",
-        "headers": [(b"authorization", b"Bearer ÿ")],
+        "headers": [(b"authorization", b"Bearer " + bytes([255]))],
         "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 8000),
     })
     assert authenticator.authenticate(request) is None
