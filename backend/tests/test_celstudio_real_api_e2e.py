@@ -232,7 +232,7 @@ def test_real_http_screenplay_to_native_episode_mp4(tmp_path: Path) -> None:
     probe = subprocess.run(
         [
             ffprobe, "-v", "error", "-show_entries",
-            "format=duration:stream=codec_type,codec_name,width,height,nb_frames",
+            "format=duration:stream=codec_type,codec_name,width,height,nb_frames,sample_rate,channels",
             "-of", "json", str(output),
         ],
         check=True, capture_output=True, text=True,
