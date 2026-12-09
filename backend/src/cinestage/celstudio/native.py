@@ -42,15 +42,13 @@ class NativeCelStudioAdapter:
     def from_installed_runtime(cls):
         try:
             project = import_module("celstudio.v2.project")
-        except ImportError as exc:
-            raise NativeCelStudioUnavailable(
-                "Install the pinned scorpile/CartoonAI runtime and its requirements to enable native CelStudio."
-            ) from exc
-        try:
             stage = import_module("celstudio.v2.stage")
-        except ImportError:
-            # Project editing/compilation remains usable without optional Skia renderer deps.
-            stage = None
+        except ImportError as exc:
+            if isinstance(exc, ModuleNotFoundError) and exc.name and exc.name.startswith("celstudio"):
+                hint = "Install the pinned CelStudio source checkout and expose it through PYTHONPATH."
+            else:
+                hint = "A CelStudio runtime dependency or native system library is missing (for example libEGL)."
+            raise NativeCelStudioUnavailable(f"{hint} Import failed: {exc}") from exc
         return cls(project, stage)
 
     @staticmethod
