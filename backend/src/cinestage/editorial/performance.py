@@ -17,6 +17,16 @@ def frame_boundary_to_sample(frame: int, fps_num: int, fps_den: int, sample_rate
     return q + (1 if 2 * r >= fps_num else 0)
 
 
+def sample_boundary_to_frame(sample: int, fps_num: int, fps_den: int, sample_rate: int) -> int:
+    """Map an absolute audio sample boundary to the nearest video frame (ties upward)."""
+    if sample < 0 or fps_num <= 0 or fps_den <= 0 or sample_rate <= 0:
+        raise ValueError("invalid sample or clock rate")
+    numerator = sample * fps_num
+    denominator = sample_rate * fps_den
+    q, r = divmod(numerator, denominator)
+    return q + (1 if 2 * r >= denominator else 0)
+
+
 @dataclass(frozen=True, slots=True)
 class VisemeKeyframe:
     frame: int
@@ -87,3 +97,6 @@ class PerformanceTrack:
 
     def frame_to_sample(self, frame: int) -> int:
         return frame_boundary_to_sample(frame, self.fps_num, self.fps_den, self.sample_rate)
+
+    def sample_to_frame(self, sample: int) -> int:
+        return sample_boundary_to_frame(sample, self.fps_num, self.fps_den, self.sample_rate)
