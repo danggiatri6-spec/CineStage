@@ -59,6 +59,10 @@ class ShotControlManifest(ControlModel):
             raise ValueError("reference asset IDs must be unique")
         if self.motion.source_asset_id and self.motion.source_asset_id not in ids:
             raise ValueError("motion source asset must be included in references")
+        if self.continuity_group is not None and not self.continuity_group.strip():
+            raise ValueError("continuity_group must be non-empty when supplied")
+        if any(not item.strip() for item in self.required_controls):
+            raise ValueError("required control names must be non-empty")
         linked = (self.continuity_previous_shot_id, self.continuity_next_shot_id)
         if any(value is not None and not value.strip() for value in linked):
             raise ValueError("continuity shot links must be non-empty when supplied")
