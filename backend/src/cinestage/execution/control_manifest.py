@@ -48,6 +48,8 @@ class ShotControlManifest(ControlModel):
     camera: CameraIntent = CameraIntent()
     motion: MotionIntent = MotionIntent()
     continuity_group: str | None = None
+    continuity_previous_shot_id: str | None = None
+    continuity_next_shot_id: str | None = None
     required_controls: frozenset[str] = frozenset()
 
     @model_validator(mode="after")
@@ -57,4 +59,11 @@ class ShotControlManifest(ControlModel):
             raise ValueError("reference asset IDs must be unique")
         if self.motion.source_asset_id and self.motion.source_asset_id not in ids:
             raise ValueError("motion source asset must be included in references")
+        linked = (self.continuity_previous_shot_id, self.continuity_next_shot_id)
+        if any(value is not None and not value.strip() for value in linked):
+            raise ValueError("continuity shot links must be non-empty when supplied")
+        if self.shot_id in linked:
+            raise ValueError("a shot cannot link to itself for continuity")
+        if any(value is not None for value in linked) and not self.continuity_group:
+            raise ValueError("continuity_group is required when neighboring shots are linked")
         return self
