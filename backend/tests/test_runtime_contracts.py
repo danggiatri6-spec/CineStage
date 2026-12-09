@@ -42,3 +42,13 @@ def test_runtime_capability_requires_reason_for_unavailable_features():
     with pytest.raises(ValueError, match="explain"):
         RuntimeCapability("gpu_render", False)
     assert RuntimeHealth(True, "2026-12-09T00:00:00Z").healthy
+
+
+def test_runtime_contract_rejects_unknown_deployment_and_invalid_health_timestamp():
+    with pytest.raises(ValueError, match="deployment"):
+        RuntimeDescriptor(
+            runtime_id="r", deployment="mobile", version="1",
+            project_format_version="2", capabilities=(),
+        )
+    with pytest.raises(ValueError, match="ISO-8601"):
+        RuntimeHealth(True, "not-a-time")
