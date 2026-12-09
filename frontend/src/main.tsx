@@ -62,6 +62,8 @@ function App() {
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [selectedShot, setSelectedShot] = useState("");
   const [previewTime, setPreviewTime] = useState("0");
+  const [playheadSeconds, setPlayheadSeconds] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [frameUrl, setFrameUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -449,16 +451,43 @@ function App() {
   }, [audioProject, seriesId, episodeId, token]);
 
   useEffect(() => {
+    if (!isPlaying || !timeline) return;
+    const duration = Math.max(0, Number(timeline.duration ?? 0));
+    if (playheadSeconds >= duration) { setIsPlaying(false); return; }
+    const timer = window.setInterval(() => {
+      setPlayheadSeconds((current) => {
+        const next = Math.min(duration, current + 0.05);
+        if (next >= duration) setIsPlaying(false);
+        return next;
+      });
+    }, 50);
+    return () => window.clearInterval(timer);
+  }, [isPlaying, timeline?.duration]);
+
+  const shots = timeline?.shots ?? [];
+  const playbackPosition = useMemo(() => {
+    let offset = 0;
+    for (const shot of shots) {
+      const duration = Math.max(0, Number(shot.duration ?? 0));
+      if (playheadSeconds < offset + duration || shot === shots[shots.length - 1]) {
+        return { shotId: String(shot.id ?? ""), localTime: Math.max(0, playheadSeconds - offset) };
+      }
+      offset += duration;
+    }
+    return { shotId: selectedShot, localTime: Number(previewTime) || 0 };
+  }, [shots, playheadSeconds, selectedShot, previewTime]);
+
+  useEffect(() => {
     let cancelled = false;
     let objectUrl = "";
     const loadFrame = async () => {
       setFrameUrl("");
-      if (!seriesId || !episodeId || !selectedShot) return;
+      if (!seriesId || !episodeId || !playbackPosition.shotId) return;
       try {
         const base = `/api/v1/celstudio/series/${encodeURIComponent(seriesId.trim())}`;
-        const query = new URLSearchParams({ t: previewTime || "0", width: "1280" });
+        const query = new URLSearchParams({ t: String(playbackPosition.localTime), width: "1280" });
         const response = await request(
-          `${base}/episodes/${encodeURIComponent(episodeId.trim())}/shots/${encodeURIComponent(selectedShot)}/frame?${query}`,
+          `${base}/episodes/${encodeURIComponent(episodeId.trim())}/shots/${encodeURIComponent(playbackPosition.shotId)}/frame?${query}`,
         );
         const blob = await response.blob();
         objectUrl = URL.createObjectURL(blob);
@@ -476,9 +505,8 @@ function App() {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [seriesId, episodeId, selectedShot, previewTime, token]);
+  }, [seriesId, episodeId, playbackPosition.shotId, playbackPosition.localTime, token]);
 
-  const shots = timeline?.shots ?? [];
   const selected = shots.find((shot) => String(shot.id ?? "") === selectedShot);
   const verbOptions = catalogue?.verbs?.[verbGroup] ?? [];
   const selectedVerb = verbOptions.find((verb) => verb.name === verbName);
@@ -778,7 +806,7 @@ function App() {
             <div className="shot-list">
               {shots.length ? shots.map((shot, index) => {
                 const id = String(shot.id ?? `shot-${index + 1}`);
-                return <button key={id} className={id === selectedShot ? "shot-card selected" : "shot-card"} onClick={() => { setSelectedShot(id); setPreviewTime("0"); }}>
+                return <button key={id} className={id === selectedShot ? "shot-card selected" : "shot-card"} onClick={() => { setSelectedShot(id); setPreviewTime("0"); setIsPlaying(false); setPlayheadSeconds(shots.slice(0, index).reduce((sum, item) => sum + Math.max(0, Number(item.duration ?? 0)), 0)); }}>
                   <span className="shot-index">{String(index + 1).padStart(2, "0")}</span><span className="shot-info"><strong>{String(shot.title ?? shot.name ?? id)}</strong><small>{id} · {shot.actions?.length ?? 0} actions</small></span><span className="shot-duration">{Number(shot.duration ?? 0).toFixed(1)}s</span>
                 </button>;
               }) : <div className="empty-shots">Episode 載入後，鏡頭會顯示在這裡。</div>}
@@ -788,6 +816,9 @@ function App() {
           <section className="panel-card audio-editor">
             <div className="panel-title"><div><span className="step">05</span><strong>CelStudio 原生音訊時間軸</strong></div><span className="subtle">{audioProject ? `REV ${audioProject.revision} · ${audioProject.sample_rate} HZ` : "等待載入"}</span></div>
             <div className="audio-toolbar">
+              <button className="primary-button" onClick={() => setIsPlaying((value) => !value)} disabled={!timeline || !shots.length}>{isPlaying ? "暫停" : "播放"}</button>
+              <label>播放頭（秒）<input type="number" min="0" max={timeline?.duration ?? 0} step="0.01" value={playheadSeconds.toFixed(2)} onChange={(event) => { setIsPlaying(false); setPlayheadSeconds(Math.max(0, Math.min(Number(timeline?.duration ?? 0), Number(event.target.value) || 0))); }} /></label>
+              <span className="subtle">播放頭 {playbackPosition.shotId || "—"} · {playbackPosition.localTime.toFixed(2)}s</span>
               <label className="audio-file-field">匯入音訊素材<input id="audio-media-file" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg" onChange={(event) => setAudioFile(event.target.files?.[0] ?? null)} /></label>
               <button className="small-button" onClick={() => void uploadAudioMedia()} disabled={audioBusy || !audioFile}>{audioBusy ? "處理中…" : "匯入素材"}</button>
               <button className="small-button" onClick={() => void addAudioTrack()} disabled={audioBusy || !audioProject}>＋ 新增音軌</button>
