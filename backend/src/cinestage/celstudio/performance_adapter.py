@@ -56,15 +56,16 @@ def viseme_actions_for_celstudio(
             keys.insert(0, (0, _PUPPET_MOUTH_DEFAULTS[channel]))
         if keys[-1][0] != duration_frames:
             keys.append((duration_frames, _PUPPET_MOUTH_DEFAULTS[channel]))
-        projected_times = [
-            round(float(Fraction(frame * track.fps_den, track.fps_num)), 4)
+        exact_times = [
+            float(Fraction(frame * track.fps_den, track.fps_num))
             for frame, _ in keys
         ]
-        if len(projected_times) != len(set(projected_times)):
+        celstudio_times = [round(seconds, 4) for seconds in exact_times]
+        if len(celstudio_times) != len(set(celstudio_times)):
             raise ValueError(
                 f"viseme frames collapse to the same CelStudio 1e-4-second key time on {channel}"
             )
-        for (frame, value), seconds in zip(keys, projected_times):
+        for (frame, value), seconds in zip(keys, exact_times):
             actions.append((frame, order, {
                 "on": target_actor,
                 "do": "key",
