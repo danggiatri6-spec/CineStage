@@ -58,6 +58,7 @@ function App() {
   const [audioWaveforms, setAudioWaveforms] = useState<Record<string, AudioWaveform>>({});
   const [audioZoom, setAudioZoom] = useState(80);
   const [audioHistoryBusy, setAudioHistoryBusy] = useState(false);
+  const [selectedAudioClipIds, setSelectedAudioClipIds] = useState<string[]>([]);
   const audioDragRef = useRef<{
     trackId: string; clipId: string; startX: number; startFrame: number;
     mode: "move" | "trim-start" | "trim-end"; sourceIn: number; sourceOut: number | null; mediaTotal: number | null;
@@ -333,6 +334,8 @@ function App() {
       const saved = await response.json() as { audio_project: AudioProject; revision: number };
       const next = { ...saved.audio_project, revision: saved.revision };
       setAudioProject(next);
+      const remainingClipIds = new Set(next.tracks.flatMap((track) => track.clips.map((clip) => clip.clip_id)));
+      setSelectedAudioClipIds((current) => current.filter((clipId) => remainingClipIds.has(clipId)));
       setSelectedAudioTrack((current) => next.tracks.some((track) => track.track_id === current)
         ? current : next.tracks[0]?.track_id ?? "");
     } catch (err) {
@@ -1041,6 +1044,13 @@ function App() {
               <button className="small-button" onClick={() => void addAudioTrack()} disabled={audioBusy || !audioProject}>＋ 新增音軌</button>
               <button className="small-button" onClick={() => void restoreAudioHistory("undo")} disabled={!audioProject || audioBusy || audioHistoryBusy}>↶ 撤銷</button>
               <button className="small-button" onClick={() => void restoreAudioHistory("redo")} disabled={!audioProject || audioBusy || audioHistoryBusy}>↷ 重做</button>
+              <button className="small-button danger-button" onClick={() => {
+                const selected = new Set(selectedAudioClipIds);
+                const operations = (audioProject?.tracks ?? []).flatMap((track) => track.clips
+                  .filter((clip) => selected.has(clip.clip_id))
+                  .map((clip) => ({ type: "remove_clip", track_id: track.track_id, clip_id: clip.clip_id })));
+                if (operations.length) void applyAudioOperations(operations);
+              }} disabled={!selectedAudioClipIds.length || audioBusy}>刪除所選片段（{selectedAudioClipIds.length}）</button>
               <label>時間軸縮放<input type="range" min="40" max="180" step="10" value={audioZoom} onChange={(event) => setAudioZoom(Number(event.target.value))} /></label>
               <label>素材位置（幀）<input type="number" min="0" value={audioStartFrame} onChange={(event) => setAudioStartFrame(event.target.value)} /></label>
               <button className="primary-button" onClick={() => void addAudioClip()} disabled={audioBusy || !audioMediaPath || !selectedAudioTrack}>加入所選音軌</button>
@@ -1069,9 +1079,15 @@ function App() {
                   const clipSeconds = Math.max(0.5, (sourceEnd - clip.source_in_sample) / (audioProject?.sample_rate ?? 48000));
                   const clipWidth = Math.max(120, clipSeconds * audioZoom);
                   const clipLeft = (clip.start_frame / projectFps) * audioZoom;
-                  return <div className="audio-clip" key={clip.clip_id}
+                  return <div className={`audio-clip${selectedAudioClipIds.includes(clip.clip_id) ? " selected" : ""}`} key={clip.clip_id}
                     style={{ left: `${clipLeft}px`, width: `${clipWidth}px` }}
-                    onClick={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if ((event.target as HTMLElement).closest("button")) return;
+                      setSelectedAudioClipIds((current) => event.shiftKey
+                        ? current.includes(clip.clip_id) ? current.filter((id) => id !== clip.clip_id) : [...current, clip.clip_id]
+                        : current.length === 1 && current[0] === clip.clip_id ? current : [clip.clip_id]);
+                    }}
                     onPointerDown={(event) => {
                       if ((event.target as HTMLElement).closest("button")) return;
                       const trimHandle = (event.target as HTMLElement).closest<HTMLElement>("[data-audio-trim]");
