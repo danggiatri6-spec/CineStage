@@ -231,7 +231,7 @@ configure_local_desktop_runtime(app)
 def run() -> None:
     """Run the local API server on loopback only."""
     import uvicorn
-    uvicorn.run("cinestage.director.api:app", host="127.0.0.1", port=8000, reload=False)
+    uvicorn.run(app, host="127.0.0.1", port=8000, reload=False)
 
 
 if __name__ == "__main__":
