@@ -500,3 +500,19 @@ def test_sequence_import_refuses_partial_save_when_any_shot_has_bridge_findings(
             "ep01", mapping(), expected_revision=1,
         )
     assert adapter.saved is False
+
+
+def test_bridge_normalizes_integral_float_fps_for_native_celstudio():
+    plan = director_plan()
+    plan["fps"] = 24.0
+    result = compile_director_to_celstudio_script(plan, base_script(), mapping())
+    assert result.script["fps"] == 24
+    assert isinstance(result.script["fps"], int)
+    assert not result.findings
+
+
+def test_bridge_rejects_fractional_fps_that_native_celstudio_cannot_represent():
+    plan = director_plan()
+    plan["fps"] = 23.976
+    result = compile_director_to_celstudio_script(plan, base_script(), mapping())
+    assert any(item["code"] == "celstudio.fps_non_integer" for item in result.findings)
