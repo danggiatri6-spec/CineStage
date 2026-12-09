@@ -118,8 +118,9 @@ def plan_screenplay(
                 })
                 performance = {"actor_id": actor_id}
                 if beat["type"] == "dialogue" and actor_id == speaker:
-                    if beat.get("emotion"):
                     performance["performance_notes"] = beat.get("delivery") or "Deliver the supplied line naturally"
+                    if beat.get("emotion"):
+                        performance["emotional_state"] = beat["emotion"]
                 elif beat["type"] == "dialogue":
                     performance["gaze_target"] = {"entity": {"entity_id": speaker}}
                     performance["performance_notes"] = "Listen and react; do not invent dialogue"
