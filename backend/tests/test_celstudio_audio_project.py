@@ -281,3 +281,31 @@ def test_native_audio_edit_operations_reject_duplicate_ids(tmp_path):
             fps_num=24,
             tracks=(AudioTrack(track_id="same"), AudioTrack(track_id="same")),
         ), expected_revision=0)
+
+
+
+def test_native_audio_history_undo_redo_are_revisioned_and_bounded(tmp_path):
+    media = tmp_path / "history.wav"
+    with wave.open(str(media), "wb") as writer:
+        writer.setnchannels(2)
+        writer.setsampwidth(2)
+        writer.setframerate(48000)
+        writer.writeframes(b"\x00\x00\x00\x00" * 48000)
+    timeline = AudioTimeline(fps_num=24, tracks=(AudioTrack(
+        track_id="track-history",
+        clips=(AudioClip(path=media, start_frame=0, clip_id="clip-history"),),
+    ),))
+    save_project(tmp_path, timeline, expected_revision=0)
+    edited = edit_project(tmp_path, [{
+        "type": "move_clip", "track_id": "track-history",
+        "clip_id": "clip-history", "start_frame": 24,
+    }], expected_revision=1)
+    assert edited.revision == 2
+    undone = audio_project.restore_history(tmp_path, "undo", expected_revision=2)
+    assert undone.revision == 3
+    assert load_project(tmp_path).timeline.tracks[0].clips[0].start_frame == 0
+    redone = audio_project.restore_history(tmp_path, "redo", expected_revision=3)
+    assert redone.revision == 4
+    assert load_project(tmp_path).timeline.tracks[0].clips[0].start_frame == 24
+    with pytest.raises(AudioProjectError, match="revision conflict"):
+        audio_project.restore_history(tmp_path, "undo", expected_revision=2)
