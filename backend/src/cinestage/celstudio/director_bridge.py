@@ -177,10 +177,67 @@ def compile_director_to_celstudio_script(
                 })
                 continue
             px, py = mapping.projection.point(p)
+    camera = {}
+    camera_intent = plan.get("camera") or {}
+    shot_size = camera_intent.get("shot_size")
+    if shot_size:
+        target_ids = (camera_intent.get("composition") or {}).get("subject_priority") or actor_ids
+        missing_targets = [actor for actor in target_ids if actor not in actor_positions]
+        if missing_targets:
+            findings.append({
+                "code": "celstudio.camera_subject_unresolved",
+                "severity": "requires_director_review",
+                "path": "camera.composition.subject_priority",
+                "message": "Camera framing references actors without calibrated blocking: " + ", ".join(missing_targets),
+            })
+        elif shot_size not in {"CU", "MCU", "MS", "WS"}:
+            findings.append({
+                "code": "celstudio.camera_shot_size_unsupported",
+                "severity": "requires_director_review",
+                "path": "camera.shot_size",
+                "message": f"Unsupported native camera shot size: {shot_size}",
+            })
+        else:
+            world = base_script.get("world") or [1280, 720]
+            if not isinstance(world, (list, tuple)) or len(world) != 2:
+                findings.append({
+                    "code": "celstudio.camera_world_invalid",
+                    "severity": "requires_director_review",
+                    "path": "world",
+                    "message": "Native camera framing requires a two-dimensional world size.",
+                })
+            else:
+                points = [actor_positions[actor] for actor in target_ids]
+                centers_x = [point[0] for point in points]
+                centers_y = [point[1] - 170.0 * mapping.default_scale for point in points]
+                actor_width = 460.0 * mapping.default_scale
+                actor_height = 460.0 * mapping.default_scale
+                bounds_w = max(centers_x) - min(centers_x) + actor_width
+                bounds_h = actor_height
+                center_x = (min(centers_x) + max(centers_x)) / 2.0
+                center_y = sum(centers_y) / len(centers_y)
+                height_fraction = {"CU": 0.92, "MCU": 0.72, "MS": 0.52, "WS": 0.34}[shot_size]
+                width_fraction = {"CU": 0.84, "MCU": 0.84, "MS": 0.82, "WS": 0.88}[shot_size]
+                zoom_h = height_fraction * float(world[1]) / max(bounds_h, 1.0)
+                zoom_w = width_fraction * float(world[0]) / max(bounds_w, 1.0)
+                zoom = min(zoom_h, zoom_w)
+                if not math.isfinite(zoom) or zoom <= 0:
+                    findings.append({
+                        "code": "celstudio.camera_zoom_invalid",
+                        "severity": "requires_director_review",
+                        "path": "camera.shot_size",
+                        "message": "Could not derive a finite native camera zoom from the declared blocking.",
+                    })
+                else:
+                    camera = {
+                        "x": [[0.0, round(center_x, 4)]],
+                        "y": [[0.0, round(center_y, 4)]],
+                        "zoom": [[0.0, round(max(0.25, min(3.0, zoom)), 5)]],
+                    }
     shot = {
         "id": shot_id, "duration": duration, "set": mapping.set_name,
         "description": plan.get("scene_summary", "DirectorPlan generated shot"),
-        "actors": actor_specs, "props": [], "actions": []
+        "actors": actor_specs, "props": [], "actions": [], **({"camera": camera} if camera else {})
     }
     actions = shot["actions"]
 
@@ -585,6 +642,65 @@ def import_director_plan_into_episode(
         "script": saved.script,
         "revision": saved.revision,
         "shot_id": result.script["shots"][-1]["id"],
+        "saved": True,
+        "findings": [],
+        "native_validation": [],
+    }
+
+
+
+def import_director_sequence_into_episode(
+    director_plans: list[dict[str, Any]],
+    approved_shot_ids: list[str],
+    adapter: Any,
+    series_root: Any,
+    episode_id: str,
+    mapping: CelStudioDirectorMapping,
+    *,
+    expected_revision: int,
+) -> dict[str, Any]:
+    """Atomically compile and save an explicitly approved multi-shot sequence."""
+    if not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 0:
+        raise ValueError("expected_revision must be a non-negative integer")
+    if not isinstance(director_plans, list) or not director_plans or len(director_plans) > 500:
+        raise ValueError("director_plans must contain between 1 and 500 plans")
+    if not isinstance(approved_shot_ids, list) or any(not isinstance(item, str) or not item for item in approved_shot_ids):
+        raise ValueError("approved_shot_ids must be a list of non-empty shot IDs")
+    shot_ids = [plan.get("shot_id") for plan in director_plans if isinstance(plan, dict)]
+    if len(shot_ids) != len(director_plans) or any(not item for item in shot_ids) or len(set(shot_ids)) != len(shot_ids):
+        raise DirectorEpisodeImportRejected("Sequence contains invalid or duplicate shot IDs")
+    if set(approved_shot_ids) != set(shot_ids) or len(approved_shot_ids) != len(shot_ids):
+        raise DirectorEpisodeImportRejected("Every sequence shot must be explicitly approved exactly once")
+    loaded = adapter.load_episode(series_root, episode_id)
+    if loaded.get("revision") != expected_revision:
+        raise DirectorEpisodeImportRejected(
+            f"Episode revision conflict: expected {expected_revision}, current {loaded.get('revision')}"
+        )
+    script = loaded["script"]
+    for plan in director_plans:
+        result = compile_director_to_celstudio_script(
+            plan, script, mapping, native_adapter=adapter, project_root=loaded["root"],
+        )
+        if result.findings:
+            raise DirectorEpisodeImportRejected({
+                "reason": "director sequence bridge requires review",
+                "shot_id": plan["shot_id"],
+                "findings": list(result.findings),
+            })
+        script = result.script
+    diagnostics = adapter.validate(loaded["root"], script)
+    if diagnostics:
+        raise DirectorEpisodeImportRejected({
+            "reason": "native CelStudio validation failed",
+            "native_validation": diagnostics,
+        })
+    saved = adapter.save_episode(
+        series_root, episode_id, script, expected_revision=expected_revision,
+    )
+    return {
+        "script": saved.script,
+        "revision": saved.revision,
+        "shot_ids": shot_ids,
         "saved": True,
         "findings": [],
         "native_validation": [],
