@@ -18,8 +18,9 @@ The first native implementation slices are being maintained as ordered patches a
 - `celstudio/v2/audio.py`: deterministic PCM16 WAV timeline mixdown, rational frame-to-sample conversion (nearest sample, exact ties round up), clip/track gain, pan, mute, fades and saturating output.
 - `celstudio/v2/audio_project.py`: versioned `audio.json` persistence, independent optimistic revision counter, previous-version backup, project-relative media references and path-traversal/symlink escape checks.
 - CineStage-owned regression tests exercise the native modules when the pinned CelStudio runtime is present; backend-only test runs skip these optional runtime tests.
+- CelStudio's full-film render path now detects a saved `audio.json`, renders picture to a temporary silent MP4, mixes the native timeline to WAV and muxes AAC audio with FFmpeg while stream-copying the video. Single-shot renders remain silent by design because their local frame origin is not yet mapped to the full-project audio clock.
 
-This is a foundation, not completion of P0. Current limits: PCM16 WAV only, source sample rate must already match the project rate, mono/stereo only, no resampler/prober, no waveform cache, no bus/automation system, and no FFmpeg mux/export integration yet.
+This is a working first vertical slice, not completion of P0. Current limits: PCM16 WAV only, source sample rate must already match the project rate, mono/stereo only, no resampler/prober, no waveform cache, no bus/automation system, and no media-import UI or loudness/export validation report yet.
 
 The first audio milestone is not "AI voice generation". It is a deterministic, editable, frame-aligned native audio timeline that can use:
 - user-recorded/imported audio;
