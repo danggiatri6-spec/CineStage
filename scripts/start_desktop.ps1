@@ -30,8 +30,12 @@ if ($Py) {
 } else {
     $PythonCommand = "python"
     $PythonPrefix = @()
-    & $PythonCommand --version
+    $PythonVersion = & $PythonCommand -c "import sys; print(f\u0027{sys.version_info.major}.{sys.version_info.minor}\u0027)"
     if ($LASTEXITCODE -ne 0) { throw "Python 3.11+ is required. Install Python and retry." }
+    $VersionParts = $PythonVersion.Trim().Split(".")
+    if ([int]$VersionParts[0] -lt 3 -or ([int]$VersionParts[0] -eq 3 -and [int]$VersionParts[1] -lt 11)) {
+        throw "Python 3.11+ is required; found $PythonVersion."
+    }
 }
 
 $Venv = Join-Path $RepoRoot ".venv"
