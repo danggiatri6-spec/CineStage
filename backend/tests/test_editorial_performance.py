@@ -52,3 +52,19 @@ def test_performance_track_samples_visemes_phonemes_and_acting_cues():
     assert [item.phoneme for item in track.active_phonemes(1300)] == ["m"]
     assert [item.kind for item in track.active_acting_cues(12)] == ["gaze"]
     assert track.active_acting_cues(24) == ()
+
+
+def test_performance_track_rejects_non_finite_duplicate_and_overlapping_timing():
+    import math
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        VisemeKeyframe(0, math.nan, 0.0, 0.0)
+    with pytest.raises(ValueError, match="unique"):
+        PerformanceTrack(
+            actor_id="lead", sample_rate=48000, fps_num=24,
+            visemes=(VisemeKeyframe(0, 0, 0, 0), VisemeKeyframe(0, 1, 1, 1)),
+        )
+    with pytest.raises(ValueError, match="must not overlap"):
+        PerformanceTrack(
+            actor_id="lead", sample_rate=48000, fps_num=24,
+            phonemes=(PhonemeEvent("a", 0, 100, "open"), PhonemeEvent("b", 99, 200, "closed")),
+        )
