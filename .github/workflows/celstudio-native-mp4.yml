@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - feature/native-offline-export
+      - work/real-production-e2e
   pull_request:
     branches:
       - feature/director-core-v1
+      - feature/native-offline-export
       - main
     paths:
       - "backend/**"
@@ -25,6 +27,7 @@ jobs:
     env:
       CINESTAGE_RUNTIME_DIR: ${{ github.workspace }}/.runtime/celstudio
       CINESTAGE_CELSTUDIO_PROJECT_ROOT: ${{ github.workspace }}/.runtime/celstudio/projects/taller-v3
+      CINESTAGE_SHOWCASE_OUTPUT: ${{ github.workspace }}/artifacts/cinestage-20s-mandarin-showcase.mp4
     steps:
       - name: Checkout CineStage
         uses: actions/checkout@v4
@@ -41,8 +44,16 @@ jobs:
       - name: Install native renderer and media tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1 libgl1 libgles2 ffmpeg
+          sudo apt-get install -y libegl1 libgl1 libgles2 ffmpeg espeak-ng
       - name: Provision pinned runtime and render real MP4
         run: |
-          bash scripts/bootstrap_celstudio.sh python -m pytest \
-            backend/tests/test_celstudio_native_mp4_integration.py -q
+          bash scripts/bootstrap_celstudio.sh python -m pytest backend/tests/test_celstudio_native_mp4_integration.py backend/tests/test_celstudio_real_api_e2e.py -q
+
+      - name: Upload playable native animation showcase
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cinestage-20s-mandarin-showcase
+          path: artifacts/cinestage-20s-mandarin-showcase.mp4
+          if-no-files-found: error
+          retention-days: 14
