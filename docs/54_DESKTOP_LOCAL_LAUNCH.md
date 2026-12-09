@@ -14,10 +14,10 @@ Install the backend and provision the pinned CelStudio runtime first. Then set:
 - `CINESTAGE_DESKTOP_TOKEN`: a random secret of at least 32 characters.
 - `CINESTAGE_DESKTOP_PORT`: optional local port (default 8000).
 
-Launch with `cinestage-desktop`. The server binds exclusively to
-`127.0.0.1`; it never exposes a local filesystem workspace on a public
-network interface. The UI supplies the bearer token in its existing token
-field. Requests without the token fail closed.
+Launch with `cinestage-desktop`. The launcher serves the built React UI and API from the same origin. The server
+binds exclusively to `127.0.0.1`; it never exposes a local filesystem workspace
+on a public network interface. The UI supplies the bearer token in its existing
+token field. Requests without the token fail closed.
 
 Example (PowerShell):
 
