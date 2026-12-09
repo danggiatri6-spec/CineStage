@@ -50,3 +50,18 @@ coverage, and IDs continue to be produced by the deterministic planner.
 
 The response remains `review_required`; it is not automatically imported into
 a production episode or sent to a video provider.
+
+
+## Direct screenplay-to-coverage endpoint
+
+For callers that want the complete deterministic planning pass in one request,
+use `POST /api/v1/director/plan-screenplay-text-coverage`. It performs the
+same conservative parse, creates the review-required beat plans, and expands
+them into the canonical frame-based coverage sequence. Optional
+`coverage_selection` keys are source beat shot IDs and values are ordered
+coverage-role lists. The returned timeline has an explicit frame count, and
+every shot carries an exclusive `start_frame` / `end_frame` interval.
+
+The endpoint still does not resolve real character/set versions or submit any
+provider job. The resulting plans retain unresolved asset constraints until
+the caller supplies and reviews actual asset mappings.
