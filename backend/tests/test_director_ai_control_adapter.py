@@ -1,0 +1,118 @@
+import pytest
+
+from cinestage.director.ai_control_adapter import (
+    AIControlAdapterError,
+    director_sequence_to_manifests,
+)
+from cinestage.director.compiler_models import ProviderCapabilities
+from cinestage.execution.capability_negotiation import negotiate_shot_controls
+
+
+def _ref(asset_id="hero-v1", actor_id="hero", sha=None):
+    return {
+        "asset_id": asset_id,
+        "role": "character",
+        "content_sha256": sha or "a" * 64,
+        "uri": f"asset://project/{asset_id}",
+        "actor_id": actor_id,
+    }
+
+
+def _shot(shot_id, scene="scene-1", frames=48, actor="hero", size="MCU"):
+    return {
+        "shot_id": shot_id,
+        "scene_id": scene,
+        "duration_frames": frames,
+        "shot_size": size,
+        "director_plan": {
+            "scene_id": scene,
+            "scene_summary": "A hero enters the room.",
+            "participants": [{"actor_id": actor}],
+            "camera": {"shot_size": size},
+            "beats": [{"action": "Walks into the room.", "dialogue_text": "I am here."}],
+            "prop_state_events": [],
+            "hard_constraints": [],
+        },
+    }
+
+
+def _sequence(shots):
+    return {"fps": 24, "shots": shots}
+
+
+def test_builds_frame_accurate_manifests_and_same_scene_continuity_chain():
+    bindings = {"hero": [_ref()]}
+    result = director_sequence_to_manifests(
+        _sequence([_shot("s1"), _shot("s2", frames=24), _shot("s3", scene="scene-2")]),
+        project_id="p1", episode_id="e1", asset_bindings=bindings,
+    )
+    assert [m.duration_seconds for m in result] == [2.0, 1.0, 2.0]
+    assert result[0].continuity_next_shot_id == "s2"
+    assert result[1].continuity_previous_shot_id == "s1"
+    assert result[1].continuity_next_shot_id is None
+    assert result[2].continuity_group == "scene:scene-2"
+    assert result[0].camera.shot_size == "close_up"
+    assert "Dialogue (preserve exact wording): I am here." in result[0].prompt
+
+
+def test_missing_actor_binding_fails_closed():
+    with pytest.raises(AIControlAdapterError, match="missing character asset binding"):
+        director_sequence_to_manifests(
+            _sequence([_shot("s1")]), project_id="p1", episode_id="e1", asset_bindings={},
+        )
+
+
+def test_no_scene_reference_is_invented_when_no_scene_binding_exists():
+    result = director_sequence_to_manifests(
+        _sequence([_shot("s1")]), project_id="p1", episode_id="e1",
+        asset_bindings={"hero": [_ref()]},
+    )
+    assert [r.role for r in result[0].references] == ["character"]
+
+
+def test_invalid_sha256_and_empty_uri_are_rejected():
+    with pytest.raises(AIControlAdapterError, match="invalid asset binding"):
+        director_sequence_to_manifests(
+            _sequence([_shot("s1")]), project_id="p1", episode_id="e1",
+            asset_bindings={"hero": [_ref(sha="not-a-hash")]},
+        )
+    bad = _ref()
+    bad["uri"] = " "
+    with pytest.raises(AIControlAdapterError, match="invalid asset binding"):
+        director_sequence_to_manifests(
+            _sequence([_shot("s1")]), project_id="p1", episode_id="e1",
+            asset_bindings={"hero": [bad]},
+        )
+
+
+def test_actor_binding_must_match_participant_identity():
+    with pytest.raises(AIControlAdapterError, match="actor_id mismatch"):
+        director_sequence_to_manifests(
+            _sequence([_shot("s1")]), project_id="p1", episode_id="e1",
+            asset_bindings={"hero": [_ref(actor_id="someone-else")]},
+        )
+
+
+def test_required_controls_flow_into_fail_closed_provider_negotiation():
+    manifest = director_sequence_to_manifests(
+        _sequence([_shot("s1")]), project_id="p1", episode_id="e1",
+        asset_bindings={"hero": [_ref()]},
+        required_controls=frozenset({"depth_map_input"}),
+    )[0]
+    capabilities = ProviderCapabilities(
+        provider_id="provider", model_id="model", capability_version="v1",
+        supported_modes=("video",), supported_fields=("character_reference",),
+        max_duration_seconds=10, supported_fps=(24,), supported_aspect_ratios=("16:9",),
+        max_reference_images=4,
+    )
+    decision = negotiate_shot_controls(manifest, capabilities)
+    assert decision.accepted is False
+    assert decision.unsupported_required_controls == ("depth_map_input",)
+
+
+def test_duplicate_shot_ids_are_rejected():
+    with pytest.raises(AIControlAdapterError, match="duplicate shot_id"):
+        director_sequence_to_manifests(
+            _sequence([_shot("s1"), _shot("s1")]), project_id="p1", episode_id="e1",
+            asset_bindings={"hero": [_ref()]},
+        )
