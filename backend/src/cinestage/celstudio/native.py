@@ -421,6 +421,15 @@ class NativeCelStudioAdapter:
         persisted = json.loads((path / "audio.json").read_text(encoding="utf-8"))
         return {"audio_project": persisted, "revision": saved.revision}
 
+    def episode_audio_waveform(self, root, episode_id, media_relative_path, buckets=1000):
+        """Read bounded waveform peaks for one project-owned Episode audio asset."""
+        path = self._episode_root(root, episode_id)
+        try:
+            audio_project = import_module("celstudio.v2.audio_project")
+        except ImportError as exc:
+            raise NativeCelStudioUnavailable("Pinned CelStudio runtime has no native waveform API") from exc
+        return audio_project.waveform_peaks(path, media_relative_path, buckets=buckets)
+
     def import_episode_audio_media(self, root, episode_id, source):
         """Import uploaded media into a normalized, project-owned Episode WAV asset."""
         path = self._episode_root(root, episode_id)
