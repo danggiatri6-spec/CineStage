@@ -23,6 +23,7 @@ def test_builds_pinned_character_reference_from_catalogue_record():
     assert refs[0].actor_id == "alice"
     assert refs[0].role == "character"
     assert refs[0].content_sha256 == "a" * 64
+    assert refs[0].version_id == "v1"
     assert refs[0].uri == "project://assets/portrait-a.png"
 
 
