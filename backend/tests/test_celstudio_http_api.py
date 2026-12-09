@@ -365,6 +365,16 @@ class FakeSeriesAdapter(FakeAdapter):
             raise type("ScriptError", (Exception,), {})("stale revision")
         return SimpleNamespace(root=Path(root) / "episodes" / episode_id, script=script,
                                revision=3, stored_script={**script, "revision": 3})
+    def episode_audio_media_path(self, root, episode_id, media_relative_path):
+        from pathlib import Path
+        candidate = Path(media_relative_path)
+        if candidate.is_absolute() or ".." in candidate.parts:
+            raise ValueError("media_path must stay inside the Episode workspace")
+        resolved = (Path(root) / candidate).resolve()
+        resolved.relative_to(Path(root).resolve())
+        if not resolved.is_file() or resolved.suffix.lower() != ".wav":
+            raise FileNotFoundError("audio media not found")
+        return resolved
     def episode_audio_waveform(self, root, episode_id, media_relative_path, buckets=1000):
         return {
             "path": media_relative_path, "sample_rate": 48000, "channels": 2,
@@ -746,3 +756,44 @@ def test_series_episode_audio_history_undo_redo_uses_write_scope_and_revision(tm
     reader = make_series_client(tmp_path, scopes=frozenset({"scripts:read"}))
     denied = reader.post(base + "/undo", json={"expected_revision": 3})
     assert denied.status_code == 403
+
+
+def test_series_episode_audio_media_stream_supports_byte_ranges_and_private_cache(tmp_path):
+    audio = bytes(range(256)) * 4
+    (tmp_path / "preview.wav").write_bytes(audio)
+    client = make_series_client(tmp_path)
+    path = "/api/v1/celstudio/series/demo/episodes/ep-01/audio/media"
+
+    full = client.get(path, params={"media_path": "preview.wav"})
+    assert full.status_code == 200
+    assert full.content == audio
+    assert full.headers["accept-ranges"] == "bytes"
+    assert full.headers["content-type"] == "audio/wav"
+    assert full.headers["cache-control"] == "private, no-store"
+
+    partial = client.get(path, params={"media_path": "preview.wav"},
+                         headers={"Range": "bytes=10-19"})
+    assert partial.status_code == 206
+    assert partial.content == audio[10:20]
+    assert partial.headers["content-range"] == f"bytes 10-19/{len(audio)}"
+
+    suffix = client.get(path, params={"media_path": "preview.wav"},
+                        headers={"Range": "bytes=-8"})
+    assert suffix.status_code == 206
+    assert suffix.content == audio[-8:]
+
+    invalid = client.get(path, params={"media_path": "preview.wav"},
+                         headers={"Range": "bytes=9999-"})
+    assert invalid.status_code == 416
+    assert invalid.headers["content-range"] == f"bytes */{len(audio)}"
+
+
+def test_series_episode_audio_media_stream_rejects_unsafe_paths_and_requires_read_scope(tmp_path):
+    (tmp_path / "preview.wav").write_bytes(b"RIFF")
+    path = "/api/v1/celstudio/series/demo/episodes/ep-01/audio/media"
+    client = make_series_client(tmp_path)
+    unsafe = client.get(path, params={"media_path": "../preview.wav"})
+    assert unsafe.status_code == 400
+
+    denied = make_series_client(tmp_path, scopes=frozenset())
+    assert denied.get(path, params={"media_path": "preview.wav"}).status_code == 403
