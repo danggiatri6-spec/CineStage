@@ -36,7 +36,7 @@ class ExecutionService:
         lookup = getattr(self.providers, "provider_for", None)
         if callable(lookup):
             return lookup(provider_id, model_id)
-        provider = self._provider_for(provider_id, model_id)
+        provider = self.providers.get(provider_id)
         if provider is None or getattr(provider, "model_id", None) != model_id:
             return None
         return provider
@@ -226,7 +226,7 @@ class ExecutionService:
         self._verify_authoritative_asset_snapshot(package, principal)
         self._verify_provider_capabilities(package, route)
         provider_id, model_id = package.get("provider_id"), package.get("model_id")
-        provider = self.providers.get(provider_id)
+        provider = self._provider_for(provider_id, model_id)
         if not provider_id or not model_id or provider is None or provider.model_id != model_id:
             raise ExecutionRejectedError("registered provider/model does not match the compiled prompt package")
         if package.get("intent_revision_id") != revision.revision_id or package.get("intent_sha256") != revision.content_sha256:
@@ -262,7 +262,7 @@ class ExecutionService:
         self._verify_authoritative_asset_snapshot(package, principal)
         self._verify_provider_capabilities(package, route)
         provider_id, model_id = package.get("provider_id"), package.get("model_id")
-        provider = self.providers.get(provider_id)
+        provider = self._provider_for(provider_id, model_id)
         if provider is None or provider.model_id != model_id:
             raise ExecutionRejectedError("registered provider/model does not match the compiled prompt package")
         if package.get("intent_revision_id") != revision.revision_id or package.get("intent_sha256") != revision.content_sha256:
