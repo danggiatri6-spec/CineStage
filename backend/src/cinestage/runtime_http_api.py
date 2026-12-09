@@ -37,7 +37,7 @@ def describe_runtime(
 
 @router.get("/health")
 def runtime_health(
-    request,
+    request: Request,
     principal: ExecutionPrincipal = Depends(require_execution_principal),
 ):
     """Return authenticated runtime health without exposing filesystem details."""
