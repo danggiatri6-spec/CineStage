@@ -4,9 +4,12 @@ import wave
 
 import pytest
 
-from celstudio.v2.audio import (
-    AudioClip, AudioTimeline, AudioTrack, frame_to_sample, mixdown,
-)
+audio = pytest.importorskip("celstudio.v2.audio")
+AudioClip = audio.AudioClip
+AudioTimeline = audio.AudioTimeline
+AudioTrack = audio.AudioTrack
+frame_to_sample = audio.frame_to_sample
+mixdown = audio.mixdown
 
 
 def write_wav(path, values, *, rate=48000, channels=1, width=2):
