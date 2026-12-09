@@ -59,6 +59,7 @@ function App() {
   const [audioZoom, setAudioZoom] = useState(80);
   const [audioHistoryBusy, setAudioHistoryBusy] = useState(false);
   const audioDragRef = useRef<{ trackId: string; clipId: string; startX: number; startFrame: number } | null>(null);
+  const lastFrameRequestRef = useRef(0);
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [selectedShot, setSelectedShot] = useState("");
   const [previewTime, setPreviewTime] = useState("0");
@@ -481,6 +482,11 @@ function App() {
     let cancelled = false;
     let objectUrl = "";
     const loadFrame = async () => {
+      if (isPlaying) {
+        const now = Date.now();
+        if (now - lastFrameRequestRef.current < 200) return;
+        lastFrameRequestRef.current = now;
+      }
       setFrameUrl("");
       if (!seriesId || !episodeId || !playbackPosition.shotId) return;
       try {
@@ -505,7 +511,7 @@ function App() {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [seriesId, episodeId, playbackPosition.shotId, playbackPosition.localTime, token]);
+  }, [seriesId, episodeId, playbackPosition.shotId, playbackPosition.localTime, token, isPlaying]);
 
   const selected = shots.find((shot) => String(shot.id ?? "") === selectedShot);
   const verbOptions = catalogue?.verbs?.[verbGroup] ?? [];
