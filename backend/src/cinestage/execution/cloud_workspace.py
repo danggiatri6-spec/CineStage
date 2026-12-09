@@ -71,7 +71,6 @@ def validate_workspace_manifest(entries: tuple[WorkspaceFile, ...] | list[Worksp
             raise TypeError(f"workspace manifest entry {index} must be WorkspaceFile")
         path = entry.relative_path
                 or "\\" in path or "\x00" in path
-                or "\\\\" in path or "\\x00" in path
                 or any(part in ("", ".", "..") for part in path.split("/"))):
             raise ValueError(f"workspace manifest entry {index} has an unsafe relative path")
         if path in seen:
