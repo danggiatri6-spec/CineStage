@@ -23,7 +23,7 @@ def main() -> int:
 
     results: list[tuple[str, bool, str, bool]] = []
     results.append(check("Python >= 3.11", sys.version_info >= (3, 11), sys.version.split()[0]))
-    for executable in ("git", "ffmpeg", "ffprobe"):
+    for executable in ("git", "ffmpeg", "ffprobe", "node", "npm"):
         resolved = shutil.which(executable)
         results.append(check(executable, resolved is not None, resolved or "not found on PATH"))
 

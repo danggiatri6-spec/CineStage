@@ -17,6 +17,7 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE_URL = "http://127.0.0.1:8000"
+STUDIO_URL = "http://127.0.0.1:5173/"
 
 
 def request_json(path: str, *, token: str, method: str = "GET", payload=None):
@@ -100,6 +101,22 @@ def main() -> int:
                 if not ready:
                     raise RuntimeError("local API did not become healthy within 10 minutes")
 
+                studio_ready = False
+                studio_deadline = time.monotonic() + 120
+                while time.monotonic() < studio_deadline:
+                    if process.poll() is not None:
+                        break
+                    try:
+                        with urlopen(STUDIO_URL, timeout=3) as response:
+                            html = response.read(4096).decode("utf-8", errors="replace")
+                            if response.status == 200 and "<html" in html.lower():
+                                studio_ready = True
+                                break
+                    except (OSError, URLError):
+                        time.sleep(1)
+                if not studio_ready:
+                    raise RuntimeError("Director Studio frontend did not become ready at http://127.0.0.1:5173")
+
                 created = request_json(
                     "/api/v1/celstudio/series/ci-series/episodes",
                     token=token, method="POST",
@@ -115,7 +132,7 @@ def main() -> int:
                 if not any(item.get("id") == "ci-episode" for item in episodes):
                     raise RuntimeError("Created Episode was not returned by the Series listing")
 
-                print("PASS: pinned CelStudio bootstrap, native Series creation, local API auth, and Episode CRUD")
+                print("PASS: pinned CelStudio bootstrap, local API + Studio startup, auth, Series creation, and Episode CRUD")
                 return 0
             except Exception:
                 log.flush()
