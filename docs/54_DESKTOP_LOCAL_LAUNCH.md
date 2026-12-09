@@ -18,7 +18,8 @@ Launch with `cinestage-desktop`. The launcher serves the built React UI and API 
 reads the configured logical Series ID from `/api/v1/desktop/config` (the
 endpoint never exposes the filesystem path or bearer token). If the Episode ID
 field is left blank, the UI loads the first Episode returned by the authenticated
-Series API. The user still enters the local bearer token in the connection
+Series API. The connection panel can also create a new Episode through the native
+Series API and open it immediately. The user still enters the local bearer token in the connection
 panel. The server binds exclusively to `127.0.0.1`; it never exposes a local
 filesystem workspace on a public network interface. Requests without the token
 fail closed.
