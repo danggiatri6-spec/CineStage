@@ -1,0 +1,42 @@
+diff --git a/celstudio/v2/api.py b/celstudio/v2/api.py
+--- a/celstudio/v2/api.py
++++ b/celstudio/v2/api.py
+@@ -1043,19 +1043,29 @@
+             (home/'renders').mkdir(exist_ok=True)
+             filename = f'{jid}-{shot or "pelicula"}.mp4'
+             destination = home/'renders'/filename
+             if destination.exists():
+                 raise ContractError(msg('a.el_archivo_de_render_ya'))
+-            try:
+-                result = render_film(home/'film.json', destination, width, [shot] if shot else None, None, None, 20, update, cancelled)
+-            finally:
+-                parts = destination.with_name(destination.stem+'.parts')
+-                for _ in range(20):         # after a cancel Windows may still hold the files of stopped workers for a moment
+-                    shutil.rmtree(parts, ignore_errors=True)
+-                    if not parts.exists():
+-                        break
+-                    time.sleep(.5)
++            render_path = destination
++            include_audio = shot is None and (home/'audio.json').is_file()
++            if include_audio:
++                render_path = destination.with_name(destination.stem+'.silent.mp4')
++            try:
++                result = render_film(home/'film.json', render_path, width, [shot] if shot else None, None, None, 20, update, cancelled)
++                if include_audio:
++                    from .audio_project import render_project_audio
++                    audio_result = render_project_audio(home, render_path, destination, result['frames'])
++                    result = {**result, 'audio': audio_result}
++            finally:
++                parts = render_path.with_name(render_path.stem+'.parts')
++                for _ in range(20):         # after a cancel Windows may still hold the files of stopped workers for a moment
++                    shutil.rmtree(parts, ignore_errors=True)
++                    if not parts.exists():
++                        break
++                    time.sleep(.5)
++                if render_path != destination:
++                    render_path.unlink(missing_ok=True)
+             return {**result, 'file': filename, 'url': f'/files/{pid}/renders/{filename}'}
+         return studio.start_task(pid, 'render-v2', work)
+ 
+     # ---- routing ----
+     def handle_series(self, rest, method, query, body, json_type):
