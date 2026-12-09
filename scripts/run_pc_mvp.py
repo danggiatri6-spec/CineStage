@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 
@@ -23,6 +24,10 @@ def main() -> int:
 
     if sys.version_info < (3, 11):
         print("Python 3.11 or newer is required.", file=sys.stderr)
+        return 2
+    missing_tools = [name for name in ("git", "ffmpeg", "ffprobe") if shutil.which(name) is None]
+    if missing_tools:
+        print("Required command-line tools missing from PATH: " + ", ".join(missing_tools), file=sys.stderr)
         return 2
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", args.series_id):
         print("Series ID must contain only letters, digits, underscore or hyphen.", file=sys.stderr)
