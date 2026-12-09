@@ -57,3 +57,16 @@ def test_viseme_projection_rejects_keyframes_outside_shot():
 def test_viseme_projection_returns_no_actions_for_empty_track():
     track = PerformanceTrack(actor_id="lead", sample_rate=48000, fps_num=24)
     assert viseme_actions_for_celstudio(track, duration_frames=24) == []
+
+
+
+def test_viseme_projection_rejects_keys_that_celstudio_would_round_together():
+    track = PerformanceTrack(
+        actor_id="lead", sample_rate=48000, fps_num=30000,
+        visemes=(
+            VisemeKeyframe(0, 0.0, 1.0, 0.0),
+            VisemeKeyframe(1, 0.8, 0.5, 0.2),
+        ),
+    )
+    with pytest.raises(ValueError, match="collapse to the same"):
+        viseme_actions_for_celstudio(track, duration_frames=2)
