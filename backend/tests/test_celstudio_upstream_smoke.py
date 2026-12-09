@@ -382,4 +382,4 @@ def test_director_coverage_sequence_imports_and_renders_with_real_celstudio(real
         png = adapter.render_episode_frame(
             series_root, "ep01", item["shot_id"], 0.0, width=320,
         )
-        assert png.startswith(b"\\x89PNG\\r\\n\\x1a\\n")
+        assert png.startswith(b"\x89PNG\r\n\x1a\n")
