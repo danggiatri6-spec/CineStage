@@ -1,5 +1,4 @@
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -28,7 +27,7 @@ class FakeProcess:
     def __init__(self, command, **kwargs):
         self.command = command
         self.stdin = self
-        self.stderr = SimpleNamespace(read=lambda: b"")
+        self.stderr_file = kwargs.get("stderr")
         self.closed = False
         self.returncode = None
 
@@ -43,6 +42,8 @@ class FakeProcess:
 
     def wait(self):
         assert self.closed
+        if self.stderr_file is not None:
+            self.stderr_file.write(b"")
         Path(self.command[-1]).write_bytes(b"mp4")
         self.returncode = 0
         return 0
@@ -128,3 +129,24 @@ def test_native_export_resets_frame_index_for_each_shot(monkeypatch, tmp_path):
     frames = adapter.stage_instances[0].frame_indices
     assert frames[:2] == [("shot-1", 0), ("shot-1", 1)]
     assert frames[24:26] == [("shot-2", 0), ("shot-2", 1)]
+
+
+
+def test_native_export_reports_ffmpeg_failure_without_pipe_deadlock(monkeypatch, tmp_path):
+    episode = tmp_path / "episodes" / "ep01"
+    episode.mkdir(parents=True)
+    monkeypatch.setattr(render_export.shutil, "which", lambda name: "/usr/bin/ffmpeg")
+
+    class FailedProcess(FakeProcess):
+        def wait(self):
+            assert self.closed
+            self.stderr_file.write(b"encoder failed")
+            self.returncode = 1
+            return 1
+
+    monkeypatch.setattr(render_export.subprocess, "Popen", FailedProcess)
+    with pytest.raises(render_export.NativeEpisodeExportError, match="encoder failed"):
+        render_export.render_episode_video(
+            FakeAdapter(episode), tmp_path, "ep01", include_audio=False
+        )
+    assert not list((episode / "renders").glob("*.mp4"))
