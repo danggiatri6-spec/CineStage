@@ -839,6 +839,7 @@ function App() {
             {audioMediaPath && <div className="audio-imported">已匯入：<code>{audioMediaPath}</code></div>}
             {audioProject?.tracks.length ? <div className="audio-track-list">
               <div className="audio-ruler-scroll"><div className="audio-ruler" style={{ width: `${Math.max(2400, audioZoom * 60)}px`, backgroundImage: `repeating-linear-gradient(90deg, transparent 0, transparent ${5 * audioZoom - 1}px, #343843 ${5 * audioZoom - 1}px, #343843 ${5 * audioZoom}px)` }}>
+                <div className="audio-playhead audio-playhead-ruler" style={{ left: `${playheadSeconds * audioZoom}px` }} />
                 {Array.from({ length: 13 }, (_, index) => <span key={index} style={{ left: `${index * 5 * audioZoom}px` }}>{index * 5}s</span>)}
               </div></div>
               {audioProject.tracks.map((track, trackIndex) => <article className="audio-track" key={track.track_id}>
@@ -852,6 +853,7 @@ function App() {
                   <button className="small-button danger-button" disabled={audioBusy} onClick={() => void applyAudioOperations([{ type: "remove_track", track_id: track.track_id }])}>刪除音軌</button>
                 </div>
                 <div className="audio-lane-scroll"><div className="audio-lane" style={{ width: `${Math.max(2400, audioZoom * 60)}px`, backgroundImage: `repeating-linear-gradient(90deg, transparent 0, transparent ${5 * audioZoom - 1}px, #292d36 ${5 * audioZoom - 1}px, #292d36 ${5 * audioZoom}px)` }}>
+                <div className="audio-playhead" style={{ left: `${playheadSeconds * audioZoom}px` }} />
                 {track.clips.map((clip) => {
                   const waveform = audioWaveforms[clip.clip_id];
                   const sourceEnd = clip.source_out_sample ?? waveform?.total_samples ?? (clip.source_in_sample + 48000);
