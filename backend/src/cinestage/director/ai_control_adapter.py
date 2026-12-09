@@ -89,6 +89,8 @@ def director_sequence_to_manifests(
             actor_id = participant.get("actor_id")
             if not isinstance(actor_id, str) or not actor_id.strip():
                 raise AIControlAdapterError(f"{shot_id}: participant actor_id is required")
+            if actor_id in actor_ids:
+                raise AIControlAdapterError(f"{shot_id}: duplicate participant actor_id {actor_id!r}")
             actor_ids.append(actor_id)
             actor_refs = _binding_refs(asset_bindings, actor_id)
             character_refs = [ref for ref in actor_refs if ref.role == "character"]
@@ -115,8 +117,14 @@ def director_sequence_to_manifests(
         if not isinstance(camera, Mapping):
             raise AIControlAdapterError(f"{shot_id}: camera intent must be an object")
         raw_size = shot.get("shot_size") or camera.get("shot_size")
+        # Director camera movement is commonly a timed list of Events. The
+        # provider-neutral manifest currently accepts one coarse movement
+        # token only; do not coerce a structured event list into a guarantee.
+        if not isinstance(raw_size, str):
+            raw_size = None
         movement = camera.get("movement")
-        if movement is not None and movement not in {"static","pan","tilt","dolly","tracking","handheld","crane"}:
+        supported_movements = {"static", "pan", "tilt", "dolly", "tracking", "handheld", "crane"}
+        if not isinstance(movement, str) or movement not in supported_movements:
             movement = None
         prompt = _shot_prompt(plan)
         if not prompt:
