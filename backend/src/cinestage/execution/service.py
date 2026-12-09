@@ -179,6 +179,11 @@ class ExecutionService:
         if context.get("tenant_id") != job.tenant_id or context.get("project_id") != job.project_id:
             raise ExecutionRejectedError("asset media context does not match the job tenant/project")
         resolved_by_id: dict[str, dict[str, Any]] = {}
+        shot_reference_ids = {
+            reference.get("content_sha256")
+            for manifest in self._shot_manifests(package)
+            for reference in manifest.get("references", ())
+        }
         now = datetime.now(timezone.utc)
         for reference_id in reference_ids:
             media = self.media_resolver.resolve(
@@ -196,7 +201,9 @@ class ExecutionService:
                 raise ExecutionRejectedError("provider media resolver returned an unsupported image MIME type")
             if len(media.content_sha256) != 64 or any(ch not in "0123456789abcdef" for ch in media.content_sha256.lower()):
                 raise ExecutionRejectedError("provider media resolver returned an invalid SHA-256 digest")
-            if media.content_sha256 != reference_id:
+            # Shot manifests use content-addressed SHA-256 IDs. Legacy package
+            # bindings retain their historical opaque reference-ID contract.
+            if reference_id in shot_reference_ids and media.content_sha256 != reference_id:
                 raise ExecutionRejectedError("provider media content hash does not match the pinned reference ID")
             expiry = media.expires_at
             if expiry.tzinfo is None or expiry <= now:
