@@ -42,6 +42,22 @@ def render_episode_video(adapter, series_root, episode_id: str, *, width: int | 
     except Exception as exc:
         raise NativeEpisodeExportError(f"Could not initialize CelStudio Stage: {exc}") from exc
 
+    audio_project = None
+    if include_audio and (episode_root / "audio.json").is_file():
+        try:
+            from importlib import import_module
+            audio_project = import_module("celstudio.v2.audio_project")
+            stored_audio = audio_project.load_project(episode_root)
+            audio_fps = stored_audio.timeline.fps_num / stored_audio.timeline.fps_den
+            if not math.isfinite(audio_fps) or not math.isclose(audio_fps, fps, rel_tol=0.0, abs_tol=1e-6):
+                raise NativeEpisodeExportError(
+                    f"Native audio frame rate ({audio_fps}) does not match animation frame rate ({fps})"
+                )
+        except NativeEpisodeExportError:
+            raise
+        except Exception as exc:
+            raise NativeEpisodeExportError(f"Could not load native Episode audio timeline: {exc}") from exc
+
     frame_counts = []
     total_frames = 0
     for shot in film["shots"]:
@@ -74,7 +90,7 @@ def render_episode_video(adapter, series_root, episode_id: str, *, width: int | 
         for shot, count in zip(film["shots"], frame_counts):
             for index in range(count):
                 t = min(index / fps, float(shot["duration"]))
-                frame = stage.frame(shot, t, frame_index=global_frame)
+                frame = stage.frame(shot, t, frame_index=index)
                 encoded = frame.encodeToData()
                 if encoded is None:
                     raise NativeEpisodeExportError("Skia failed to encode a native animation frame")
@@ -86,9 +102,7 @@ def render_episode_video(adapter, series_root, episode_id: str, *, width: int | 
         if return_code:
             raise NativeEpisodeExportError(f"FFmpeg video encoding failed: {stderr.decode('utf-8', 'replace')[-2000:]}")
         audio_report = None
-        if silent != destination:
-            from importlib import import_module
-            audio_project = import_module("celstudio.v2.audio_project")
+        if audio_project is not None:
             audio_report = audio_project.render_project_audio(episode_root, silent, destination, total_frames)
             silent.unlink(missing_ok=True)
         return {
