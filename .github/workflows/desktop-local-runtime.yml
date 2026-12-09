@@ -1,0 +1,36 @@
+name: Desktop Local Runtime Tests
+
+on:
+  push:
+    branches:
+      - work/desktop-local-launch
+  pull_request:
+    branches:
+      - feature/director-core-v1
+    paths:
+      - "backend/src/cinestage/desktop.py"
+      - "backend/tests/test_desktop_local.py"
+      - "backend/pyproject.toml"
+      - "docs/54_DESKTOP_LOCAL_LAUNCH.md"
+      - ".github/workflows/desktop-local-runtime.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-local:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - name: Install backend and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "backend[dev]"
+      - name: Test local desktop authentication, workspace and UI hosting
+        run: python -m pytest backend/tests/test_desktop_local.py -q
