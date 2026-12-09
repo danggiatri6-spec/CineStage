@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import shutil
 import subprocess
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -85,20 +86,29 @@ def render_episode_video(adapter, series_root, episode_id: str, *, width: int | 
     ]
     process = None
     try:
-        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        for shot, count in zip(film["shots"], frame_counts):
-            for index in range(count):
-                t = min(index / fps, float(shot["duration"]))
-                frame = stage.frame(shot, t, frame_index=index)
-                encoded = frame.encodeToData()
-                if encoded is None:
-                    raise NativeEpisodeExportError("Skia failed to encode a native animation frame")
-                process.stdin.write(bytes(encoded))
-        process.stdin.close()
-        stderr = process.stderr.read()
-        return_code = process.wait()
-        if return_code:
-            raise NativeEpisodeExportError(f"FFmpeg video encoding failed: {stderr.decode('utf-8', 'replace')[-2000:]}")
+        # Drain FFmpeg diagnostics to a regular file while frames are being
+        # streamed. A PIPE can fill before stdin closes and deadlock the writer.
+        with tempfile.TemporaryFile(mode="w+b") as stderr_file:
+            process = subprocess.Popen(
+                command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                stderr=stderr_file,
+            )
+            for shot, count in zip(film["shots"], frame_counts):
+                for index in range(count):
+                    t = min(index / fps, float(shot["duration"]))
+                    frame = stage.frame(shot, t, frame_index=index)
+                    encoded = frame.encodeToData()
+                    if encoded is None:
+                        raise NativeEpisodeExportError("Skia failed to encode a native animation frame")
+                    process.stdin.write(bytes(encoded))
+            process.stdin.close()
+            return_code = process.wait()
+            stderr_file.seek(0)
+            stderr = stderr_file.read()
+            if return_code:
+                raise NativeEpisodeExportError(
+                    f"FFmpeg video encoding failed: {stderr.decode('utf-8', 'replace')[-2000:]}"
+                )
         audio_report = None
         if audio_project is not None:
             audio_report = audio_project.render_project_audio(episode_root, silent, destination, total_frames)
@@ -113,9 +123,12 @@ def render_episode_video(adapter, series_root, episode_id: str, *, width: int | 
             "audio": audio_report,
         }
     except Exception as exc:
-        if process is not None and process.poll() is None:
-            process.kill()
-            process.wait()
+        if process is not None:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            if process.stdin is not None and not process.stdin.closed:
+                process.stdin.close()
         destination.unlink(missing_ok=True)
         silent.unlink(missing_ok=True)
         if isinstance(exc, (ValueError, NativeEpisodeExportError)):
