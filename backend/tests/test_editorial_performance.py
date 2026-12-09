@@ -68,3 +68,9 @@ def test_performance_track_rejects_non_finite_duplicate_and_overlapping_timing()
             actor_id="lead", sample_rate=48000, fps_num=24,
             phonemes=(PhonemeEvent("a", 0, 100, "open"), PhonemeEvent("b", 99, 200, "closed")),
         )
+
+
+def test_acting_cue_rejects_non_finite_intensity():
+    import math
+    with pytest.raises(ValueError, match="intensity"):
+        ActingCue(0, 10, "emotion", "happy", math.nan)
