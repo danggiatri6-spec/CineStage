@@ -33,6 +33,7 @@ from .render_export import NativeEpisodeExportError, render_episode_video
 from cinestage.editorial.dialogue import DialogueLine, SpeechTake
 from cinestage.editorial.speech_review_store import SpeechReviewConflict, SpeechReviewNotFound
 from cinestage.editorial.dialogue_store import DialogueLineConflict, DialogueLineNotFound
+from cinestage.editorial.speech_media_store import SpeechMediaError, FileSystemSpeechMediaStore
 from .speech_bridge import SpeechLipSyncImportRejected, import_speech_take_lipsync_into_episode
 
 
@@ -639,6 +640,35 @@ def register_series_dialogue_line(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+@series_router.post("/{series_id}/speech-media", status_code=201)
+async def upload_series_speech_media(
+    series_id: str, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Upload raw audio bytes; the server computes the immutable content digest."""
+    if principal.project_id != series_id:
+        raise HTTPException(status_code=403, detail="Speech media is outside the authenticated project scope")
+    if "speech:write" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required scope: speech:write")
+    store = getattr(request.app.state, "speech_media_store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="Trusted speech media store is not configured")
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_AUDIO_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="Speech media exceeds upload limit")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length") from exc
+    body = await request.body()
+    if len(body) > MAX_AUDIO_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Speech media exceeds upload limit")
+    try:
+        return store.put_bytes(body)
+    except SpeechMediaError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @series_router.post("/{series_id}/speech-takes", status_code=201)
 def register_series_speech_take(
     series_id: str, payload: RegisterSpeechTakeRequest, request: Request,
@@ -655,11 +685,18 @@ def register_series_speech_take(
     dialogue_store = getattr(request.app.state, "dialogue_line_store", None)
     if dialogue_store is None:
         raise HTTPException(status_code=503, detail="Authoritative dialogue line store is not configured")
+    media_store = getattr(request.app.state, "speech_media_store", None)
+    if media_store is None:
+        raise HTTPException(status_code=503, detail="Trusted speech media store is not configured")
     if "dialogue:read" not in principal.scopes:
         raise HTTPException(status_code=403, detail="missing required scope: dialogue:read")
     try:
         dialogue_store.get(
             payload.take.line_id, tenant_id=principal.tenant_id, project_id=principal.project_id,
+        )
+        # Never trust a client-supplied digest: resolve and re-hash the stored bytes.
+        media_store.read_verified(
+            payload.take.media_uri, expected_sha256=payload.take.content_sha256,
         )
         record = store.register(payload.take, tenant_id=principal.tenant_id, project_id=principal.project_id)
         return {key: value for key, value in record.items() if key != "take"} | {"take": record["take"].model_dump(mode="json")}
@@ -667,6 +704,8 @@ def register_series_speech_take(
         raise HTTPException(status_code=404, detail="Dialogue line not found") from exc
     except SpeechReviewConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except SpeechMediaError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @series_router.post("/{series_id}/speech-takes/{take_id}/review")
@@ -717,6 +756,12 @@ def import_speech_lipsync_to_series_episode(
         approved_take = store.get_approved_take(
             payload.take_id, tenant_id=principal.tenant_id, project_id=principal.project_id,
         )
+        media_store = getattr(request.app.state, "speech_media_store", None)
+        if media_store is None:
+            raise HTTPException(status_code=503, detail="Trusted speech media store is not configured")
+        media_store.read_verified(
+            approved_take.media_uri, expected_sha256=approved_take.content_sha256,
+        )
         if approved_take.content_sha256 != payload.take_content_sha256:
             raise SpeechReviewConflict("submitted take content does not match the server-registered take")
         authoritative_line = dialogue_store.get(
@@ -735,6 +780,8 @@ def import_speech_lipsync_to_series_episode(
         raise HTTPException(status_code=404, detail="Speech take or dialogue line not found") from exc
     except (SpeechReviewConflict, DialogueLineConflict) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except SpeechMediaError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except SpeechLipSyncImportRejected as exc:
         detail = str(exc)
         if "revision conflict" in detail:
