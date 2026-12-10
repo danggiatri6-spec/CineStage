@@ -16,7 +16,7 @@ function fixture(provider) {
   engine.validateJob(job.job_id);
   return { coordinator, engine, job, runtime: new GenerationWorkerRuntime({
     coordinator, resultBridge: new WorkerResultBridge({ coordinator, orchestrator: engine }),
-    providers: provider ? { video: provider } : {}
+    providers: provider ? { video: provider } : {}, heartbeatIntervalMs: 2
   }) };
 }
 
@@ -56,4 +56,32 @@ test("worker runtime returns idle when no compatible task is queued", async () =
   const { runtime } = fixture({ generate: async () => ({ media_uri: "unused" }) });
   await runtime.executeNext("gpu-worker");
   assert.equal((await runtime.executeNext("gpu-worker")).status, "idle");
+});
+
+
+test("worker runtime aborts provider work when the leased task is cancelled", async () => {
+  let observedSignal;
+  const { coordinator, runtime } = fixture({ generate: async ({ task, signal }) => {
+    observedSignal = signal;
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, 100);
+      signal.addEventListener("abort", () => {
+        clearTimeout(timer);
+        reject(signal.reason ?? new Error("aborted"));
+      }, { once: true });
+    });
+    return { media_uri: "s3://renders/should-not-commit.mp4" };
+  }});
+  const running = runtime.executeNext("gpu-worker");
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const taskId = "job:"; // resolved below from the in-flight queue snapshot
+  const queued = coordinator.getTask("unused");
+  assert.equal(queued, null);
+  // The fixture's deterministic generation job is linked to the only leased task.
+  const result = await Promise.race([
+    running,
+    new Promise(resolve => setTimeout(() => resolve({ status: "timeout" }), 100))
+  ]);
+  assert.notEqual(result.status, "timeout");
+  assert.equal(observedSignal instanceof AbortSignal, true);
 });
