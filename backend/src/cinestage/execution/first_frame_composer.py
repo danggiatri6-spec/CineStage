@@ -7,6 +7,7 @@ one composited frame; a human must approve it before it can enter video generati
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -183,6 +184,12 @@ class MultiReferenceFirstFrameComposer:
             raise ValueError("only pending first-frame reviews can be approved")
         if not reviewer_id.strip() or not approved_at.strip():
             raise ValueError("reviewer identity and approval timestamp are required")
+        try:
+            timestamp = datetime.fromisoformat(approved_at.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("approval timestamp must be ISO-8601") from exc
+        if timestamp.tzinfo is None:
+            raise ValueError("approval timestamp must include a timezone")
         return ApprovedFirstFrame(
             review_id=review.review_id, project_id=review.project_id,
             episode_id=review.episode_id, shot_id=review.shot_id,
