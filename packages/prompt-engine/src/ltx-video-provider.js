@@ -122,7 +122,11 @@ export class LtxVideoProvider {
     this.#baseUrl = baseUrl.replace(/\/$/, "");
   }
 
-  async generate({ task, idempotencyKey, signal } = {}) {
+  /**
+   * Stage 1: submit once and durably bind the local task to the upstream job.
+   * This method returns immediately after the provider accepts the generation.
+   */
+  async submit({ task, idempotencyKey, signal } = {}) {
     const payload = task?.payload?.payload;
     if (task?.target !== "video" || payload?.target !== "video") {
       fail("LTX_VIDEO_TASK_REQUIRED", "LTX provider accepts only compiled video generation tasks.");
@@ -156,62 +160,68 @@ export class LtxVideoProvider {
     throwIfAborted(signal);
     const requestFingerprint = createHash("sha256").update(JSON.stringify({ endpoint, request })).digest("hex");
     const taskKey = "ltx:" + createHash("sha256").update(String(task.task_id ?? key)).digest("hex");
-    let jobRecord = await this.#jobStore.get(taskKey);
-    let providerJobId;
-    if (jobRecord) {
-      if (jobRecord.request_fingerprint !== requestFingerprint || jobRecord.endpoint !== endpoint ||
-          (jobRecord.idempotency_key != null && jobRecord.idempotency_key !== key)) {
+    const existing = await this.#jobStore.get(taskKey);
+    if (existing) {
+      if (existing.request_fingerprint !== requestFingerprint || existing.endpoint !== endpoint ||
+          (existing.idempotency_key != null && existing.idempotency_key !== key)) {
         fail("LTX_JOB_REQUEST_CONFLICT", "Persisted LTX job belongs to different immutable generation input or idempotency identity.", { task_id: task.task_id });
       }
-      providerJobId = jobRecord.provider_job_id;
-    } else {
-      const submitted = await this.#request("/v2/" + endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": key },
-        body: JSON.stringify(request), signal
-      });
-      if (typeof submitted.id !== "string" || !submitted.id) {
-        fail("LTX_INVALID_SUBMIT_RESPONSE", "LTX submit response did not contain a job id.");
-      }
-      jobRecord = await this.#jobStore.put({
-        key: taskKey, task_id: task.task_id, provider_job_id: submitted.id,
-        idempotency_key: key, endpoint, request_fingerprint: requestFingerprint, submitted_at: new Date().toISOString()
-      });
-      providerJobId = jobRecord.provider_job_id;
+      return { provider_job_id: existing.provider_job_id, task_key: taskKey, status: "submitted", resumed: true };
     }
-    const deadline = Date.now() + this.#timeoutMs;
-    let status;
-    while (Date.now() < deadline) {
-      await delay(this.#pollIntervalMs, signal);
-      let pollAttempt = 0;
-      while (true) {
-        try {
-          status = await this.#request("/v2/" + endpoint + "/" + encodeURIComponent(providerJobId), { method: "GET", signal });
-          break;
-        } catch (error) {
-          if (error?.retryable !== true || pollAttempt >= this.#pollRetryAttempts || Date.now() >= deadline) throw error;
-          const retryDelayMs = Math.min(this.#pollRetryBaseMs * (2 ** pollAttempt), Math.max(1, deadline - Date.now()));
-          pollAttempt += 1;
-          await delay(retryDelayMs, signal);
-        }
-      }
-      if (status.status === "completed") break;
-      if (status.status === "failed") {
-        const detail = status.error ?? {};
-        throw providerError(detail.type ?? "LTX_JOB_FAILED", detail.message ?? "LTX generation job failed.", false, { provider_job_id: providerJobId });
-      }
-      if (!["pending", "processing"].includes(status.status)) {
-        fail("LTX_UNKNOWN_JOB_STATUS", "LTX returned an unknown job status.", { status: status.status, provider_job_id: providerJobId });
-      }
+    const submitted = await this.#request("/v2/" + endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+      body: JSON.stringify(request), signal
+    });
+    if (typeof submitted.id !== "string" || !submitted.id) {
+      fail("LTX_INVALID_SUBMIT_RESPONSE", "LTX submit response did not contain a job id.");
     }
-    if (status?.status !== "completed") {
-      throw providerError("LTX_POLL_TIMEOUT", "LTX generation exceeded the configured polling timeout.", true, { provider_job_id: providerJobId });
+    const record = await this.#jobStore.put({
+      key: taskKey, task_id: task.task_id, provider_job_id: submitted.id,
+      idempotency_key: key, endpoint, request_fingerprint: requestFingerprint,
+      submitted_at: new Date().toISOString()
+    });
+    return { provider_job_id: record.provider_job_id, task_key: taskKey, status: "submitted", resumed: false };
+  }
+
+  /** Stage 2: perform one status query; callers can release the worker between polls. */
+  async poll({ task, providerJobId, signal } = {}) {
+    if (!task || task.target !== "video") fail("LTX_VIDEO_TASK_REQUIRED", "LTX poll requires a video generation task.");
+    if (typeof providerJobId !== "string" || !providerJobId) fail("LTX_PROVIDER_JOB_ID_REQUIRED", "A provider job ID is required.");
+    throwIfAborted(signal);
+    const payload = task.payload?.payload;
+    if (payload?.target !== "video") fail("LTX_VIDEO_TASK_REQUIRED", "LTX poll requires a compiled video payload.");
+    const imageReference = findApprovedImageReference(payload);
+    const endpoint = imageReference ? "image-to-video" : "text-to-video";
+    const status = await this.#request("/v2/" + endpoint + "/" + encodeURIComponent(providerJobId), { method: "GET", signal });
+    if (status.status === "completed") {
+      const videoUrl = status.result?.video_url;
+      if (typeof videoUrl !== "string" || !videoUrl.startsWith("https://")) {
+        fail("LTX_VIDEO_URL_MISSING", "Completed LTX job did not return a secure video_url.");
+      }
+      return { status: "completed", provider_job_id: providerJobId, result: status.result };
+    }
+    if (status.status === "failed") {
+      const detail = status.error ?? {};
+      throw providerError(detail.type ?? "LTX_JOB_FAILED", detail.message ?? "LTX generation job failed.", false, { provider_job_id: providerJobId });
+    }
+    if (["pending", "processing"].includes(status.status)) {
+      return { status: status.status, provider_job_id: providerJobId };
+    }
+    fail("LTX_UNKNOWN_JOB_STATUS", "LTX returned an unknown job status.", { status: status.status, provider_job_id: providerJobId });
+  }
+
+  /** Stage 3: persist the provider's temporary result URL as a durable CineStage asset. */
+  async persistResult({ task, providerJobId, result, signal } = {}) {
+    if (!task || task.target !== "video" || task.payload?.payload?.target !== "video") {
+      fail("LTX_VIDEO_TASK_REQUIRED", "LTX result persistence requires a video generation task.");
     }
     throwIfAborted(signal);
-    const videoUrl = status.result?.video_url;
+    const videoUrl = result?.video_url;
     if (typeof videoUrl !== "string" || !videoUrl.startsWith("https://")) {
       fail("LTX_VIDEO_URL_MISSING", "Completed LTX job did not return a secure video_url.");
     }
+    const payload = task.payload.payload;
     const stored = await this.#outputStore.putFromUrl({
       url: videoUrl,
       filename: task.task_id + ".mp4",
@@ -224,15 +234,37 @@ export class LtxVideoProvider {
       fail("LTX_OUTPUT_PERSIST_FAILED", "Output store must return a durable uri.");
     }
     return {
-      media_uri: stored.uri,
-      content_type: "video/mp4",
-      provider: "ltx",
-      provider_job_id: providerJobId,
-      model: this.#model,
-      duration_seconds: status.result?.duration ?? this.#duration,
-      resolution: this.#resolution,
-      fps: this.#fps
+      media_uri: stored.uri, content_type: "video/mp4", provider: "ltx",
+      provider_job_id: providerJobId, model: this.#model,
+      duration_seconds: result?.duration ?? this.#duration,
+      resolution: this.#resolution, fps: this.#fps
     };
+  }
+
+  /**
+   * Compatibility adapter for GenerationWorkerRuntime. New staged runtimes should
+   * call submit(), poll(), and persistResult() as separate durable queue actions.
+   */
+  async generate({ task, idempotencyKey, signal } = {}) {
+    const submitted = await this.submit({ task, idempotencyKey, signal });
+    const deadline = Date.now() + this.#timeoutMs;
+    while (Date.now() < deadline) {
+      await delay(this.#pollIntervalMs, signal);
+      let pollAttempt = 0;
+      while (true) {
+        try {
+          const result = await this.poll({ task, providerJobId: submitted.provider_job_id, signal });
+          if (result.status === "completed") return this.persistResult({ task, providerJobId: submitted.provider_job_id, result: result.result, signal });
+          break;
+        } catch (error) {
+          if (error?.retryable !== true || pollAttempt >= this.#pollRetryAttempts || Date.now() >= deadline) throw error;
+          const retryDelayMs = Math.min(this.#pollRetryBaseMs * (2 ** pollAttempt), Math.max(1, deadline - Date.now()));
+          pollAttempt += 1;
+          await delay(retryDelayMs, signal);
+        }
+      }
+    }
+    throw providerError("LTX_POLL_TIMEOUT", "LTX generation exceeded the configured polling timeout.", true, { provider_job_id: submitted.provider_job_id });
   }
 
   async #request(path, init) {
