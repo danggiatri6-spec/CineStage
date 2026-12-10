@@ -33,7 +33,7 @@ from .render_export import NativeEpisodeExportError, render_episode_video
 from cinestage.editorial.dialogue import DialogueLine, SpeechTake
 from cinestage.editorial.speech_review_store import SpeechReviewConflict, SpeechReviewNotFound
 from cinestage.editorial.dialogue_store import DialogueLineConflict, DialogueLineNotFound
-from cinestage.editorial.speech_media_store import SpeechMediaError, FileSystemSpeechMediaStore
+from cinestage.editorial.speech_media_store import SpeechMediaError
 from .speech_bridge import SpeechLipSyncImportRejected, import_speech_take_lipsync_into_episode
 
 
