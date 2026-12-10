@@ -1,0 +1,58 @@
+import pytest
+
+from cinestage.execution.first_frame_approval_store import FirstFrameApprovalStore
+from cinestage.execution.first_frame_composer import (
+    CompositeArtifact, FirstFrameRequest, FrameReference, MultiReferenceFirstFrameComposer,
+)
+
+
+class Renderer:
+    renderer_id = "renderer"
+    renderer_version = "1"
+    workflow_version = "wf1"
+
+    def render(self, request):
+        return CompositeArtifact(
+            uri="https://media.example/composite.png", content_sha256="c" * 64,
+            mime_type="image/png", width=request.width, height=request.height,
+            renderer_id=self.renderer_id, renderer_version=self.renderer_version,
+            workflow_version=self.workflow_version,
+            source_reference_ids=tuple(x.reference_id for x in request.references),
+            source_reference_hashes=tuple(x.content_sha256 for x in request.references),
+        )
+
+
+def make_review():
+    request = FirstFrameRequest(
+        project_id="p1", episode_id="e1", shot_id="s1",
+        references=(
+            FrameReference(reference_id="r1", asset_id="a1", asset_version_id="v1",
+                role="character", content_sha256="a" * 64, uri="https://media.example/a.png", approved=True),
+            FrameReference(reference_id="r2", asset_id="a2", asset_version_id="v2",
+                role="scene", content_sha256="b" * 64, uri="https://media.example/b.png", approved=True),
+        ),
+        composition_instruction="Compose a medium shot.",
+    )
+    return MultiReferenceFirstFrameComposer(Renderer()).prepare(request, review_id="review-1")
+
+
+def test_persisted_approval_is_verified_and_bound_to_exact_artifact(tmp_path):
+    store = FirstFrameApprovalStore(tmp_path / "approvals.sqlite3")
+    descriptor = store.approve(
+        make_review(), reviewer_id="creator-7", approved_at="2026-12-10T12:00:00Z"
+    )
+    assert store.verify_descriptor(descriptor)
+    changed = dict(descriptor, content_sha256="d" * 64)
+    assert not store.verify_descriptor(changed)
+    changed = dict(descriptor, shot_id="other-shot")
+    assert not store.verify_descriptor(changed)
+    changed = dict(descriptor, approval_token="forged")
+    assert not store.verify_descriptor(changed)
+
+
+def test_review_can_only_be_approved_once(tmp_path):
+    store = FirstFrameApprovalStore(tmp_path / "approvals.sqlite3")
+    review = make_review()
+    store.approve(review, reviewer_id="creator-7", approved_at="2026-12-10T12:00:00Z")
+    with pytest.raises(ValueError, match="immutable"):
+        store.approve(review, reviewer_id="creator-8", approved_at="2026-12-10T12:01:00Z")
