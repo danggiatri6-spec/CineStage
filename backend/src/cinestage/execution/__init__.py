@@ -14,6 +14,7 @@ from .oidc import OIDCConfig, OIDCJWTAuthenticator, OIDCConfigurationError
 from .scene_detection import SceneFrame, SceneDetectionResult, detect_scenes_and_contact_sheet
 from .scene_review import ContinuityFinding, ContinuityReview, RemoteVLMClient, review_contact_sheet
 from .scene_worker import SceneReviewTask, SceneReviewTaskRepository, ContactSheetPublisher, SceneReviewWorkerLimits, SceneReviewWorker
+from .scene_store import SQLiteSceneReviewTaskRepository, SceneReviewTaskConflict, SceneReviewTaskNotFound
 from .scorpio_ai import (
     ScorpioAIConfig, ScorpioAIProvider, ScorpioAIConfigurationError,
     ScorpioAIIntegrationPending,
