@@ -102,7 +102,7 @@ Do not guess or wildcard the CDN host. Configure the exact host(s) observed in t
 
 ## Authenticated generated-video retrieval
 
-The Director app can install the same `LocalGeneratedVideoStore` instance used by `LtxOutputPersister` with `configure_generated_video_store(app, store)`. A completed execution job exposes its durable video at:
+The Director app can install any `read_video(content_sha256) -> bytes` implementation with `configure_generated_video_store(app, store)`. The local deployment uses `LocalGeneratedVideoStore`; cloud deployments can inject an object-store reader implementing the same protocol. A completed execution job exposes its durable video at:
 
 ```http
 GET /api/v1/execution/jobs/{job_id}/video
