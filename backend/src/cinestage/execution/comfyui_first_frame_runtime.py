@@ -10,6 +10,7 @@ import json
 import struct
 import time
 import uuid
+import urllib.parse
 from typing import Any, Callable
 
 from .comfyui_provider import UrllibComfyUIClient, MAX_UPLOAD_BYTES
@@ -49,9 +50,9 @@ class ComfyUIFirstFrameRuntime:
 
     @staticmethod
     def _image_mime(content: bytes) -> str:
-        if content.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+        if content.startswith(b"\x89PNG\r\n\x1a\n"):
             return "image/png"
-        if content.startswith(b"\\xff\\xd8\\xff"):
+        if content.startswith(b"\xff\xd8\xff"):
             return "image/jpeg"
         if len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP":
             return "image/webp"
@@ -59,7 +60,7 @@ class ComfyUIFirstFrameRuntime:
 
     @staticmethod
     def _png_dimensions(content: bytes) -> tuple[int, int]:
-        if len(content) < 24 or not content.startswith(b"\\x89PNG\\r\\n\\x1a\\n") or content[12:16] != b"IHDR":
+        if len(content) < 24 or not content.startswith(b"\x89PNG\r\n\x1a\n") or content[12:16] != b"IHDR":
             raise RuntimeError("ComfyUI first-frame output must be a valid PNG image")
         return struct.unpack(">II", content[16:24])
 
@@ -81,7 +82,7 @@ class ComfyUIFirstFrameRuntime:
         deadline = time.monotonic() + self.timeout_seconds
         record = None
         while time.monotonic() < deadline:
-            history = self.client.request_json("GET", "/history/" + __import__("urllib.parse").parse.quote(prompt_id, safe=""))
+            history = self.client.request_json("GET", "/history/" + urllib.parse.quote(prompt_id, safe=""))
             candidate = history.get(prompt_id)
             if isinstance(candidate, dict):
                 status = candidate.get("status") or {}
