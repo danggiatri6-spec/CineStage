@@ -7,7 +7,7 @@ Canonical schema: `schemas/cinematic-template.schema.json`
 
 ## What was added
 
-Six normalized method templates were extracted from pinned source files. These are not claimed to be verbatim creator prompts. The original prompt field remains null; source intent and CineStage analysis are stored separately.
+Six normalized method templates were extracted in Batch 02, followed by four additional production templates in Batch 03. from pinned source files. These are not claimed to be verbatim creator prompts. The original prompt field remains null; source intent and CineStage analysis are stored separately.
 
 | Template ID | Source | Reusable production method |
 |---|---|---|
@@ -46,10 +46,30 @@ Six normalized method templates were extracted from pinned source files. These a
 - Visual contract -> project-level production contract inherited by scenes and shots.
 - Video task card -> provider-neutral execution package and review checklist.
 
-The six records are method templates in the catalog. They do not yet execute a provider job or automatically invoke a vision model. Their adapter status remains untested until the corresponding integration tests and real provider/native runtime checks exist.
+The ten records are method templates in the catalog. They do not yet execute a provider job or automatically invoke a vision model. Their adapter status remains untested until the corresponding integration tests and real provider/native runtime checks exist.
 
 ## Repository baseline after this batch
 
 - 10 film shot presets in `templates/film-shot-presets.v1.json`.
 - 5 official ComfyUI workflow graphs cataloged in `templates/ai-video-workflows.catalog.json` (imported, not executed).
-- 10 JSONL template records in `data/template-catalog.seed.jsonl` (4 prior records + 6 added here).
+- 14 JSONL template records in `data/template-catalog.seed.jsonl` (4 initial records + 10 extracted method templates).
+
+
+## Batch 03 additions
+
+Four further records were added from the pinned ShotLoom and AI Cinematic Pipeline sources:
+
+| Template ID | Source | Reusable production method |
+|---|---|---|
+| `film.preproduction.director_storyboard` | ShotLoom storyboard skill | Director-ready shot table, continuity plan and asset dependencies. |
+| `film.asset.static_asset_brief` | ShotLoom asset-brief skill | Static character/location/prop reference briefs with acceptance checks. |
+| `film.review.execution_review` | ShotLoom execution-review skill | Evidence-based pass/revise/replace and minimal targeted retry. |
+| `film.shot.beat_prompt_structure` | AI Cinematic Pipeline prompt template | One bounded time-coded beat with one camera behavior and one main action. |
+
+Additional source links:
+- [ShotLoom storyboard](https://github.com/bohu6888/shotloom/blob/88342af95850f4b987252cfefaeec977339c5bb5/skills/shotloom-storyboard/SKILL.md)
+- [ShotLoom asset brief](https://github.com/bohu6888/shotloom/blob/88342af95850f4b987252cfefaeec977339c5bb5/skills/shotloom-asset-brief/SKILL.md)
+- [ShotLoom execution review](https://github.com/bohu6888/shotloom/blob/88342af95850f4b987252cfefaeec977339c5bb5/skills/shotloom-execution-review/SKILL.md)
+- [AI Cinematic Pipeline prompt template](https://github.com/billpar/ai-cinematic-pipeline/blob/ed7e28652214b4f3b7fd147e2980596f02b8e2ca/templates/prompt-template.md)
+
+A read-only `TemplateRepository` facade now loads all three catalog layers, validates the JSONL records, indexes IDs, searches category/tags/query and reports catalog counts. See `docs/80_TEMPLATE_REPOSITORY_RUNTIME.md`.
