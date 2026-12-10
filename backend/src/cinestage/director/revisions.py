@@ -137,12 +137,14 @@ class RevisionStore:
             db.execute("BEGIN IMMEDIATE")
             if parent_id:
                 parent = db.execute(
-                    "SELECT intent_id FROM director_revisions WHERE revision_id = ?", (parent_id,)
+                    "SELECT intent_id, tenant_id, project_id FROM director_revisions WHERE revision_id = ?", (parent_id,)
                 ).fetchone()
                 if parent is None:
                     raise DirectorIntentError(f"parent revision {parent_id} does not exist")
                 if parent["intent_id"] != intent_id:
                     raise DirectorIntentError("parent revision belongs to a different intent")
+                if parent["tenant_id"] != tenant_id or parent["project_id"] != project_id:
+                    raise DirectorIntentError("parent revision belongs to a different tenant or project")
             db.execute("""
                 INSERT INTO director_revisions
                 (revision_id,intent_id,parent_revision_id,status,content_json,content_sha256,created_at,created_by,tenant_id,project_id)
@@ -262,6 +264,9 @@ class RevisionStore:
         """Create a new immutable child snapshot, binding its parent explicitly."""
         parent = self.get_revision(parent_revision_id)
         child = dict(intent)
+        if child.get("project_id") not in {None, parent.project_id}:
+            raise DirectorIntentError("child revision cannot change project ownership")
+        child["project_id"] = parent.project_id
         child["intent_id"] = parent.intent_id
         child["parent_revision_id"] = parent.revision_id
         return self.create_revision(child, created_by=created_by, tenant_id=parent.tenant_id)
