@@ -17,7 +17,8 @@ Construct `ComfyUIProvider` with:
 - `workflows`: approved `WorkflowTemplate` objects imported from ComfyUI API-format JSON.
 - `client`: `UrllibComfyUIClient(base_url, headers, timeout)` or a deployment-specific client.
 - `output_persister`: deployment callback that copies ComfyUI output files into CineStage durable media storage and returns a descriptor containing `asset_uri`.
-- `known_node_classes`: server-side allow-list of installed/approved node classes.\n- `media_input_resolver`: required when workflow inputs contain `$media_ref`; securely fetches the signed media URI and uploads it using the deployment-approved ComfyUI upload path, returning the resulting ComfyUI filename.
+- `known_node_classes`: server-side allow-list of installed/approved node classes.
+- `media_input_resolver`: required when workflow inputs contain `$media_ref`; securely fetches the signed media URI and uploads it using the deployment-approved ComfyUI upload path, returning the resulting ComfyUI filename.
 
 Do not accept a client-supplied graph at generation time. Select a server-registered workflow ID and exact version. A workflow's logical input contract is declared at import/approval time using `WorkflowPort` and a server-owned `input_bindings` map. For example, `reference_image -> 12.image` and `positive_prompt -> 27.prompt`. Every required port must have a declared node mapping. Client payloads cannot introduce new node targets.
 
@@ -28,11 +29,11 @@ The prompt package must include:
   "comfyui_workflow": {
     "workflow_id": "approved-i2v-workflow",
     "version": 1,
-    "bindings": {},
-    "node_bindings": {
-      "12.image": "provider-accessible-approved-reference",
-      "27.prompt": "A cinematic shot description"
-    }
+    "bindings": {
+      "reference_image": {"$media_ref": "content-addressed-reference-id"},
+      "positive_prompt": "A cinematic shot description"
+    },
+    "node_bindings": {}
   }
 }
 ```
