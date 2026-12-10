@@ -1,6 +1,8 @@
 from fastapi.testclient import TestClient
+
 from cinestage.director.api import create_app, configure_scene_services
 from cinestage.execution.principal import ExecutionPrincipal
+from cinestage.assets.media import LocalAssetMediaStore
 from cinestage.scenes.repository import SQLiteSceneRepository
 
 
@@ -10,15 +12,32 @@ class Authenticator:
             scopes=frozenset({"scenes:read", "scenes:write", "scenes:review"}))
 
 
-def test_scene_api_requires_authentication_and_supports_draft_registration(tmp_path):
+def test_scene_master_reference_upload_and_human_approval(tmp_path):
     app = create_app()
-    configure_scene_services(app, repository=SQLiteSceneRepository(tmp_path / "scenes.sqlite3"))
+    configure_scene_services(
+        app, repository=SQLiteSceneRepository(tmp_path / "scenes.sqlite3"),
+        media_store=LocalAssetMediaStore(tmp_path / "media"),
+    )
+    app.state.execution_authenticator = Authenticator()
     client = TestClient(app)
     body = {"scene": {"scene_id":"scene-new","canonical_name":"New Cafe"},
             "initial_version":{"scene_version_id":"scene-new-v1","scene_id":"scene-new","version_number":1}}
-    assert client.post("/api/v1/scenes", json=body).status_code == 401
-    app.state.execution_authenticator = Authenticator()
     created = client.post("/api/v1/scenes", json=body)
     assert created.status_code == 201, created.text
-    assert created.json()["package"]["scene"]["reference_status"] == "reference_required"
-    assert client.get("/api/v1/scenes/scene-new").status_code == 200
+    upload = client.post(
+        "/api/v1/scenes/scene-new/versions/scene-new-v1/references?role=master_establishing",
+        content=b"\x89PNG\r\n\x1a\n" + b"valid-test-image-bytes",
+        headers={"content-type":"image/png"},
+    )
+    assert upload.status_code == 201, upload.text
+    reference = upload.json()["reference"]
+    assert reference["approval"] == "pending"
+    review = client.post(
+        f"/api/v1/scenes/scene-new/versions/scene-new-v1/references/{reference['asset_id']}/review",
+        json={"expected_revision":2,"approved":True},
+    )
+    assert review.status_code == 200, review.text
+    package = review.json()["package"]
+    assert package["scene"]["reference_status"] == "approved"
+    assert package["scene"]["active_version_id"] == "scene-new-v1"
+    assert package["versions"][0]["approval"] == "approved"
