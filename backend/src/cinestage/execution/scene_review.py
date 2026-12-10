@@ -69,7 +69,7 @@ def review_contact_sheet(
         raise ValueError("remote VLM image_uri must use an allow-listed HTTPS media host")
     if not isinstance(context, dict) or not context.get("project_id") or not context.get("shot_ids"):
         raise ValueError("server-resolved project_id and shot_ids are required")
-    prompt = _CONTINUITY_PROMPT + "\nApproved continuity context:\n" + str(context)
+    prompt = _CONTINUITY_PROMPT + "\nApproved continuity context:\n" + json.dumps(context, ensure_ascii=False, sort_keys=True)
     raw = client.review_image(
         image_uri=image_uri,
         prompt=prompt,
