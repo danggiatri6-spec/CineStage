@@ -135,3 +135,10 @@ This is a composition proposal, not yet an executable production graph. The next
 `compose_for_shot()` now reports `required_roles` and `missing_roles`. Scene, character, performance, camera, sound, continuity and shot-structure roles become required only when the corresponding intent fields explicitly call for them. A composition with a missing required role is marked `needs_templates`, preventing an incomplete stack from appearing review-ready. Missing required inputs retain higher priority as `needs_inputs`.
 
 This is still an intermediate guard: `available_inputs` is a caller-supplied set of names, not proof that real approved media exists. The next stage is a content-addressed asset manifest resolver that validates asset identity, hash, approval, role and version before it supplies available inputs.
+
+
+### Batch 09 — Asset Bible input binding
+
+Added `template_asset_binding.py` to convert template input requirements into verifiable bindings. Visual inputs require an explicit entity ID, expected asset kind and reference ID; the resolver checks active version, approval, continuity lock, content-addressed SHA-256 and a provider-resolved HTTPS media URI. Text/decision inputs are satisfied only by a non-empty explicit creator decision. Duplicate asset reuse, undeclared inputs, mismatched asset kinds and unapproved references fail closed.
+
+The result returns `available_inputs` only after validation, plus a typed record of the bound asset/version/reference/hash and unresolved input names. This adapter is not yet wired into `compose_for_shot()` or the generation worker; that integration must consume this result rather than arbitrary caller-provided input-name strings.
