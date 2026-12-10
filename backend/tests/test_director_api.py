@@ -281,7 +281,7 @@ def test_first_frame_review_api_persists_and_requires_separate_approval_scope(tm
     client = TestClient(app)
 
     request = {
-        "project_id": "project-a", "episode_id": "episode-a", "shot_id": "shot-a",
+        "bible_id": "bible-a", "project_id": "project-a", "episode_id": "episode-a", "shot_id": "shot-a",
         "references": [
             {"reference_id": "character"},
             {"reference_id": "scene"},
@@ -474,3 +474,81 @@ def test_approved_first_frame_video_authorization_rejects_revision_shot_mismatch
         "execution_plan": {"plan": {"shot_id": "shot-1"}, "routes": []}, "revision_id": "rev"
     })
     assert response.status_code == 409
+
+def test_configure_asset_services_installs_tenant_scoped_first_frame_reference_resolver(tmp_path):
+    from cinestage.director.api import (
+        create_app, configure_asset_services, configure_first_frame_composer,
+        configure_first_frame_approval_store,
+    )
+    from cinestage.assets.bible import (
+        AssetBible, AssetRecord, AssetVersion, AssetReferenceImage, AssetKind, ReferenceRole,
+    )
+    from cinestage.assets.media import LocalAssetMediaStore
+    from cinestage.assets.repository import LocalJsonAssetBibleRepository
+    from cinestage.execution.first_frame_approval_store import FirstFrameApprovalStore
+    from cinestage.execution.first_frame_composer import MultiReferenceFirstFrameComposer, CompositeArtifact
+    from cinestage.execution.principal import ExecutionPrincipal
+
+    repository = LocalJsonAssetBibleRepository(tmp_path / "bibles")
+    media_store = LocalAssetMediaStore(tmp_path / "media")
+    assets = []
+    for asset_id, version_id, image_bytes in (
+        ("character", "character-v1", b"\x89PNG\r\n\x1a\ncharacter"),
+        ("scene", "scene-v1", b"\x89PNG\r\n\x1a\nscene"),
+    ):
+        stored = media_store.put_image(image_bytes, mime_type="image/png")
+        reference = AssetReferenceImage(
+            reference_id=stored.reference_id, asset_version_id=version_id,
+            role=ReferenceRole.IDENTITY if asset_id == "character" else ReferenceRole.ENVIRONMENT,
+            content_sha256=stored.content_sha256, approved=True,
+        )
+        version = AssetVersion(
+            version_id=version_id, version_number=1, approved=True,
+            reference_images=(reference,),
+        )
+        assets.append(AssetRecord(
+            asset_id=asset_id, entity_id=asset_id, kind=AssetKind.CHARACTER if asset_id == "character" else AssetKind.ENVIRONMENT,
+            canonical_name=asset_id, versions=(version,), active_version_id=version_id,
+        ))
+    bible = AssetBible(project_id="project-a", bible_id="bible-a", revision=1, assets=tuple(assets))
+    repository.save(bible, tenant_id="tenant-a", project_id="project-a", expected_revision=0)
+
+    app = create_app()
+    configure_asset_services(
+        app, repository=repository, media_store=media_store,
+        provider_media_public_base_url="https://media.example",
+        provider_media_signing_secret=b"s" * 32,
+    )
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(
+                user_id="u", tenant_id="tenant-a", project_id="project-a",
+                scopes=frozenset({"first_frame:compose"}),
+            )
+    class Renderer:
+        renderer_id = "trusted-renderer"
+        renderer_version = "1"
+        workflow_version = "1"
+        def render(self, request):
+            assert all(ref.uri.startswith("https://media.example/api/v1/assets/provider-media/") for ref in request.references)
+            assert all(ref.approved for ref in request.references)
+            return CompositeArtifact(
+                uri="https://media.example/composite.png", content_sha256="c" * 64,
+                mime_type="image/png", width=request.width, height=request.height,
+                renderer_id=self.renderer_id, renderer_version=self.renderer_version,
+                workflow_version=self.workflow_version,
+                source_reference_ids=tuple(ref.reference_id for ref in request.references),
+                source_reference_hashes=tuple(ref.content_sha256 for ref in request.references),
+            )
+    configure_first_frame_composer(app, MultiReferenceFirstFrameComposer(Renderer()))
+    configure_first_frame_approval_store(app, FirstFrameApprovalStore(tmp_path / "reviews.sqlite3"))
+    response = TestClient(app).post("/api/v1/first-frames/reviews", json={
+        "bible_id": "bible-a", "project_id": "project-a", "episode_id": "e", "shot_id": "s",
+        "references": [{"reference_id": item.reference_id}
+                       for asset in assets for item in asset.versions[0].reference_images],
+        "composition_instruction": "preserve approved source identity and layout",
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["source_reference_hashes"] == [
+        asset.versions[0].reference_images[0].content_sha256 for asset in assets
+    ]
