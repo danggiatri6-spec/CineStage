@@ -74,7 +74,7 @@ export class ProviderJobCoordinator {
       .filter(job => (job.state === "poll_queued" && allowed.has("poll") || job.state === "persist_queued" && allowed.has("persist")) && job.next_run_at <= now)
       .sort((a, b) => a.next_run_at - b.next_run_at || a.created_at - b.created_at)[0];
     if (!candidate) return null;
-    return this.#store.update(candidate.job_id, job => {
+    const claimed = this.#store.update(candidate.job_id, job => {
       if (!["poll_queued", "persist_queued"].includes(job.state) || job.next_run_at > now) return job;
       const phase = job.state === "poll_queued" ? "poll" : "persist";
       return { ...job, state: phase === "poll" ? "poll_leased" : "persist_leased", phase,
@@ -82,6 +82,7 @@ export class ProviderJobCoordinator {
         lease: { worker_id: workerId, token: randomUUID(), expires_at: now + this.#leaseMs },
         updated_at: now };
     });
+    return claimed.lease?.worker_id === workerId && claimed.lease?.expires_at > now ? claimed : null;
   }
 
   scheduleNextPoll({ jobId, workerId, leaseToken, delayMs, status } = {}) {
