@@ -99,6 +99,8 @@ class ComfyUIProvider:
         return result
 
     def submit(self, *, route: str, prompt_package: dict[str, Any], idempotency_key: str) -> ProviderSubmission:
+        if route != "video":
+            raise ProviderConfigurationError("this ComfyUI adapter currently supports the video route only")
         selection = prompt_package.get("comfyui_workflow")
         if not isinstance(selection, dict):
             raise ProviderConfigurationError("prompt_package.comfyui_workflow selection is required")
@@ -185,7 +187,8 @@ class ComfyUIProvider:
             if status_str in {"error", "failed"} or (isinstance(status, dict) and status.get("completed") is False and status_str == "error"):
                 return ProviderStatus("failed", error=json.dumps(status, ensure_ascii=False)[:2000])
             outputs = record.get("outputs")
-            if isinstance(outputs, dict) and outputs:
+            completed = isinstance(status, dict) and status.get("completed") is True
+            if isinstance(outputs, dict) and outputs and completed:
                 descriptor = self.output_persister({
                     "provider_id": self.provider_id,
                     "model_id": self.model_id,
@@ -197,8 +200,10 @@ class ComfyUIProvider:
                 if not isinstance(descriptor, dict) or not descriptor.get("asset_uri"):
                     raise RuntimeError("output_persister must return a durable asset_uri descriptor")
                 return ProviderStatus("succeeded", output=descriptor)
-            if isinstance(status, dict) and status.get("completed") is True:
+            if completed:
                 return ProviderStatus("failed", error="ComfyUI completed without output files")
+            if isinstance(outputs, dict) and outputs:
+                return ProviderStatus("running")
         queue = self.client.request_json("GET", "/queue")
         for key, state in (("queue_running", "running"), ("queue_pending", "queued")):
             items = queue.get(key, [])
