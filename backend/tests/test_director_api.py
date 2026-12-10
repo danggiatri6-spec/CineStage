@@ -79,6 +79,21 @@ def test_configure_celstudio_series_rejects_non_series_directory(tmp_path):
 
 
 
+
+def test_configure_generated_video_store_requires_supported_store(tmp_path):
+    import pytest
+    from cinestage.director.api import configure_generated_video_store, create_app
+    from cinestage.execution.ltx_output import LocalGeneratedVideoStore
+
+    app = create_app()
+    store = LocalGeneratedVideoStore(tmp_path / "generated")
+    configure_generated_video_store(app, store)
+    assert app.state.generated_video_store is store
+    with pytest.raises(TypeError, match="LocalGeneratedVideoStore"):
+        configure_generated_video_store(create_app(), object())
+
+
+
 def test_configure_generation_provider_registers_exact_model_in_app_registry():
     from cinestage.director.api import create_app, configure_generation_provider
     from cinestage.director.compiler_models import ProviderCapabilities
