@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from cinestage.editorial.dialogue import AlignmentStatus, DialogueLine, SpeechAlignment, SpeechTake
+from cinestage.editorial.dialogue import AlignmentStatus, DialogueLine, SpeechAlignment, SpeechTake, TakeReviewStatus
 from cinestage.celstudio.speech_bridge import (
     SpeechLipSyncImportRejected,
     import_speech_take_lipsync_into_episode,
@@ -23,7 +23,7 @@ def take():
         take_id="take-api", line_id="line-api",
         media_uri="asset://speech/take-api.wav", content_sha256="d" * 64,
         duration_samples=48000, sample_rate=48000, channels=1,
-        voice_profile_revision=1, alignment_status=AlignmentStatus.MANUAL,
+        voice_profile_revision=1, alignment_status=AlignmentStatus.MANUAL,\n        review_status=TakeReviewStatus.APPROVED,
         alignment=(
             SpeechAlignment(start_sample=0, end_sample=12000, label="AA",
                             phoneme="a", viseme="AA"),
@@ -140,3 +140,25 @@ def test_episode_import_refuses_non_native_fps_and_invalid_shot():
             line(), take(), adapter, "series-root", "ep1",
             shot_id="missing", actor_id="actor-1", expected_revision=3,
         )
+
+
+def test_episode_import_requires_explicit_take_approval():
+    adapter = FakeAdapter()
+    unreviewed = take().model_copy(update={"review_status": TakeReviewStatus.NEEDS_REVIEW})
+    with pytest.raises(SpeechLipSyncImportRejected, match="explicitly approved"):
+        import_speech_take_lipsync_into_episode(
+            line(), unreviewed, adapter, "series-root", "ep1",
+            shot_id="shot-1", actor_id="actor-1", expected_revision=3,
+        )
+    assert adapter.saved is None
+
+
+def test_episode_import_rejects_line_bound_to_another_shot():
+    adapter = FakeAdapter()
+    other_shot_line = line().model_copy(update={"shot_id": "shot-2"})
+    with pytest.raises(SpeechLipSyncImportRejected, match="different shot"):
+        import_speech_take_lipsync_into_episode(
+            other_shot_line, take(), adapter, "series-root", "ep1",
+            shot_id="shot-1", actor_id="actor-1", expected_revision=3,
+        )
+    assert adapter.saved is None
