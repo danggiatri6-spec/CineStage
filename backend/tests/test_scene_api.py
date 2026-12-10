@@ -42,6 +42,15 @@ def test_scene_master_reference_upload_and_human_approval(tmp_path):
     assert package["scene"]["active_version_id"] == "scene-new-v1"
     assert package["versions"][0]["approval"] == "approved"
 
+    preflight = client.post("/api/v1/scenes/scene-new/preflight", json={
+        "shot_id": "shot-1", "scene_id": "scene-new",
+        "scene_version_id": "scene-new-v1",
+        "selected_reference_asset_ids": [reference["asset_id"]],
+        "binding_origin": "creator", "binding_revision": "r1",
+    })
+    assert preflight.status_code == 200, preflight.text
+    assert preflight.json()["result"]["ready"] is True
+
     version = client.post("/api/v1/scenes/scene-new/versions", json={
         "expected_revision": 3, "change_reason": "night exterior",
         "state": {"time_of_day": "night", "weather": "rain"},
