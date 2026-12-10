@@ -27,10 +27,11 @@ class FileSystemSpeechMediaStore:
     def __init__(self, root: str | Path, *, max_bytes: int = _MAX_MEDIA_BYTES):
         if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1:
             raise ValueError("max_bytes must be a positive integer")
-        self.root = Path(root).expanduser().resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
-        if self.root.is_symlink():
+        configured_root = Path(root).expanduser()
+        configured_root.mkdir(parents=True, exist_ok=True)
+        if configured_root.is_symlink():
             raise ValueError("speech media root must not be a symlink")
+        self.root = configured_root.resolve()
         self.max_bytes = max_bytes
 
     @staticmethod
