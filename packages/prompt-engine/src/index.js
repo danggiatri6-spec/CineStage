@@ -67,3 +67,5 @@ export { LtxMediaUploader } from "./ltx-media-uploader.js";
 export { FileSystemOutputStore } from "./filesystem-output-store.js";
 
 export { InMemoryLtxJobStore, JsonFileLtxJobStore } from "./ltx-job-store.js";
+
+export { ProviderJobCoordinator, InMemoryProviderJobStore } from "./provider-job-coordinator.js";
