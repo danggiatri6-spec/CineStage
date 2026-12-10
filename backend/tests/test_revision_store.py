@@ -138,3 +138,21 @@ def test_legacy_revision_rows_without_tenant_binding_are_not_visible(tmp_path):
     assert store.list_approved_revisions(
         tenant_id="tenant-a", project_id="project-a"
     ) == []
+
+
+def test_tenant_scoped_approval_cannot_mutate_another_tenants_revision(tmp_path):
+    store = RevisionStore(tmp_path / "director.sqlite3")
+    intent = new_revision()
+    intent["project_id"] = "project-a"
+    record = store.create_revision(intent, created_by="director", tenant_id="tenant-a")
+    with pytest.raises(KeyError):
+        store.approve_revision(
+            record.revision_id, approved_by="intruder",
+            tenant_id="tenant-b", project_id="project-a",
+        )
+    assert store.get_revision(record.revision_id).status == "draft"
+    approved = store.approve_revision(
+        record.revision_id, approved_by="reviewer",
+        tenant_id="tenant-a", project_id="project-a",
+    )
+    assert approved.status == "approved"
