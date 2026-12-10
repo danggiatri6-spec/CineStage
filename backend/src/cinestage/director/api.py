@@ -44,6 +44,7 @@ class FirstFrameReferenceSelection(BaseModel):
 
 class FirstFrameReviewCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    bible_id: str = Field(min_length=1)
     project_id: str = Field(min_length=1)
     episode_id: str = Field(min_length=1)
     shot_id: str = Field(min_length=1)
@@ -137,6 +138,50 @@ def configure_asset_services(
             ttl_seconds=provider_media_ttl_seconds,
         ) if provider_media_public_base_url is not None else None
     )
+    # Install the default first-frame reference resolver when the signed provider
+    # media gateway is configured. Deployments may replace it with a cloud-native
+    # resolver, but browser-supplied media metadata is never accepted.
+    if app.state.provider_media_resolver is not None:
+        def resolve_first_frame_reference(principal, bible_id, selection):
+            from cinestage.assets.repository import AssetBibleNotFoundError
+            resolver = app.state.provider_media_resolver
+            bible = repository.get(
+                tenant_id=principal.tenant_id,
+                project_id=principal.project_id,
+                bible_id=bible_id,
+            )
+            matches = []
+            for asset in bible.assets:
+                version = asset.active_version
+                if version is None:
+                    continue
+                reference = next((item for item in version.reference_images
+                                  if item.reference_id == selection.reference_id), None)
+                if reference is not None:
+                    matches.append((asset, version, reference))
+            if len(matches) != 1:
+                raise ValueError("reference is not uniquely bound to an active project asset")
+            asset, version, reference = matches[0]
+            if not version.approved or not reference.approved:
+                raise ValueError("reference asset version and image must both be approved")
+            if reference.asset_version_id != version.version_id:
+                raise ValueError("reference asset-version binding is invalid")
+            media = resolver.resolve_reference(
+                reference_id=reference.reference_id,
+                tenant_id=principal.tenant_id,
+                project_id=principal.project_id,
+                bible_id=bible_id,
+            )
+            return FrameReference(
+                reference_id=reference.reference_id,
+                asset_id=asset.asset_id,
+                asset_version_id=version.version_id,
+                role=reference.role.value,
+                content_sha256=media.content_sha256,
+                uri=media.uri,
+                approved=True,
+            )
+        app.state.first_frame_reference_authorizer = resolve_first_frame_reference
     # If execution services were installed first, wire the exact same resolver
     # into the worker-facing service. A worker process must configure its own
     # resolver with the same repository, media store, public origin, and secret.
@@ -189,7 +234,7 @@ def configure_first_frame_composer(app: FastAPI, composer) -> None:
 
 
 def configure_first_frame_reference_authorizer(
-    app: FastAPI, authorizer: Callable[[ExecutionPrincipal, FirstFrameReferenceSelection], FrameReference],
+    app: FastAPI, authorizer: Callable[[ExecutionPrincipal, str, FirstFrameReferenceSelection], FrameReference],
 ) -> None:
     """Install a trusted resolver for approved, version-pinned source references."""
     if not callable(authorizer):
@@ -274,7 +319,7 @@ def create_app() -> FastAPI:
                 # The authorizer receives only an opaque reference ID. It must resolve
                 # tenant/project ownership, active version, approval, URI and digest
                 # from trusted server-side asset records, never from browser metadata.
-                trusted = FrameReference.model_validate(authorizer(principal, selection))
+                trusted = FrameReference.model_validate(authorizer(principal, payload.bible_id, selection))
                 if trusted.reference_id != selection.reference_id or not trusted.approved:
                     raise ValueError("source reference is not authorized for this project")
                 trusted_references.append(trusted)
