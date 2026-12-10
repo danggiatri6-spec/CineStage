@@ -219,3 +219,32 @@ def test_template_recommendations_validate_limit_and_ignore_discovered_records()
     repository = TemplateRepository.from_directory(ROOT)
     with pytest.raises(TemplateHubError, match="limit"):
         repository.recommend_templates(limit=0)
+
+
+def test_recommend_for_shot_uses_only_explicit_structured_intent_fields():
+    repository = TemplateRepository.from_directory(ROOT)
+    intent = StructuredShotIntent(
+        task="image_to_video",
+        input_mode="image",
+        duration_seconds=4,
+        source_shot_id="shot-structured-01",
+        source_reference_ids=("keyframe-01",),
+        scene_context="approved kitchen interior",
+        subjects=("approved character A",),
+        action_beats=({
+            "start_seconds": 0,
+            "end_seconds": 2,
+            "subject": "character A",
+            "action": "turns toward the doorway",
+        },),
+        camera=CameraPlan(framing="medium close-up", movement="slow push in"),
+        sound=__import__("cinestage.execution.structured_prompt_compiler", fromlist=["SoundPlan"]).SoundPlan(
+            effects=("footsteps",)
+        ),
+        locked_visual_facts=("red coat remains unchanged",),
+    )
+    results = repository.recommend_for_shot(intent, available_inputs=("shot_intent",))
+    ids = {item["template"]["template_id"] for item in results}
+    assert "film.shot.beat_prompt_structure" in ids
+    assert "film.scene.visual_bible_lock" in ids
+    assert all(item["selection_status"] in {"needs_inputs", "ready_for_review"} for item in results)
