@@ -159,8 +159,9 @@ export class LtxVideoProvider {
     let jobRecord = await this.#jobStore.get(taskKey);
     let providerJobId;
     if (jobRecord) {
-      if (jobRecord.request_fingerprint !== requestFingerprint || jobRecord.endpoint !== endpoint) {
-        fail("LTX_JOB_REQUEST_CONFLICT", "Persisted LTX job belongs to different immutable generation input.", { task_id: task.task_id });
+      if (jobRecord.request_fingerprint !== requestFingerprint || jobRecord.endpoint !== endpoint ||
+          (jobRecord.idempotency_key != null && jobRecord.idempotency_key !== key)) {
+        fail("LTX_JOB_REQUEST_CONFLICT", "Persisted LTX job belongs to different immutable generation input or idempotency identity.", { task_id: task.task_id });
       }
       providerJobId = jobRecord.provider_job_id;
     } else {
@@ -173,8 +174,8 @@ export class LtxVideoProvider {
         fail("LTX_INVALID_SUBMIT_RESPONSE", "LTX submit response did not contain a job id.");
       }
       jobRecord = await this.#jobStore.put({
-        key: taskKey, task_id: task.task_id, provider_job_id: providerJobId,
-        endpoint, request_fingerprint: requestFingerprint, submitted_at: new Date().toISOString()
+        key: taskKey, task_id: task.task_id, provider_job_id: submitted.id,
+        idempotency_key: key, endpoint, request_fingerprint: requestFingerprint, submitted_at: new Date().toISOString()
       });
       providerJobId = jobRecord.provider_job_id;
     }
