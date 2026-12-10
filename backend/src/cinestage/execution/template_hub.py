@@ -240,6 +240,49 @@ class TemplateRepository:
     ) -> tuple[dict[str, Any], ...]:
         return search_templates(self.templates, category=category, tags=tags, query=query)
 
+    def search_shot_presets(
+        self, *, query: str | None = None, tags: tuple[str, ...] = (),
+    ) -> tuple[dict[str, Any], ...]:
+        wanted_tags = set(tags)
+        needle = (query or "").casefold()
+        matches = []
+        for record in self.shot_presets:
+            if not wanted_tags.issubset(set(record.get("tags") or [])):
+                continue
+            haystack = " ".join(str(record.get(key, "")) for key in ("template_id", "title", "creator_stated_use")).casefold()
+            if needle and needle not in haystack:
+                continue
+            matches.append(record)
+        return tuple(matches)
+
+    def search_workflows(self, *, query: str | None = None, task: str | None = None) -> tuple[dict[str, Any], ...]:
+        needle = (query or "").casefold()
+        matches = []
+        for record in self.workflows:
+            if task and record.get("workflow_task") != task:
+                continue
+            haystack = " ".join(str(record.get(key, "")) for key in ("workflow_id", "title", "workflow_task")).casefold()
+            if needle and needle not in haystack:
+                continue
+            matches.append(record)
+        return tuple(matches)
+
+    def search_all(self, *, query: str | None = None) -> tuple[dict[str, Any], ...]:
+        """Search all catalogs and label each result with its artifact type."""
+        results = [
+            {**item, "record_type": "method_template"}
+            for item in search_templates(self.templates, query=query)
+        ]
+        results.extend(
+            {**item, "record_type": "shot_preset"}
+            for item in self.search_shot_presets(query=query)
+        )
+        results.extend(
+            {**item, "record_type": "comfyui_workflow"}
+            for item in self.search_workflows(query=query)
+        )
+        return tuple(results)
+
     def summary(self) -> dict[str, int]:
         return {
             "structured_templates": len(self.templates),
