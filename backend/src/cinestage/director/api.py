@@ -15,7 +15,8 @@ from cinestage.assets.http_api import router as assets_router
 from cinestage.assets.media import AssetMediaStore
 from cinestage.assets.repository import AssetBibleRepository
 from cinestage.celstudio.manifest_repository import CelStudioAssetManifestRepository
-from cinestage.execution.providers import ProviderRegistry
+from cinestage.execution.providers import ProviderRegistry, GenerationProvider
+from cinestage.execution.comfyui_provider import ComfyUIProvider
 
 
 class CompileDirectorRequest(BaseModel):
@@ -100,6 +101,28 @@ def configure_asset_services(
         execution_service.media_resolver = app.state.provider_media_resolver
         execution_service.asset_bible_repository = repository
 
+
+
+def configure_generation_provider(
+    app: FastAPI, provider: GenerationProvider, capabilities: ProviderCapabilities,
+) -> None:
+    """Register one provider/model pair in the authoritative application registry."""
+    registry = getattr(app.state, "generation_provider_registry", None)
+    if not isinstance(registry, ProviderRegistry):
+        registry = ProviderRegistry()
+    registry.register(provider, capabilities)
+    configure_generation_providers(app, registry)
+
+
+def configure_comfyui_provider(
+    app: FastAPI, provider: ComfyUIProvider, capabilities: ProviderCapabilities,
+) -> None:
+    """Install a preconfigured ComfyUI provider in the same registry used by execution."""
+    if not isinstance(provider, ComfyUIProvider):
+        raise TypeError("provider must be a ComfyUIProvider")
+    if capabilities.provider_id != "comfyui" or capabilities.model_id != provider.model_id:
+        raise ValueError("ComfyUI provider and capability declaration must identify the same model")
+    configure_generation_provider(app, provider, capabilities)
 
 
 def configure_generation_providers(app: FastAPI, registry: ProviderRegistry) -> None:
