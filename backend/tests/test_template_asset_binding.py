@@ -162,3 +162,17 @@ def test_template_asset_binding_rejects_text_decision_for_media_input():
             media_uri_by_reference_id={},
             creator_decisions={"scene_reference": "a kitchen"},
         )
+
+
+def test_optional_template_asset_can_be_bound_without_becoming_required():
+    result = bind_template_inputs(
+        sample_bible(), required_input_names=(),
+        optional_input_names=("scene_reference",),
+        asset_bindings=(sample_binding(),),
+        media_uri_by_reference_id={"scene-front": "https://media.example/ref"},
+        media_input_names=("scene_reference",),
+    )
+    assert result.ready is True
+    assert result.missing_inputs == ()
+    assert result.available_inputs == ("scene_reference",)
+    assert len(result.bound_assets) == 1
