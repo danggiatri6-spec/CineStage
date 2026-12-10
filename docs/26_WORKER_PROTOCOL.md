@@ -26,3 +26,11 @@ The coordinator requires enqueue, claimNext, heartbeatLease, finish, and reapExp
 
 ## Production gaps
 Persist worker heartbeats if discovery must survive restarts; use database time or bounded clock-skew handling; add fairness, quotas, cancellation propagation, progress events, dead-letter inspection, metrics, worker draining, payload encryption, and retention policies. Link generation jobs and execution leases by stable IDs without collapsing their state machines. Implement provider transports only against verified official API contracts.
+
+## Generation Orchestrator integration
+
+`WorkerQueueTransport` implements the existing GenerationOrchestrator transport `submit()` contract. It snapshots the compiled payload, target, model profile/version, idempotency key, and asset-version pins into a worker task. The orchestrator records the returned worker task identifier as its provider job ID.
+
+Each submission attempt uses a distinct queue task ID (`<generation-job-id>:attempt:<n>`) so a retry does not collide with the prior failed worker task. The stable generation job ID and idempotency key remain in the payload for tracing and downstream provider idempotency.
+
+This adapter only dispatches work to the worker queue. A worker must still execute the appropriate model/provider adapter and report status through the orchestration boundary. It does not claim that model rendering is implemented.
