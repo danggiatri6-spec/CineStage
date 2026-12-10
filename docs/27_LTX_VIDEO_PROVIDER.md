@@ -72,3 +72,25 @@ The current adapter uses explicit configured duration and output settings. It do
 - Worker lease loss or local queue cancellation now passes an `AbortSignal` into the provider and stops local polling/delays. The LTX API's documented generation flow exposes submit/status/download; no remote cancel operation is documented here, so aborting locally does **not** cancel the upstream generation or guarantee billing stops. The worker result is fenced and cannot be committed after cancellation. A durable submit/poll workflow with persisted provider job IDs is still required for crash recovery.
 - `FileSystemOutputStore` is a desktop/single-machine option. Cloud deployments should inject an object-storage adapter and return a durable cloud URI.
 - API credentials, output storage, provider job recovery, and account quota management are deployment responsibilities.
+
+
+## Durable provider-job recovery
+
+```js
+import { LtxVideoProvider, JsonFileLtxJobStore } from "@cinestage/prompt-engine";
+
+const provider = new LtxVideoProvider({
+  apiKey: process.env.LTX_API_KEY,
+  outputStore,
+  jobStore: new JsonFileLtxJobStore({ filePath: "./data/ltx-provider-jobs.json" })
+});
+```
+
+- `jobStore` implements asynchronous `get(key)` and `put(record)`.
+- A task-scoped stable key maps to the immutable request fingerprint, endpoint, and LTX provider job ID.
+- On worker restart/retry of the same worker task, the adapter reuses the persisted provider job ID and resumes polling; it does not submit a second generation request.
+- If the same task key is presented with different generation input, the adapter fails closed with `LTX_JOB_REQUEST_CONFLICT`.
+- The default in-memory store is for tests/development only. `JsonFileLtxJobStore` is a single-process desktop persistence option.
+- Cloud workers must inject a shared transactional implementation with a unique key constraint and atomic insert-if-absent semantics. Do not share a JSON file between cloud workers.
+- This protects recovery after the provider job ID has been persisted. If the process crashes after the remote submit response but before local persistence, the stable LTX idempotency key is the secondary protection; verify provider-side idempotency retention against the deployed API contract.
+- The adapter still polls within a Worker execution. Splitting submission and polling into separate durable queue stages is a later optimization; current recovery prevents duplicate submission but does not yet release the worker lease during generation.
