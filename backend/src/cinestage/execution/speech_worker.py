@@ -56,7 +56,7 @@ async def run_durable_speech_generation(
         "line": line.model_dump(mode="json"),
         "voice": voice.model_dump(mode="json"),
         "required_controls": sorted(set(required_controls)),
-        "provider_id": provider.capabilities.provider_id,
+        "provider_capabilities": provider.capabilities.model_dump(mode="json"),
     })
     job = store.create_or_get(
         tenant_id=tenant_id,
