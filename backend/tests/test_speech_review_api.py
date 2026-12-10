@@ -144,13 +144,14 @@ def test_lipsync_import_uses_server_review_state_not_client_take_status(tmp_path
         json={"line": make_line().model_dump(mode="json")},
     )
     assert line_response.status_code == 201
+    uploaded = upload_take_media(client, make_take(TakeReviewStatus.APPROVED))
     client.post(
         "/api/v1/celstudio/series/project-1/speech-takes",
-        json={"take": upload_take_media(client, make_take(TakeReviewStatus.APPROVED)).model_dump(mode="json")},
+        json={"take": uploaded.model_dump(mode="json")},
     )
     payload = {
         "line_id": "line-1", "take_id": "take-1",
-        "take_content_sha256": "a" * 64,
+        "take_content_sha256": uploaded.content_sha256,
         "shot_id": "shot-1", "actor_id": "actor-1",
         "expected_revision": 1, "replace_existing_mouth_keys": False,
     }
@@ -248,7 +249,7 @@ def test_take_registration_rejects_client_digest_without_server_uploaded_blob(tm
         json={"take": forged},
     )
     assert response.status_code == 422
-    assert "does not exist" in response.json()["detail"]
+    assert "content-addressed asset" in response.json()["detail"]
 
 
 def test_take_registration_and_lipsync_import_reject_tampered_server_blob(tmp_path):
