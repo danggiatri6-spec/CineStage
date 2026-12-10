@@ -38,3 +38,41 @@ def test_compile_rejects_unknown_kinds_instead_of_treating_them_as_text():
         compile_template_input_contracts([
             {"template_id": "a", "inputs": [{"name": "mystery", "kind": "magic"}]},
         ])
+
+
+def test_compile_accepts_catalog_scalar_contract_kinds():
+    result = compile_template_input_contracts([
+        {"template_id": "scene", "inputs": [
+            {"name": "scene_id", "kind": "stable_id", "required": True},
+            {"name": "visual_contract", "kind": "visual_contract", "required": True},
+            {"name": "asset_manifest", "kind": "asset_manifest", "required": False},
+        ]},
+    ])
+    by_name = {item.name: item for item in result}
+    assert by_name["scene_id"].media is False
+    assert by_name["scene_id"].required is True
+    assert by_name["visual_contract"].kind == "visual_contract"
+    assert by_name["asset_manifest"].kind == "asset_manifest"
+
+
+def test_compile_merges_unspecified_asset_kind_with_specific_kind_but_rejects_two_conflicts():
+    result = compile_template_input_contracts([
+        {"template_id": "a", "inputs": [
+            {"name": "scene_refs", "kind": "image_set", "required": False},
+        ]},
+        {"template_id": "b", "inputs": [
+            {"name": "scene_refs", "kind": "image_set", "required": True,
+             "asset_kind": "environment"},
+        ]},
+    ])
+    assert result[0].expected_asset_kind == AssetKind.ENVIRONMENT
+    assert result[0].required is True
+    with pytest.raises(ValueError, match="conflicting asset kinds"):
+        compile_template_input_contracts([
+            {"template_id": "a", "inputs": [
+                {"name": "reference", "kind": "image", "asset_kind": "environment"},
+            ]},
+            {"template_id": "b", "inputs": [
+                {"name": "reference", "kind": "image", "asset_kind": "character"},
+            ]},
+        ])
