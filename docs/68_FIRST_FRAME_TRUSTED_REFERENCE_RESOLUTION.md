@@ -34,6 +34,7 @@ This is an intentional request-contract tightening. Existing clients must send:
 
 ```json
 {
+  "bible_id": "asset-bible-id",
   "references": [
     { "reference_id": "character-ref-id" },
     { "reference_id": "scene-ref-id" }
