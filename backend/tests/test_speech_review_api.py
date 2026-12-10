@@ -184,3 +184,19 @@ def test_lipsync_import_rejects_client_take_hash_mismatch(tmp_path):
     )
     assert response.status_code == 409
     assert adapter.revision == 1
+
+
+def test_dialogue_http_registry_rejects_client_edits_to_existing_line_id(tmp_path):
+    client, auth, _ = configured_client(tmp_path)
+    auth.scopes = frozenset({"dialogue:write"})
+    first = client.post(
+        "/api/v1/celstudio/series/project-1/dialogue-lines",
+        json={"line": make_line().model_dump(mode="json")},
+    )
+    assert first.status_code == 201
+    changed = make_line().model_copy(update={"text": "客户端篡改后的台词"})
+    conflict = client.post(
+        "/api/v1/celstudio/series/project-1/dialogue-lines",
+        json={"line": changed.model_dump(mode="json")},
+    )
+    assert conflict.status_code == 409
