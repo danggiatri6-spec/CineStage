@@ -44,3 +44,5 @@ export { importResearchText, attachExtraction } from "./research-importer.js";
 export { composePrompt } from "./prompt-composer.js";
 export { SceneReferenceManager } from "./scene-reference-manager.js";
 export { enhanceCinematicShot } from "./cinematic-enhancer.js";
+
+export { adaptVideoPrompt, MODEL_PROFILES } from "./model-adapter.js";
