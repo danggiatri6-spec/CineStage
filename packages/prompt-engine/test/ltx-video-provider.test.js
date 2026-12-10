@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { LtxVideoProvider } from "../src/ltx-video-provider.js";
+import { InMemoryLtxJobStore } from "../src/ltx-job-store.js";
 
 function response(body, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
@@ -172,4 +173,32 @@ test("LTX provider stops polling when its worker abort signal fires", async () =
   setTimeout(() => controller.abort(new Error("lease cancelled")), 10);
   await assert.rejects(pending, { code: "LTX_ABORTED" });
   assert.equal(polls, 0);
+});
+
+
+test("LTX provider resumes a persisted provider job without submitting twice", async () => {
+  const jobStore = new InMemoryLtxJobStore();
+  let submissions = 0;
+  let polls = 0;
+  const makeProvider = fetchImpl => new LtxVideoProvider({
+    apiKey: "test-key", pollIntervalMs: 1, timeoutMs: 8, jobStore,
+    outputStore: { putFromUrl: async () => ({ uri: "s3://cinestage/resumed.mp4" }) },
+    fetchImpl
+  });
+  const first = makeProvider(async (_url, init) => {
+    if (init.method === "POST") { submissions += 1; return response({ id: "persisted-ltx-job" }, 202); }
+    polls += 1;
+    return response({ status: "processing" });
+  });
+  await assert.rejects(first.generate({ task: task() }), { code: "LTX_POLL_TIMEOUT" });
+  const second = makeProvider(async (url, init) => {
+    if (init.method === "POST") { submissions += 1; return response({ id: "unexpected-new-job" }, 202); }
+    polls += 1;
+    assert.match(url, /persisted-ltx-job$/);
+    return response({ status: "completed", result: { video_url: "https://signed.example/resumed.mp4" } });
+  });
+  const output = await second.generate({ task: task() });
+  assert.equal(output.provider_job_id, "persisted-ltx-job");
+  assert.equal(submissions, 1);
+  assert.equal(polls, 2);
 });
