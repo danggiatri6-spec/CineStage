@@ -109,3 +109,11 @@ A documentation review identifies two complementary candidates; neither is enabl
 | Tencent Cloud TTS | Long-text asynchronous synthesis documents Mandarin/Cantonese support, SSML, and 8/16 kHz output. | Possible bulk narration adapter, but not the first short-drama performance target without separate higher-rate mastering and alignment validation. |
 
 The first live evaluation should compare Mandarin dramatic lines (neutral, anger, whisper, crying, fast dialogue) across ElevenLabs and Azure using identical scripts and human listening review. Keep TTS generation and alignment as separate provider capabilities so the project can use the best audio provider with a compatible aligner. Do not claim either provider is superior before listening tests. No paid request is made by CI, and no provider credentials are stored in the repository.
+
+## Native lip-sync bridge implementation
+
+The audio-production branch now contains the renderer-neutral PerformanceTrack and the pinned CelStudio mouth-channel adapter. `speech_performance.py` converts a SpeechTake into explicit phoneme events only when alignment status is provider-supplied, forced, or manually reviewed and every interval has both phoneme and viseme labels.
+
+The shot-aware bridge also checks take-to-line identity, line placement inside the shot, take duration against the allocated dialogue frames, and shot bounds. It converts the take-relative sample clock to the shot-local sample clock, creates viseme keyframes, and projects only the three verified Puppet channels: `mouth_open`, `mouth_w`, and `mouth_round`.
+
+Validation includes deterministic bridge tests and an opt-in real pinned CelStudio smoke test that compiles the resulting keys into the actual Puppet channels. This validates the native integration path, not the quality or accuracy of an upstream aligner. No speech recognition, forced aligner, or production TTS provider is bundled or claimed.
