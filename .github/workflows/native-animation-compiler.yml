@@ -1,0 +1,22 @@
+name: Native Animation Compiler
+on:
+  push:
+    branches:
+      - work/native-animation-compiler
+  pull_request:
+    paths:
+      - "backend/**"
+      - ".github/workflows/native-animation-compiler.yml"
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e ".[dev]"
+      - run: pytest -q

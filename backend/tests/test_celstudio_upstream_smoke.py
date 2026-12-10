@@ -324,3 +324,73 @@ def test_native_episode_audio_project_round_trip_and_revision_guard(tmp_path, re
         adapter.save_episode_audio(
             series_root, "episode-01", audio_data, expected_revision=0
         )
+
+def test_director_compiler_output_validates_and_renders_in_pinned_runtime(real_celstudio_project):
+    """Exercise the actual Director -> native Script -> CelStudio renderer path."""
+    from celstudio.v2 import project
+    from celstudio.v2.stage import Stage
+    from cinestage.celstudio.director_bridge import CelStudioDirectorMapping, CelStudioProjection
+    from cinestage.celstudio.native import NativeCelStudioAdapter
+    from cinestage.celstudio.native_animation_compiler import NativeAnimationCompiler
+    from cinestage.director.compiler_models import DirectorPlan
+
+    root = real_celstudio_project
+    base = project.load(root)
+    # CelStudio v2 requires integer project FPS; keep the fixture canonical even
+    # if a loader or upstream fixture revision exposes it as a numeric float.
+    base["fps"] = int(base["fps"])
+    character_id = next(iter(base.get("characters", {})), None)
+    set_id = next(iter(base.get("sets", {})), None)
+    assert character_id is not None, "Pinned fixture must contain at least one character"
+    assert set_id is not None, "Pinned fixture must contain at least one set"
+
+    plan = DirectorPlan(
+        plan_version="1", compiler_version="1",
+        intent_id="native-render-smoke", intent_revision_id="revision-1",
+        intent_sha256="a" * 64, task_mode="keyframe",
+        duration_seconds=1.0, fps=float(base.get("fps", 24)),
+        aspect_ratio="16:9", resolution="720p",
+        shot_id="cinestage-director-native-smoke",
+        scene_summary="Native Director compiler integration smoke test.",
+        participants=({"actor_id": "smoke-actor"},),
+        blocking=({
+            "actor_id": "smoke-actor",
+            "root_transform": {
+                "position": {"x": 0.0, "y": 0.0, "z": 0.0},
+                "rotation": {
+                    "x": 0.0, "y": 0.7071067811865475,
+                    "z": 0.0, "w": 0.7071067811865476,
+                },
+            },
+            "path": [],
+        },),
+        performances=(), interactions=(), prop_state_events=(),
+        scene_anchors=(), camera={}, beats=(), hard_constraints=(),
+        soft_constraints=(), asset_references=(), continuity_requirements=(),
+    )
+    mapping = CelStudioDirectorMapping(
+        set_name=set_id,
+        character_by_actor={"smoke-actor": character_id},
+        projection=CelStudioProjection(
+            pixels_per_meter=100.0, origin_x=320.0, ground_y=500.0,
+        ),
+    )
+    adapter = NativeCelStudioAdapter(project)
+    result = NativeAnimationCompiler().compile(
+        plan, base, mapping, native_adapter=adapter, project_root=root,
+    )
+    assert result.validated_by_native_runtime is True
+    assert result.shot_id == "cinestage-director-native-smoke"
+
+    # Persist only into this test's disposable copy, then use the pinned compiler
+    # and renderer rather than a mock or a hand-built Stage fixture.
+    generated = result.script
+    saved = project.save(root, generated, expect_revision=base.get("revision", 0))
+    assert saved["revision"] == base.get("revision", 0) + 1
+    film, _film_path = project.compile_project(root)
+    shot = next(item for item in film["shots"] if item["id"] == result.shot_id)
+    frame = Stage(film, root, width=320).frame(shot, 0.0, frame_index=0)
+    encoded = frame.encodeToData()
+    assert encoded is not None
+    assert bytes(encoded).startswith(b"\\x89PNG\\r\\n\\x1a\\n")
+
