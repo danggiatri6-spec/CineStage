@@ -27,9 +27,9 @@ class StoredImageStore:
 
     @staticmethod
     def _image_type(data: bytes) -> str:
-        if data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+        if data.startswith(b"\x89PNG\r\n\x1a\n"):
             return "image/png"
-        if data.startswith(b"\\xff\\xd8\\xff"):
+        if data.startswith(b"\xff\xd8\xff"):
             return "image/jpeg"
         if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
             return "image/webp"
@@ -44,7 +44,7 @@ class StoredImageStore:
         digest = hashlib.sha256(data).hexdigest()
         extension = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[mime_type]
         image_path = self.root / "images" / digest[:2] / digest[2:4] / f"{digest}.{extension}"
-        job_key = hashlib.sha256(f"{provider_id}\\0{provider_job_id}".encode()).hexdigest()
+        job_key = hashlib.sha256(f"{provider_id}\0{provider_job_id}".encode()).hexdigest()
         index_path = self.root / "image-jobs" / job_key[:2] / f"{job_key}.json"
         if self.root not in image_path.resolve().parents or self.root not in index_path.resolve().parents:
             raise ValueError("image storage path escapes configured root")
