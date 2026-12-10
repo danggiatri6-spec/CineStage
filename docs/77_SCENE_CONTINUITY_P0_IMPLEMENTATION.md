@@ -1,15 +1,14 @@
 # Scene Continuity P0 — Backend Contract and Implementation Notes
 
-Status: initial domain contract implemented on `work/template-workflow-intelligence`.
-This is not yet a connected upload API, screenplay resolver, UI gate, database migration,
-or generation-worker enforcement.
+Status: domain contract, SQLite registry, authenticated reference upload/review API, signed provider media, and execution preflight are implemented on `work/template-workflow-intelligence`. Screenplay entity resolution and creator-facing UI are still pending.
 
 ## Implemented domain objects
 
 - `SceneEntity`: stable project-level `scene_id`, canonical name, aliases, reference status,
   and active version pointer. Names and aliases are descriptive only, never identity keys.
 - `SceneVersion`: immutable-version contract, version number, approved master reference ID,
-  identity anchors, fixed/variable elements, change reason and approval state.
+  identity anchors, fixed/variable elements, structured time/weather/season/damage state,
+  change reason and approval state.
 - `SceneReferenceAsset`: asset ID, scene/version binding, role, content URI, SHA-256,
   origin, approval, viewpoint, locked/uncertain facts and derivation links.
 - `ScenePackage`: aggregate validation ensuring versions and assets belong to one scene,
@@ -36,13 +35,10 @@ or generation-worker enforcement.
 
 ## Remaining P0 integration work
 
-- Persistent repository/schema and migration for scenes, versions, references and bindings.
-- Upload/select API backed by the existing content-addressed media store.
 - Screenplay scene detection and creator-confirmed entity resolution.
 - Scene list and mandatory new-scene reference submission UI.
-- Generation worker must call this preflight before provider submission; API-only validation
-  is insufficient because workers can be invoked independently.
-- ShotTake must snapshot scene/version/reference IDs and hashes.
+- Scene binding authoring in the structured shot editor and automatic scene matching.
+- ShotTake ledger integration for scene/version/reference IDs and hashes.
 - PC filesystem and cloud object-store adapters must expose identical logical asset IDs.
 
 ## Acceptance tests in this change
@@ -54,3 +50,25 @@ or generation-worker enforcement.
 - Missing master fails.
 - Duplicate asset IDs fail.
 - Same display name does not collapse separate scene identities.
+
+
+## Additional implementation now present
+
+- `cinestage.scenes.repository.SQLiteSceneRepository`: tenant/project-scoped SQLite,
+  transactional compare-and-swap revisions.
+- `cinestage.scenes.http_api`: create/read scenes, upload reference images, approve/reject
+  references, branch a scene version with time/weather state, and run shot-binding preflight.
+- Scene image uploads use the same content-addressed media store as Asset Bible images.
+- `SignedAssetMediaResolver.resolve_scene` creates short-lived HTTPS media URLs and
+  revalidates scene revision, approval and content hash when the provider fetches the URL.
+- `ExecutionService` checks bindings at authorization, job creation, and immediately before
+  provider submission. It pins the scene package/revision in the durable job snapshot.
+- The worker resolves the approved master reference plus selected viewpoints into
+  `resolved_scene_references`; scene reference images are now part of provider media input,
+  not merely metadata.
+
+Configuration requirement: call `configure_scene_services(app, repository=...,
+media_store=...)` and `configure_asset_services(...)` with the exact same media store and
+a configured HTTPS provider media origin/signing secret. A separate worker process must
+configure the same scene repository and media resolver. Do not enable scene-bound video
+generation when the signed scene media resolver is unavailable.
