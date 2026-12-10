@@ -416,10 +416,48 @@ class TemplateRepository:
                 "source_commit": template["provenance"].get("commit_sha"),
             }
         selected = [value for value in roles.values() if value is not None]
+
+        # A role is required only when the creator's structured intent actually
+        # calls for it. Optional domains (for example sound on a silent shot)
+        # must not create false blockers.
+        required_roles: set[str] = set()
+        if intent.source_reference_ids or intent.locked_visual_facts or intent.creator_constraints or intent.forbidden_changes:
+            required_roles.add("continuity")
+        if intent.scene_context:
+            required_roles.add("scene")
+        if intent.subjects:
+            required_roles.add("character")
+        if intent.action_beats:
+            required_roles.update({"performance", "shot_structure"})
+        if any((
+            intent.camera.framing, intent.camera.movement, intent.camera.movement_speed,
+            intent.camera.focus_behavior, intent.camera.camera_axis,
+            intent.camera.focal_length_mm, intent.camera.aperture_f_stop, intent.camera.notes,
+        )):
+            required_roles.add("camera")
+        if any((
+            intent.dialogue, intent.sound.dialogue, intent.sound.ambience,
+            intent.sound.effects, intent.sound.music_direction,
+        )):
+            required_roles.add("sound")
+        missing_roles = sorted(
+            role for role in required_roles if roles.get(role) is None
+        )
+        if missing_inputs:
+            status = "needs_inputs"
+        elif missing_roles:
+            status = "needs_templates"
+        elif selected:
+            status = "ready_for_review"
+        else:
+            status = "no_match"
+
         return {
             "shot_id": intent.source_shot_id,
             "schema_version": 1,
-            "status": "needs_inputs" if missing_inputs else ("ready_for_review" if selected else "no_match"),
+            "status": status,
+            "required_roles": sorted(required_roles),
+            "missing_roles": missing_roles,
             "roles": roles,
             "selected_template_ids": [item["template_id"] for item in selected],
             "missing_required_inputs": sorted(missing_inputs),
