@@ -394,6 +394,14 @@ class TemplateRepository:
                 item for item in candidates
                 if tags.intersection(item["matched_tags"])
             ]
+            # Prefer role-specific templates over broad cross-cutting templates.
+            eligible.sort(
+                key=lambda item: (
+                    0 if role in set(item["template"].get("tags") or ()) else 1,
+                    -len(tags.intersection(set(item["template"].get("tags") or ()))),
+                    item["template"]["template_id"],
+                )
+            )
             choice = next(
                 (item for item in eligible if item["template"]["template_id"] not in selected_ids),
                 None,
