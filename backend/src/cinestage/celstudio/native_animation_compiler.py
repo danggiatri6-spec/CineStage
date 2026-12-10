@@ -125,6 +125,57 @@ class NativeAnimationCompiler:
                     "dur": float(duration),
                 })
 
+        # Add time-coded facial expression changes using CelStudio's native
+        # face action. Unknown expressions are never approximated or renamed.
+        supported_expressions = {
+            "neutral", "soft", "happy", "joy", "surprise", "awe", "curious",
+            "worried", "oops", "smug", "focus", "still",
+        }
+        for performance_index, performance in enumerate(plan.performances):
+            actor_id = performance.get("actor_id")
+            if actor_id not in actor_specs:
+                continue
+            for event_index, event in enumerate(performance.get("expression_events", [])):
+                path = f"performances[{performance_index}].expression_events[{event_index}]"
+                interval = event.get("interval") or {}
+                start, end = interval.get("start"), interval.get("end")
+                expression = event.get("expression")
+                if (not isinstance(start, (int, float)) or isinstance(start, bool)
+                        or not isinstance(end, (int, float)) or isinstance(end, bool)
+                        or start < 0 or end <= start or end > plan.duration_seconds):
+                    findings.append({
+                        "code": "celstudio.expression_event_time_invalid",
+                        "severity": "requires_director_review",
+                        "path": path,
+                        "message": "Expression event requires a positive interval inside the shot.",
+                    })
+                    continue
+                if expression not in supported_expressions:
+                    findings.append({
+                        "code": "celstudio.expression_event_unmapped",
+                        "severity": "requires_director_review",
+                        "path": path,
+                        "message": f"No approved CelStudio expression mapping for '{expression}'.",
+                    })
+                    continue
+                transition = event.get("transition_seconds")
+                duration = transition if isinstance(transition, (int, float)) and not isinstance(transition, bool) else end - start
+                if duration <= 0 or start + duration > end + 1e-6:
+                    findings.append({
+                        "code": "celstudio.expression_event_transition_invalid",
+                        "severity": "requires_director_review",
+                        "path": path,
+                        "message": "Expression transition must be positive and fit inside its event interval.",
+                    })
+                    continue
+                shot["actions"].append({
+                    "on": actor_id,
+                    "do": "face",
+                    "t": float(start),
+                    "name": expression,
+                    "dur": float(duration),
+                })
+
         # When the pinned runtime is available, verify generated verbs against its
         # authoritative catalogue and validate the complete proposed Script.
         validated = False
