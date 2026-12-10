@@ -59,7 +59,7 @@ def test_review_can_only_be_approved_once(tmp_path):
     review = make_review()
     store.approve(review, tenant_id="tenant-a", reviewer_id="creator-7", approved_at="2026-12-10T12:00:00Z")
     with pytest.raises(ValueError, match="immutable"):
-        store.approve(review, reviewer_id="creator-8", approved_at="2026-12-10T12:01:00Z")
+        store.approve(review, tenant_id="tenant-a", reviewer_id="creator-8", approved_at="2026-12-10T12:01:00Z")
 
 
 def test_approval_timestamp_must_be_timezone_aware_iso8601():
