@@ -51,7 +51,7 @@ def test_template_asset_binding_rejects_unapproved_active_version():
         bind_template_inputs(
             sample_bible(approved=False), required_input_names=("scene_reference",),
             asset_bindings=(sample_binding(),),
-            media_uri_by_reference_id={"a" * 64: "https://media.example/ref"},
+            media_uri_by_reference_id={"scene-front": "https://media.example/ref"},
         )
 
 
@@ -60,7 +60,7 @@ def test_template_asset_binding_rejects_unapproved_reference_image():
         bind_template_inputs(
             sample_bible(reference_approved=False), required_input_names=("scene_reference",),
             asset_bindings=(sample_binding(),),
-            media_uri_by_reference_id={"a" * 64: "https://media.example/ref"},
+            media_uri_by_reference_id={"scene-front": "https://media.example/ref"},
         )
 
 
@@ -69,7 +69,7 @@ def test_template_asset_binding_rejects_wrong_asset_kind_and_insecure_uri():
         bind_template_inputs(
             sample_bible(), required_input_names=("scene_reference",),
             asset_bindings=(sample_binding(AssetKind.PROP),),
-            media_uri_by_reference_id={"a" * 64: "https://media.example/ref"},
+            media_uri_by_reference_id={"scene-front": "https://media.example/ref"},
         )
     with pytest.raises(ValueError, match="HTTPS"):
         bind_template_inputs(
