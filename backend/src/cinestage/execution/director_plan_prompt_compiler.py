@@ -63,6 +63,10 @@ class DirectorPlanPromptCompiler:
         # controls section order and provider-specific serialization, not meaning.
         scene = plan.scene_summary.strip() or None
         action_parts = []
+        if plan.participants:
+            action_parts.append("participants: " + _json(plan.participants))
+        if plan.asset_references:
+            action_parts.append("approved_asset_bindings: " + _json(plan.asset_references))
         for index, beat in enumerate(plan.beats):
             action_parts.append(f"beat[{index}]: " + _json(beat))
         for label, values in (
