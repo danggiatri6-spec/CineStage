@@ -36,7 +36,7 @@ test("LTX provider submits text-to-video, polls async job, and persists output",
   const output = await provider.generate({ task: task(), idempotencyKey: "job-key" });
   assert.equal(calls[0].url, "https://api.ltx.io/v2/text-to-video");
   assert.equal(calls[0].init.headers.Authorization, "Bearer test-key");
-  assert.match(calls[0].init.headers["Idempotency-Key"], /^cs-/);
+  assert.equal(calls[0].init.headers["Idempotency-Key"], "job-key");
   assert.equal(output.media_uri, "s3://cinestage/renders/shot-01.mp4");
   assert.equal(calls[1].url, "https://api.ltx.io/v2/text-to-video/ltx-job-1");
   assert.equal(calls[2].store.url, "https://signed.example/video.mp4");
@@ -143,4 +143,14 @@ test("LTX provider retries transient polling errors without resubmitting the pai
   assert.equal(output.provider_job_id, "single-job");
   assert.equal(submits, 1);
   assert.equal(polls, 2);
+});
+
+test("LTX provider rejects invalid caller idempotency keys", async () => {
+  const provider = new LtxVideoProvider({
+    apiKey: "test-key", outputStore: { putFromUrl: async () => ({ uri: "unused" }) },
+    fetchImpl: async () => { throw new Error("submit must not be called"); }
+  });
+  await assert.rejects(provider.generate({ task: task(), idempotencyKey: "x".repeat(256) }), {
+    code: "LTX_IDEMPOTENCY_KEY_INVALID"
+  });
 });
