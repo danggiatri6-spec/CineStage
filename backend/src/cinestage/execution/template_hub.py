@@ -331,6 +331,37 @@ class TemplateRepository:
         ranked.sort(key=lambda item: (-item["score"], item["template"]["template_id"]))
         return tuple(ranked[:limit])
 
+    def recommend_for_shot(
+        self,
+        intent: StructuredShotIntent,
+        *,
+        available_inputs: tuple[str, ...] = (),
+        limit: int = 10,
+    ) -> tuple[dict[str, Any], ...]:
+        """Derive retrieval tags from explicit structured shot fields only."""
+        tags: set[str] = set()
+        if intent.source_reference_ids:
+            tags.update({"continuity", "reference-image", "image-to-video"})
+        if intent.scene_context:
+            tags.update({"scene", "location", "continuity"})
+        if intent.subjects:
+            tags.update({"character", "identity-lock"})
+        if intent.action_beats:
+            tags.update({"physical-action", "beat", "timecode"})
+        if intent.camera.framing or intent.camera.movement or intent.camera.focal_length_mm:
+            tags.update({"camera", "cinematography"})
+        if intent.dialogue or intent.sound.dialogue:
+            tags.add("dialogue")
+        if intent.sound.ambience or intent.sound.effects or intent.sound.music_direction:
+            tags.add("sound")
+        if intent.locked_visual_facts or intent.creator_constraints or intent.forbidden_changes:
+            tags.update({"visual-bible", "continuity"})
+        return self.recommend_templates(
+            required_tags=tuple(sorted(tags)),
+            available_inputs=available_inputs,
+            limit=limit,
+        )
+
     def summary(self) -> dict[str, int]:
         return {
             "structured_templates": len(self.templates),
