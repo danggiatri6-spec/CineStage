@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import os
 import uuid
 from typing import Callable, Mapping
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -309,7 +309,7 @@ def create_app() -> FastAPI:
     def authorize_first_frame_video(
         review_id: str,
         payload: FirstFrameVideoAuthorizationRequest,
-        request,
+        request: Request,
         principal: ExecutionPrincipal = Depends(require_execution_principal),
     ):
         if "first_frame:use" not in principal.scopes or "execution:create" not in principal.scopes:
