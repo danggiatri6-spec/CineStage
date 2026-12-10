@@ -182,3 +182,65 @@ def test_timed_gaze_outside_shot_is_review_finding_not_silently_clamped():
         finding["code"] == "celstudio.gaze_event_time_invalid"
         for finding in result.findings
     )
+
+
+
+def test_compiles_time_coded_expression_events_to_native_face_actions():
+    performance = {
+        "actor_id": "hero",
+        "emotional_state": "neutral",
+        "expression_events": [{
+            "interval": {"start": 1.2, "end": 2.0},
+            "expression": "worried",
+            "transition_seconds": 0.3,
+        }],
+    }
+    result = NativeAnimationCompiler().compile(
+        plan(performances=(performance,)), base_script(), mapping()
+    )
+    face_actions = [
+        action for action in result.script["shots"][0]["actions"]
+        if action["do"] == "face" and action.get("name") == "worried"
+    ]
+    assert len(face_actions) == 1
+    assert face_actions[0]["t"] == 1.2
+    assert face_actions[0]["dur"] == 0.3
+
+
+def test_rejects_unknown_expression_without_inventing_a_mapping():
+    performance = {
+        "actor_id": "hero",
+        "expression_events": [{
+            "interval": {"start": 1.0, "end": 2.0},
+            "expression": "panic_extreme",
+        }],
+    }
+    result = NativeAnimationCompiler().compile(
+        plan(performances=(performance,)), base_script(), mapping()
+    )
+    assert any(
+        finding["code"] == "celstudio.expression_event_unmapped"
+        for finding in result.findings
+    )
+    assert not any(
+        action.get("name") == "panic_extreme"
+        for action in result.script["shots"][0]["actions"]
+    )
+
+
+def test_expression_transition_must_fit_inside_declared_interval():
+    performance = {
+        "actor_id": "hero",
+        "expression_events": [{
+            "interval": {"start": 1.0, "end": 1.5},
+            "expression": "surprise",
+            "transition_seconds": 0.8,
+        }],
+    }
+    result = NativeAnimationCompiler().compile(
+        plan(performances=(performance,)), base_script(), mapping()
+    )
+    assert any(
+        finding["code"] == "celstudio.expression_event_transition_invalid"
+        for finding in result.findings
+    )
