@@ -471,6 +471,69 @@ class TemplateRepository:
             "review_required": True,
         }
 
+    def compose_for_shot_with_assets(
+        self,
+        intent: StructuredShotIntent,
+        *,
+        bible: Any,
+        asset_bindings: tuple[Any, ...] = (),
+        media_uri_by_reference_id: Any,
+        creator_decisions: Any = None,
+        limit_per_role: int = 10,
+    ) -> dict[str, Any]:
+        """Compose a shot and validate every selected template input against Asset Bible.
+
+        Unlike compose_for_shot(), this entry point never accepts caller-asserted
+        available input names. It derives requirements from the selected templates
+        and lets the fail-closed Asset Bible binder produce the available-input set.
+        """
+        from cinestage.execution.template_asset_binding import bind_template_inputs
+
+        draft = self.compose_for_shot(intent, limit_per_role=limit_per_role)
+        required_names: set[str] = set()
+        for template_id in draft["selected_template_ids"]:
+            template = self.get_template(template_id)
+            if template is None:
+                raise TemplateHubError(f"selected template disappeared: {template_id}")
+            required_names.update(
+                item["name"] for item in template.get("inputs", ())
+                if item.get("required") is True and isinstance(item.get("name"), str)
+            )
+        binding = bind_template_inputs(
+            bible,
+            required_input_names=tuple(sorted(required_names)),
+            asset_bindings=asset_bindings,
+            media_uri_by_reference_id=media_uri_by_reference_id,
+            creator_decisions=creator_decisions,
+        )
+        plan = self.compose_for_shot(
+            intent, available_inputs=binding.available_inputs,
+            limit_per_role=limit_per_role,
+        )
+        plan["asset_binding"] = {
+            "ready": binding.ready,
+            "available_inputs": list(binding.available_inputs),
+            "missing_inputs": list(binding.missing_inputs),
+            "bound_assets": [
+                {
+                    "input_name": item.input_name, "asset_id": item.asset_id,
+                    "entity_id": item.entity_id, "asset_version_id": item.asset_version_id,
+                    "reference_id": item.reference_id, "content_sha256": item.content_sha256,
+                    "provider_uri": item.provider_uri, "asset_kind": item.asset_kind,
+                }
+                for item in binding.bound_assets
+            ],
+            "creator_decisions": [
+                {"input_name": name, "decision": value}
+                for name, value in binding.creator_decisions
+            ],
+        }
+        if not binding.ready and plan["status"] not in {"needs_templates", "no_match"}:
+            plan["status"] = "needs_inputs"
+        plan["review_required"] = True
+        plan["execution_performed"] = False
+        return plan
+
     def summary(self) -> dict[str, int]:
         return {
             "structured_templates": len(self.templates),
