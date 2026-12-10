@@ -114,6 +114,8 @@ function App() {
   const [firstFrameBusy, setFirstFrameBusy] = useState(false);
   const [firstFramePlan, setFirstFramePlan] = useState("");
   const [firstFrameRevisionId, setFirstFrameRevisionId] = useState("");
+  const [firstFrameRevisions, setFirstFrameRevisions] = useState<Array<{ revision_id: string; status: string; shot_id: string; created_at: string; content_sha256: string }>>([]);
+  const [firstFrameRevisionsLoading, setFirstFrameRevisionsLoading] = useState(false);
   const [firstFrameAuthorization, setFirstFrameAuthorization] = useState<Record<string, unknown> | null>(null);
   const [firstFrameJob, setFirstFrameJob] = useState<Record<string, unknown> | null>(null);
   const [firstFrameJobKey, setFirstFrameJobKey] = useState("");
@@ -216,6 +218,22 @@ function App() {
       setFirstFrameJobKey("");
     } catch (err) { setError(err instanceof Error ? err.message : "首幀批准失敗"); }
     finally { setFirstFrameBusy(false); }
+  };
+
+  const loadFirstFrameRevisions = async () => {
+    if (!firstFrameReview) return;
+    setFirstFrameRevisionsLoading(true); setError("");
+    try {
+      const query = new URLSearchParams({ shot_id: firstFrameReview.shot_id });
+      const response = await request(`/api/v1/director/revisions?${query.toString()}`);
+      const payload = await response.json() as { revisions?: Array<{ revision_id: string; status: string; shot_id: string; created_at: string; content_sha256: string }> };
+      const revisions = payload.revisions ?? [];
+      setFirstFrameRevisions(revisions);
+      if (firstFrameRevisionId && !revisions.some((item) => item.revision_id === firstFrameRevisionId)) {
+        setFirstFrameRevisionId("");
+      }
+    } catch (err) { setError(err instanceof Error ? err.message : "讀取已批准 Director revisions 失敗"); }
+    finally { setFirstFrameRevisionsLoading(false); }
   };
 
   const authorizeFirstFrameVideo = async () => {
@@ -1217,7 +1235,21 @@ function App() {
               {firstFrameReview.status === "pending_review" && <button className="primary-button" onClick={() => void approveFirstFrameReview()} disabled={firstFrameBusy}>批准此首幀</button>}
               {firstFrameReview.status === "approved" && <>
                 <div className="first-frame-plan">
-                  <label>Director Revision ID<input value={firstFrameRevisionId} onChange={(e) => setFirstFrameRevisionId(e.target.value)} placeholder="已批准／鎖定的 revision ID" /></label>
+                  <div className="first-frame-load">
+                    <label>已批准的本鏡頭 Director Revision
+                      <select value={firstFrameRevisionId} onChange={(e) => setFirstFrameRevisionId(e.target.value)}>
+                        <option value="">選擇 revision…</option>
+                        {firstFrameRevisions.map((revision) => <option key={revision.revision_id} value={revision.revision_id}>
+                          {revision.status.toUpperCase()} · {new Date(revision.created_at).toLocaleString()} · {revision.revision_id.slice(0, 8)}
+                        </option>)}
+                      </select>
+                    </label>
+                    <button className="small-button" onClick={() => void loadFirstFrameRevisions()} disabled={firstFrameBusy || firstFrameRevisionsLoading}>
+                      {firstFrameRevisionsLoading ? "載入中…" : "載入此鏡頭已批准版本"}
+                    </button>
+                  </div>
+                  {firstFrameRevisionId && <small>已選擇：{firstFrameRevisionId}</small>}
+                  {!firstFrameRevisions.length && <small>尚未載入版本，或此專案／鏡頭目前沒有可用的已批准版本。</small>}
                   <label>Execution Plan JSON<textarea value={firstFramePlan} onChange={(e) => setFirstFramePlan(e.target.value)} placeholder='貼上 Director execution plan JSON（必須包含與此首幀相同的 shot_id）' /></label>
                   <button className="primary-button" onClick={() => void authorizeFirstFrameVideo()} disabled={firstFrameBusy}>驗證並簽發 LTX 影片授權</button>
                 </div>
