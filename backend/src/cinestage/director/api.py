@@ -143,7 +143,6 @@ def configure_asset_services(
     # resolver, but browser-supplied media metadata is never accepted.
     if app.state.provider_media_resolver is not None:
         def resolve_first_frame_reference(principal, bible_id, selection):
-            from cinestage.assets.repository import AssetBibleNotFoundError
             resolver = app.state.provider_media_resolver
             bible = repository.get(
                 tenant_id=principal.tenant_id,
