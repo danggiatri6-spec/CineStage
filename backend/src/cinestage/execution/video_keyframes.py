@@ -1,6 +1,7 @@
 """Bounded FFmpeg keyframe extraction for generated MP4 review workflows."""
 from __future__ import annotations
 
+import math
 import subprocess
 from typing import Protocol
 
@@ -25,14 +26,17 @@ class FFmpegKeyframeExtractor:
     def extract_jpeg(self, video_bytes: bytes, *, timestamp_seconds: float) -> bytes:
         if not isinstance(video_bytes, bytes) or not video_bytes or len(video_bytes) > self.max_input_bytes:
             raise ValueError("video input is empty or exceeds the configured limit")
-        if not isinstance(timestamp_seconds, (int, float)) or timestamp_seconds < 0:
-            raise ValueError("timestamp_seconds must be non-negative")
+        if (isinstance(timestamp_seconds, bool)
+                or not isinstance(timestamp_seconds, (int, float))
+                or not math.isfinite(timestamp_seconds) or timestamp_seconds < 0):
+            raise ValueError("timestamp_seconds must be a finite non-negative number")
         if len(video_bytes) < 12 or video_bytes[4:8] != b"ftyp":
             raise ValueError("keyframe source is not an ISO-BMFF/MP4 payload")
         command = [
             self.ffmpeg_path, "-nostdin", "-v", "error", "-i", "pipe:0",
             "-ss", str(float(timestamp_seconds)), "-frames:v", "1",
-            "-an", "-sn", "-dn", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
+            "-an", "-sn", "-dn", "-f", "image2pipe", "-vcodec", "mjpeg",
+            "-fs", str(self.max_output_bytes), "pipe:1",
         ]
         try:
             result = subprocess.run(
@@ -49,6 +53,6 @@ class FFmpegKeyframeExtractor:
         frame = result.stdout
         if not frame or len(frame) > self.max_output_bytes:
             raise ValueError("extracted keyframe is empty or exceeds the configured limit")
-        if not (frame.startswith(b"\xff\xd8\xff") and frame.endswith(b"\xff\xd9")):
+        if not (frame.startswith(b"\\xff\\xd8\\xff") and frame.endswith(b"\\xff\\xd9")):
             raise ValueError("FFmpeg output is not a complete JPEG image")
         return frame
