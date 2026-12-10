@@ -139,3 +139,13 @@ def test_template_repository_search_is_category_and_tag_aware():
     repository = TemplateRepository.from_directory(ROOT)
     found = repository.search(category="film.shot", tags=("continuity",), query="last-frame")
     assert [item["template_id"] for item in found] == ["film.continuity.last_frame_chaining"]
+
+
+def test_repository_search_all_returns_typed_results_across_catalog_layers():
+    repository = TemplateRepository.from_directory(ROOT)
+    results = repository.search_all(query="close")
+    kinds = {item["record_type"] for item in results}
+    assert "shot_preset" in kinds
+    assert all("record_type" in item for item in results)
+    workflows = repository.search_workflows(task="image_to_video")
+    assert len(workflows) >= 2
