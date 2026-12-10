@@ -91,7 +91,7 @@ def bind_template_inputs(
     decisions = dict(creator_decisions or {})
     if set(decisions) & media_names:
         raise ValueError("media inputs must be satisfied by approved Asset Bible references")
-    if set(decisions) - set(required):
+    if set(decisions) - set(declared):
         raise ValueError("creator decisions contain undeclared input names")
     if set(decisions) & set(bindings_by_name):
         raise ValueError("an input cannot be satisfied by both an asset and a creator decision")
