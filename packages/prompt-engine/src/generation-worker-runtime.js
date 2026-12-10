@@ -1,0 +1,68 @@
+import { PromptEngineError } from "./errors.js";
+
+const fail = (code, message, details = {}) => { throw new PromptEngineError(code, message, details); };
+
+/**
+ * Executes one leased generation task through an injected provider adapter.
+ * Adapters implement generate({ task, idempotencyKey }) and return a durable
+ * output descriptor (normally an object-storage URI plus metadata).
+ */
+export class GenerationWorkerRuntime {
+  #coordinator;
+  #bridge;
+  #providers;
+
+  constructor({ coordinator, resultBridge, providers = {} } = {}) {
+    if (!coordinator || typeof coordinator.claimNext !== "function" || typeof coordinator.heartbeatWorker !== "function") {
+      fail("INVALID_WORKER_COORDINATOR", "GenerationWorkerRuntime requires a WorkerCoordinator.");
+    }
+    if (!resultBridge || typeof resultBridge.complete !== "function" || typeof resultBridge.fail !== "function") {
+      fail("INVALID_RESULT_BRIDGE", "GenerationWorkerRuntime requires a WorkerResultBridge.");
+    }
+    for (const target of ["image", "video", "native_animation"]) {
+      if (providers[target] != null && typeof providers[target].generate !== "function") {
+        fail("INVALID_PROVIDER_ADAPTER", "Provider adapter must implement generate().", { target });
+      }
+    }
+    this.#coordinator = coordinator;
+    this.#bridge = resultBridge;
+    this.#providers = { ...providers };
+  }
+
+  async executeNext(workerId) {
+    this.#coordinator.heartbeatWorker(workerId);
+    const task = this.#coordinator.claimNext(workerId);
+    if (!task) return { status: "idle", task: null, job: null };
+    const provider = this.#providers[task.target];
+    if (!provider) {
+      const error = { code: "PROVIDER_NOT_CONFIGURED", retryable: false, target: task.target };
+      const result = this.#bridge.fail({
+        taskId: task.task_id, workerId, leaseToken: task.lease.lease_token, error
+      });
+      return { status: "failed", ...result };
+    }
+    try {
+      const output = await provider.generate({
+        task: structuredClone(task),
+        idempotencyKey: task.payload?.idempotency_key
+      });
+      if (!output || typeof output !== "object") {
+        fail("INVALID_PROVIDER_OUTPUT", "Provider generate() must return an output descriptor object.", { target: task.target });
+      }
+      const result = this.#bridge.complete({
+        taskId: task.task_id, workerId, leaseToken: task.lease.lease_token, output
+      });
+      return { status: "succeeded", ...result };
+    } catch (cause) {
+      const error = {
+        code: cause?.code ?? "PROVIDER_EXECUTION_FAILED",
+        message: cause?.message ?? String(cause),
+        retryable: cause?.retryable === true
+      };
+      const result = this.#bridge.fail({
+        taskId: task.task_id, workerId, leaseToken: task.lease.lease_token, error
+      });
+      return { status: "failed", ...result };
+    }
+  }
+}
