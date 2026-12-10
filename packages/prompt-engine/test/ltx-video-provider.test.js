@@ -154,3 +154,22 @@ test("LTX provider rejects invalid caller idempotency keys", async () => {
     code: "LTX_IDEMPOTENCY_KEY_INVALID"
   });
 });
+
+
+test("LTX provider stops polling when its worker abort signal fires", async () => {
+  const controller = new AbortController();
+  let polls = 0;
+  const provider = new LtxVideoProvider({
+    apiKey: "test-key", pollIntervalMs: 100, timeoutMs: 1000,
+    outputStore: { putFromUrl: async () => ({ uri: "s3://unused" }) },
+    fetchImpl: async (_url, init) => {
+      if (init.method === "POST") return response({ id: "abort-job" }, 202);
+      polls += 1;
+      return response({ status: "processing" });
+    }
+  });
+  const pending = provider.generate({ task: task(), signal: controller.signal });
+  setTimeout(() => controller.abort(new Error("lease cancelled")), 10);
+  await assert.rejects(pending, { code: "LTX_ABORTED" });
+  assert.equal(polls, 0);
+});
