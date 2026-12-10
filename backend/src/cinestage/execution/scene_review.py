@@ -78,4 +78,63 @@ def review_contact_sheet(
     if not isinstance(raw, dict):
         raise ValueError("remote VLM must return a structured JSON object")
     raw.setdefault("review_timestamp", datetime.now(timezone.utc))
-    return ContinuityReview.model_validate(raw)
+    review = ContinuityReview.model_validate(raw)
+    allowed_shots = set(context["shot_ids"])
+    unknown_shots = {
+        shot_id for finding in review.findings for shot_id in finding.shot_ids
+        if shot_id not in allowed_shots
+    }
+    if unknown_shots:
+        raise ValueError(
+            "remote VLM returned findings for shots outside the reviewed contact sheet: "
+            + ", ".join(sorted(unknown_shots))
+        )
+    return review
+
+
+class ReviewDisposition(BaseModel):
+    """Deterministic workflow gate; never grants final creative approval."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    status: str = Field(pattern="^(no_detected_issues|review_required|generation_blocked)$")
+    requires_creator_approval: bool = True
+    retry_recommended: bool = False
+    blocking_finding_count: int = Field(ge=0)
+    review_finding_count: int = Field(ge=0)
+    rationale: str = Field(min_length=1, max_length=2000)
+
+
+def evaluate_continuity_review(
+    review: ContinuityReview, *, blocking_confidence: float = 0.85,
+) -> ReviewDisposition:
+    """Apply a conservative gate to VLM findings without auto-approving a take.
+
+    Critical findings above the threshold block progression. All other findings
+    require creator review. An empty finding list means only that the VLM found
+    no issue in the supplied evidence; it is not a quality or identity guarantee.
+    """
+    if not 0.0 <= blocking_confidence <= 1.0:
+        raise ValueError("blocking_confidence must be between 0 and 1")
+    blocking = [
+        item for item in review.findings
+        if item.severity == "critical" and item.confidence >= blocking_confidence
+    ]
+    review_items = [item for item in review.findings if item not in blocking]
+    if blocking:
+        return ReviewDisposition(
+            status="generation_blocked", retry_recommended=True,
+            blocking_finding_count=len(blocking),
+            review_finding_count=len(review_items),
+            rationale="High-confidence critical continuity findings must be corrected or explicitly overridden by an authorized creator.",
+        )
+    if review_items:
+        return ReviewDisposition(
+            status="review_required", retry_recommended=False,
+            blocking_finding_count=0, review_finding_count=len(review_items),
+            rationale="Continuity findings require creator review; the VLM cannot approve or silently alter a take.",
+        )
+    return ReviewDisposition(
+        status="no_detected_issues", retry_recommended=False,
+        blocking_finding_count=0, review_finding_count=0,
+        rationale="No issue was detected in the supplied evidence. Creator approval is still required; absence of findings is not proof of continuity.",
+    )
