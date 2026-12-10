@@ -226,6 +226,7 @@ def test_configure_first_frame_composer_requires_prepare_contract():
 def test_first_frame_review_api_persists_and_requires_separate_approval_scope(tmp_path):
     from cinestage.director.api import (
         create_app, configure_first_frame_composer, configure_first_frame_approval_store,
+        configure_first_frame_reference_authorizer,
     )
     from cinestage.execution.first_frame_approval_store import FirstFrameApprovalStore
     from cinestage.execution.first_frame_composer import (
@@ -262,6 +263,7 @@ def test_first_frame_review_api_persists_and_requires_separate_approval_scope(tm
     auth = Authenticator()
     app.state.execution_authenticator = auth
     configure_first_frame_composer(app, MultiReferenceFirstFrameComposer(Renderer()))
+    configure_first_frame_reference_authorizer(app, lambda principal, reference: reference)
     store = FirstFrameApprovalStore(tmp_path / "first-frame.sqlite3")
     configure_first_frame_approval_store(app, store)
     client = TestClient(app)
