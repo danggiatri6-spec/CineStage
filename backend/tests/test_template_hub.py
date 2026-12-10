@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from cinestage.execution.structured_prompt_compiler import CameraPlan, StructuredShotIntent
+from cinestage.execution.template_hub import (
+    TemplateHubError,
+    apply_shot_preset,
+    load_jsonl_records,
+    load_shot_preset_catalog,
+    search_templates,
+    validate_template_records,
+)
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def sample_intent(camera=None, **camera_updates):
+    camera = camera or CameraPlan(**camera_updates)
+    return StructuredShotIntent(
+        task="image_to_video",
+        input_mode="image",
+        duration_seconds=3,
+        source_shot_id="shot-01",
+        source_reference_ids=("keyframe-01",),
+        camera=camera,
+    )
+
+
+def test_seed_jsonl_records_validate_against_canonical_schema():
+    schema = json.loads((ROOT / "schemas/cinematic-template.schema.json").read_text())
+    records = load_jsonl_records((ROOT / "data/template-catalog.seed.jsonl").read_text())
+    validated = validate_template_records(records, schema)
+    assert len(validated) == 4
+
+
+def test_shot_preset_catalog_contains_ten_extracted_presets():
+    catalog = json.loads((ROOT / "templates/film-shot-presets.v1.json").read_text())
+    presets = load_shot_preset_catalog(json.dumps(catalog))
+    assert len(presets) == 10
+    assert len({item["template_id"] for item in presets}) == 10
+
+
+def test_search_filters_shot_presets_by_category_and_tags():
+    catalog = json.loads((ROOT / "templates/film-shot-presets.v1.json").read_text())
+    presets = load_shot_preset_catalog(json.dumps(catalog))
+    matches = search_templates(presets, category="film.shot", query="tracking")
+    assert [item["title"] for item in matches] == ["Tracking Follow"]
+
+
+def test_apply_preset_fills_missing_camera_fields():
+    catalog = json.loads((ROOT / "templates/film-shot-presets.v1.json").read_text())
+    preset = load_shot_preset_catalog(json.dumps(catalog))[0]
+    result = apply_shot_preset(sample_intent(), preset)
+    assert result.camera.framing == "CU"
+    assert result.camera.focal_length_mm == 85
+    assert result.camera.aperture_f_stop == 1.8
+    assert result.camera.movement == "slow push in"
+    assert result.interpretation_notes
+
+
+def test_apply_preset_never_overwrites_creator_camera_direction():
+    catalog = json.loads((ROOT / "templates/film-shot-presets.v1.json").read_text())
+    preset = load_shot_preset_catalog(json.dumps(catalog))[0]
+    result = apply_shot_preset(
+        sample_intent(camera=CameraPlan(framing="ECU", movement="creator dolly right", focal_length_mm=35)),
+        preset,
+    )
+    assert result.camera.framing == "ECU"
+    assert result.camera.movement == "creator dolly right"
+    assert result.camera.focal_length_mm == 35
+    assert result.camera.aperture_f_stop == 1.8
+
+
+def test_catalog_rejects_duplicate_ids():
+    catalog = {"records": [
+        {"template_id": "same", "normalized_parameters": {}, "source_camera_block": ""},
+        {"template_id": "same", "normalized_parameters": {}, "source_camera_block": ""},
+    ]}
+    with pytest.raises(TemplateHubError, match="duplicate"):
+        load_shot_preset_catalog(json.dumps(catalog))

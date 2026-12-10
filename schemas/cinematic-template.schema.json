@@ -1,0 +1,402 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cinestage.local/schemas/cinematic-template.schema.json",
+  "title": "CineStage Cinematic Template",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "template_id",
+    "version",
+    "title",
+    "category",
+    "status",
+    "provenance",
+    "evidence",
+    "inputs",
+    "outputs",
+    "compatibility"
+  ],
+  "properties": {
+    "template_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+([._-][a-z0-9]+)*$"
+    },
+    "version": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "category": {
+      "enum": [
+        "film.preproduction",
+        "film.shot",
+        "ai.prompt",
+        "ai.workflow",
+        "native.animation",
+        "post.audio"
+      ]
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "status": {
+      "enum": [
+        "discovered",
+        "extracted",
+        "structured",
+        "reviewed",
+        "tested",
+        "deprecated"
+      ]
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_type",
+        "source_url",
+        "retrieved_at",
+        "access_status"
+      ],
+      "properties": {
+        "source_type": {
+          "enum": [
+            "github_repository",
+            "github_file",
+            "official_project",
+            "creator_breakdown",
+            "tutorial",
+            "community_submission",
+            "official_tutorial"
+          ]
+        },
+        "source_url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commit_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "creator": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project_title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retrieved_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "raw_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "access_status": {
+          "enum": [
+            "public_page",
+            "raw_file_accessible",
+            "downloadable_asset",
+            "partial_access",
+            "result_only",
+            "method_only"
+          ]
+        },
+        "license_note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_original",
+        "creator_intent",
+        "observed_result",
+        "model_analysis"
+      ],
+      "properties": {
+        "source_original": {
+          "type": "object",
+          "properties": {
+            "prompt_text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "workflow_ref": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "raw_asset_ref": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "language": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "creator_intent": {
+          "type": "object",
+          "properties": {
+            "statement": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "shot_effect": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "evidence_url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "observed_result": {
+          "type": "object",
+          "properties": {
+            "result_ref": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "visual_observations": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "audio_observations": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "failures": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "model_analysis": {
+          "type": "object",
+          "properties": {
+            "summary": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reusable_patterns": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "failure_hypotheses": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "confidence": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1
+            },
+            "analyst_model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "parameters": {
+      "type": "object"
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "compatibility": {
+      "type": "object",
+      "required": [
+        "targets"
+      ],
+      "properties": {
+        "targets": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "cinestage.native",
+              "provider.neutral",
+              "comfyui",
+              "post.production"
+            ]
+          }
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "native_actions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "requirements": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "properties": {
+        "schema_valid": {
+          "type": "boolean"
+        },
+        "static_check": {
+          "type": "string",
+          "enum": [
+            "not_run",
+            "passed",
+            "failed"
+          ]
+        },
+        "execution_test": {
+          "type": "string",
+          "enum": [
+            "not_run",
+            "passed",
+            "failed"
+          ]
+        },
+        "test_notes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}
