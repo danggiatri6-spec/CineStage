@@ -525,6 +525,7 @@ def test_configure_asset_services_installs_tenant_scoped_first_frame_reference_r
                 user_id="u", tenant_id="tenant-a", project_id="project-a",
                 scopes=frozenset({"first_frame:compose"}),
             )
+    app.state.execution_authenticator = Authenticator()
     class Renderer:
         renderer_id = "trusted-renderer"
         renderer_version = "1"
