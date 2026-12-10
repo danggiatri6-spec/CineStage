@@ -58,7 +58,8 @@ Local cancellation and remote cancellation are different facts. A local abort si
 
 ## Scheduling and storage
 
-- Desktop MVP: SQLite-backed execution records and atomic conditional updates; do not rely on in-memory maps for restart recovery.
+- Current implementation: `JsonFileLtxJobStore` persists the LTX provider-job ID in a JSON file for a single-process desktop prototype. It is not SQLite, does not provide cross-process locking, and must not be shared by multiple worker processes. The provider currently defaults to `InMemoryLtxJobStore`; callers must explicitly inject `JsonFileLtxJobStore` to obtain restart persistence.
+- Desktop production target: SQLite-backed execution records and atomic conditional updates; do not rely on in-memory maps for restart recovery.
 - Cloud: shared transactional database, atomic claim (e.g. row locks / skip-locked), database timestamps, lease heartbeats, fencing, and indexed `next_poll_at` / `lease_expires_at`.
 - A polling scheduler claims only due records and releases the lease after one provider status request.
 - Use an outbox/reconciliation loop between provider execution records, worker queue tasks, and GenerationOrchestrator. These are separate writes; do not claim a distributed exactly-once transaction.
@@ -77,4 +78,4 @@ Local cancellation and remote cancellation are different facts. A local abort si
 
 ## Current implementation boundary
 
-The current `GenerationWorkerRuntime` and `LtxVideoProvider.generate()` still use the single-call submit/poll/download path. The current `InMemoryWorkerLeaseStore` is test-only and is not restart durable. This design must be implemented and tested before describing long-running provider jobs as production-recoverable.
+The current `GenerationWorkerRuntime` and `LtxVideoProvider.generate()` still use the single-call submit/poll/download path. The LTX provider can resume a persisted provider job when a durable job store is explicitly injected, but its default is in-memory and the polling loop still holds the worker lease. `JsonFileLtxJobStore` is single-process JSON persistence, not a transactional multi-worker queue. The current `InMemoryWorkerLeaseStore` is test-only and is not restart durable. Separate submit/poll/download scheduling, SQLite worker leases, and cloud transactional storage remain unimplemented. Do not describe long-running provider jobs as production-recoverable yet.
