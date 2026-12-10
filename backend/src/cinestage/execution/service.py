@@ -87,6 +87,13 @@ class ExecutionService:
             raise ExecutionRejectedError(
                 "approved Asset Bible references require a configured provider media resolver"
             )
+        if package.get("scene_bindings") and (
+            self.media_resolver is None
+            or not callable(getattr(self.media_resolver, "resolve_scene", None))
+        ):
+            raise ExecutionRejectedError(
+                "scene generation requires a provider media resolver with signed scene-reference support"
+            )
 
 
     def _verify_authoritative_asset_snapshot(self, package: dict[str, Any], principal: ExecutionPrincipal) -> None:
