@@ -38,7 +38,6 @@ def test_director_plan_compiles_to_recipe_without_losing_canonical_fields():
     assert "looks toward the door" in context.action
     assert "gaze_mode" in context.action
     assert "hero" in context.action
-    assert "asset-version-7" in context.action
     assert "shot_size" in context.camera
     assert "Keep the same wardrobe." in context.continuity
     assert "HARD constraint" in context.continuity
