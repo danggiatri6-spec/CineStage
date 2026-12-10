@@ -305,7 +305,10 @@ def test_first_frame_review_api_persists_and_requires_separate_approval_scope(tm
     assert descriptor["project_id"] == "project-a"
     assert descriptor["approval_token"]
     assert store.verify_descriptor(descriptor)
-    assert client.get(f"/api/v1/first-frames/reviews/{review_id}").status_code == 404
+    current = client.get(f"/api/v1/first-frames/reviews/{review_id}")
+    assert current.status_code == 200, current.text
+    assert current.json()["status"] == "approved"
+    assert current.json()["artifact"]["content_sha256"] == "c" * 64
     assert client.post(f"/api/v1/first-frames/reviews/{review_id}/approve").status_code == 404
 
 
