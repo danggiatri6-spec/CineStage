@@ -165,6 +165,7 @@ function App() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          bible_id: assetBible.bible_id,
           project_id: assetBible.project_id,
           episode_id: episodeId.trim(),
           shot_id: selectedShot,
