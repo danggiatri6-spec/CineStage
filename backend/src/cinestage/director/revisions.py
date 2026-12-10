@@ -153,9 +153,17 @@ class RevisionStore:
             ))
         return self.get_revision(revision_id)
 
-    def get_revision(self, revision_id: str) -> RevisionRecord:
+    def get_revision(self, revision_id: str, *, tenant_id: str | None = None, project_id: str | None = None) -> RevisionRecord:
+        query = "SELECT * FROM director_revisions WHERE revision_id = ?"
+        params: list[Any] = [revision_id]
+        if tenant_id is not None:
+            query += " AND tenant_id = ?"
+            params.append(tenant_id)
+        if project_id is not None:
+            query += " AND project_id = ?"
+            params.append(project_id)
         with self._connect() as db:
-            row = db.execute("SELECT * FROM director_revisions WHERE revision_id = ?", (revision_id,)).fetchone()
+            row = db.execute(query, tuple(params)).fetchone()
         if row is None:
             raise KeyError(revision_id)
         content = json.loads(row["content_json"])
@@ -168,35 +176,55 @@ class RevisionStore:
             locked_at=row["locked_at"], tenant_id=row["tenant_id"], project_id=row["project_id"],
         )
 
-    def approve_revision(self, revision_id: str, *, approved_by: str) -> RevisionRecord:
+    def approve_revision(self, revision_id: str, *, approved_by: str, tenant_id: str | None = None, project_id: str | None = None) -> RevisionRecord:
         if not approved_by.strip():
             raise DirectorIntentError("approved_by must not be empty")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT status FROM director_revisions WHERE revision_id = ?", (revision_id,)).fetchone()
+            query = "SELECT status FROM director_revisions WHERE revision_id = ?"
+            params: list[Any] = [revision_id]
+            if tenant_id is not None:
+                query += " AND tenant_id = ?"
+                params.append(tenant_id)
+            if project_id is not None:
+                query += " AND project_id = ?"
+                params.append(project_id)
+            row = db.execute(query, tuple(params)).fetchone()
             if row is None:
                 raise KeyError(revision_id)
             if row["status"] not in {"draft", "proposed", "review_required"}:
                 raise DirectorIntentError(f"cannot approve revision in status {row['status']!r}")
             db.execute(
-                "UPDATE director_revisions SET status='approved', approved_at=?, approved_by=? WHERE revision_id=?",
-                (_now(), approved_by, revision_id),
+                "UPDATE director_revisions SET status='approved', approved_at=?, approved_by=? WHERE revision_id=? "
+                + ("AND tenant_id=? " if tenant_id is not None else "")
+                + ("AND project_id=? " if project_id is not None else ""),
+                (_now(), approved_by, revision_id, *([tenant_id] if tenant_id is not None else []), *([project_id] if project_id is not None else [])),
             )
-        return self.get_revision(revision_id)
+        return self.get_revision(revision_id, tenant_id=tenant_id, project_id=project_id)
 
-    def lock_revision(self, revision_id: str) -> RevisionRecord:
+    def lock_revision(self, revision_id: str, *, tenant_id: str | None = None, project_id: str | None = None) -> RevisionRecord:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT status FROM director_revisions WHERE revision_id = ?", (revision_id,)).fetchone()
+            query = "SELECT status FROM director_revisions WHERE revision_id = ?"
+            params: list[Any] = [revision_id]
+            if tenant_id is not None:
+                query += " AND tenant_id = ?"
+                params.append(tenant_id)
+            if project_id is not None:
+                query += " AND project_id = ?"
+                params.append(project_id)
+            row = db.execute(query, tuple(params)).fetchone()
             if row is None:
                 raise KeyError(revision_id)
             if row["status"] != "approved":
                 raise DirectorIntentError("only an approved revision can be locked")
             db.execute(
-                "UPDATE director_revisions SET status='locked', locked_at=? WHERE revision_id=?",
-                (_now(), revision_id),
+                "UPDATE director_revisions SET status='locked', locked_at=? WHERE revision_id=? "
+                + ("AND tenant_id=? " if tenant_id is not None else "")
+                + ("AND project_id=? " if project_id is not None else ""),
+                (_now(), revision_id, *([tenant_id] if tenant_id is not None else []), *([project_id] if project_id is not None else [])),
             )
-        return self.get_revision(revision_id)
+        return self.get_revision(revision_id, tenant_id=tenant_id, project_id=project_id)
 
     def list_approved_revisions(
         self, *, tenant_id: str, project_id: str, shot_id: str | None = None,
