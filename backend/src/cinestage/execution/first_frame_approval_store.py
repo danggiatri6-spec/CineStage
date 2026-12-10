@@ -12,6 +12,28 @@ from typing import Any
 from .first_frame_composer import FirstFrameReview, MultiReferenceFirstFrameComposer
 
 
+_CREATE_TABLE = """
+CREATE TABLE {table} (
+    tenant_id TEXT NOT NULL,
+    review_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    episode_id TEXT NOT NULL,
+    shot_id TEXT NOT NULL,
+    artifact_sha256 TEXT NOT NULL,
+    artifact_uri TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    reference_id TEXT NOT NULL,
+    approval_token_sha256 TEXT NOT NULL UNIQUE,
+    reviewer_id TEXT NOT NULL,
+    approved_at TEXT NOT NULL,
+    source_reference_ids TEXT NOT NULL,
+    source_reference_hashes TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, review_id),
+    UNIQUE (tenant_id, reference_id)
+)
+"""
+
+
 class FirstFrameApprovalStore:
     """Persist immutable approval evidence; descriptors alone are never trusted."""
 
@@ -21,25 +43,37 @@ class FirstFrameApprovalStore:
             raise ValueError("use a file-backed database for durable approval records")
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as db:
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS first_frame_approvals (
-                    tenant_id TEXT NOT NULL,
-                    review_id TEXT NOT NULL,
-                    project_id TEXT NOT NULL,
-                    episode_id TEXT NOT NULL,
-                    shot_id TEXT NOT NULL,
-                    artifact_sha256 TEXT NOT NULL,
-                    artifact_uri TEXT NOT NULL,
-                    mime_type TEXT NOT NULL,
-                    reference_id TEXT NOT NULL UNIQUE,
-                    approval_token_sha256 TEXT NOT NULL UNIQUE,
-                    reviewer_id TEXT NOT NULL,
-                    approved_at TEXT NOT NULL,
-                    source_reference_ids TEXT NOT NULL,
-                    source_reference_hashes TEXT NOT NULL,
-                    PRIMARY KEY (tenant_id, review_id)
-                )
-            """)
+            db.execute(_CREATE_TABLE.format(table="first_frame_approvals").replace(
+                ",\n    UNIQUE (tenant_id, reference_id)", ""
+            )) if not self._table_exists(db) else None
+            self._migrate_global_reference_uniqueness(db)
+
+    @staticmethod
+    def _table_exists(db: sqlite3.Connection) -> bool:
+        return db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='first_frame_approvals'"
+        ).fetchone() is not None
+
+    def _migrate_global_reference_uniqueness(self, db: sqlite3.Connection) -> None:
+        row = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='first_frame_approvals'"
+        ).fetchone()
+        if row is None or "reference_id TEXT NOT NULL UNIQUE" not in (row["sql"] or ""):
+            return
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(_CREATE_TABLE.format(table="first_frame_approvals_new"))
+        columns = (
+            "tenant_id, review_id, project_id, episode_id, shot_id, artifact_sha256, "
+            "artifact_uri, mime_type, reference_id, approval_token_sha256, reviewer_id, "
+            "approved_at, source_reference_ids, source_reference_hashes"
+        )
+        db.execute(
+            f"INSERT INTO first_frame_approvals_new ({columns}) "
+            f"SELECT {columns} FROM first_frame_approvals"
+        )
+        db.execute("DROP TABLE first_frame_approvals")
+        db.execute("ALTER TABLE first_frame_approvals_new RENAME TO first_frame_approvals")
+        db.commit()
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=10)
