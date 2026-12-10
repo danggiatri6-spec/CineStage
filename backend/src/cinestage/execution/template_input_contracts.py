@@ -10,7 +10,8 @@ from cinestage.assets.bible import AssetKind
 MEDIA_KINDS = frozenset({"image", "image_set", "video", "audio"})
 SCALAR_KINDS = frozenset({
     "seconds", "observable_action", "actor_or_point", "timed_action",
-    "constraints", "enum", "path", "text", "story_intent",
+    "constraints", "enum", "path", "text", "story_intent", "stable_id",
+    "document", "visual_contract", "asset_manifest",
 })
 
 
@@ -27,7 +28,7 @@ class TemplateInputContract:
 def compile_template_input_contracts(
     templates: Iterable[dict[str, Any]],
 ) -> tuple[TemplateInputContract, ...]:
-    """Merge input declarations; reject same-name type/semantics conflicts."""
+    """Merge compatible declarations while preserving the strongest constraints."""
     contracts: dict[str, TemplateInputContract] = {}
     for template in templates:
         template_id = template.get("template_id", "<unknown>")
@@ -51,28 +52,34 @@ def compile_template_input_contracts(
             if expected_kind is not None and not media:
                 raise ValueError(f"non-media input {name!r} cannot declare asset_kind")
             contract = TemplateInputContract(
-                name=name,
-                kind=kind,
-                required=item.get("required", False) is True,
-                media=media,
-                allow_multiple=kind == "image_set",
+                name=name, kind=kind, required=item.get("required", False) is True,
+                media=media, allow_multiple=kind == "image_set",
                 expected_asset_kind=expected_kind,
             )
             previous = contracts.get(name)
-            if previous is not None and (
-                previous.kind != contract.kind
-                or previous.expected_asset_kind != contract.expected_asset_kind
-            ):
+            if previous is None:
+                contracts[name] = contract
+                continue
+            if previous.kind != contract.kind:
                 raise ValueError(
                     f"conflicting declarations for input {name!r}: "
                     f"{previous.kind!r} versus {contract.kind!r}"
                 )
-            if previous is None:
-                contracts[name] = contract
-            elif contract.required and not previous.required:
-                contracts[name] = TemplateInputContract(
-                    name=name, kind=kind, required=True, media=media,
-                    allow_multiple=contract.allow_multiple,
-                    expected_asset_kind=expected_kind,
+            if (
+                previous.expected_asset_kind is not None
+                and contract.expected_asset_kind is not None
+                and previous.expected_asset_kind != contract.expected_asset_kind
+            ):
+                raise ValueError(
+                    f"conflicting asset kinds for input {name!r}: "
+                    f"{previous.expected_asset_kind.value!r} versus "
+                    f"{contract.expected_asset_kind.value!r}"
                 )
+            contracts[name] = TemplateInputContract(
+                name=name, kind=kind,
+                required=previous.required or contract.required,
+                media=media,
+                allow_multiple=previous.allow_multiple and contract.allow_multiple,
+                expected_asset_kind=previous.expected_asset_kind or contract.expected_asset_kind,
+            )
     return tuple(contracts[name] for name in sorted(contracts))
