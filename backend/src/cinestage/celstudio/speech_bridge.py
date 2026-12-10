@@ -1,6 +1,8 @@
 """Transactional handoff from reviewed SpeechTake alignment into an Episode timeline."""
 from __future__ import annotations
 
+from fractions import Fraction
+
 from cinestage.editorial.dialogue import DialogueLine, SpeechTake, TakeReviewStatus
 from cinestage.editorial.speech_performance import speech_take_actions_for_celstudio
 
@@ -10,6 +12,39 @@ class SpeechLipSyncImportRejected(ValueError):
 
 
 _MOUTH_CHANNELS = {"mouth_open", "mouth_w", "mouth_round"}
+_MOUTH_DEFAULTS = {"mouth_open": 0.0, "mouth_w": 1.0, "mouth_round": 0.0}
+
+
+def _line_scoped_actions(line, take, *, actor_id, fps, shot_duration_frames):
+    """Project only the dialogue line interval, with neutral boundary keys."""
+    generated = speech_take_actions_for_celstudio(
+        line, take, actor_id=actor_id, fps_num=fps,
+        shot_start_frame=0, shot_duration_frames=shot_duration_frames,
+    )
+    start_frame, end_frame = line.start_frame, line.end_frame
+    by_channel = {channel: {} for channel in _MOUTH_CHANNELS}
+    for action in generated:
+        channel = action.get("channel")
+        if channel not in _MOUTH_CHANNELS:
+            continue
+        frame = round(float(action["t"]) * fps)
+        if start_frame <= frame <= end_frame:
+            by_channel[channel][frame] = float(action["value"])
+
+    for channel, default in _MOUTH_DEFAULTS.items():
+        by_channel[channel].setdefault(start_frame, default)
+        by_channel[channel][end_frame] = default
+
+    actions = []
+    for channel in ("mouth_open", "mouth_w", "mouth_round"):
+        for frame, value in sorted(by_channel[channel].items()):
+            actions.append({
+                "on": actor_id, "do": "key",
+                "t": float(Fraction(frame, fps)),
+                "channel": channel, "value": value, "ease": "linear",
+            })
+    return actions
+
 
 
 def import_speech_take_lipsync_into_episode(
@@ -78,23 +113,24 @@ def import_speech_take_lipsync_into_episode(
     if abs(duration_frames_float - duration_frames) > 1e-6:
         raise SpeechLipSyncImportRejected("shot duration does not align to the native integer frame clock")
 
-    actions = speech_take_actions_for_celstudio(
-        line,
-        take,
-        actor_id=actor_id,
-        fps_num=fps,
-        shot_start_frame=0,
+    actions = _line_scoped_actions(
+        line, take, actor_id=actor_id, fps=fps,
         shot_duration_frames=duration_frames,
     )
     existing = shot.get("actions", [])
     if not isinstance(existing, list):
         raise SpeechLipSyncImportRejected("target shot actions must be a list")
+    line_start_seconds = float(Fraction(line.start_frame, fps))
+    line_end_seconds = float(Fraction(line.end_frame, fps))
     existing_indices = [
         index for index, action in enumerate(existing)
         if isinstance(action, dict)
         and action.get("on") == actor_id
         and action.get("do") == "key"
         and action.get("channel") in _MOUTH_CHANNELS
+        and isinstance(action.get("t"), (int, float))
+        and not isinstance(action.get("t"), bool)
+        and line_start_seconds <= action["t"] <= line_end_seconds
     ]
     if existing_indices and not replace_existing_mouth_keys:
         raise SpeechLipSyncImportRejected(
