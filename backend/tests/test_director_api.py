@@ -575,10 +575,10 @@ def test_director_revision_listing_is_tenant_project_and_shot_scoped(tmp_path):
     fixture = json.loads((Path(__file__).parent / "fixtures/director_intent_two_person_handoff.v1.json").read_text())
     store = RevisionStore(tmp_path / "revisions.sqlite3")
     for tenant, project, shot in (
-        ("tenant-a", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "shot-a"),
-        ("tenant-b", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "shot-a"),
-        ("tenant-a", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "shot-a"),
-        ("tenant-a", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "shot-b"),
+        ("tenant-a", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+        ("tenant-b", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+        ("tenant-a", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+        ("tenant-a", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
     ):
         intent = copy.deepcopy(fixture)
         intent.update(revision_id=str(uuid4()), project_id=project, shot_id=shot, status="draft")
@@ -596,7 +596,7 @@ def test_director_revision_listing_is_tenant_project_and_shot_scoped(tmp_path):
     assert response.status_code == 200, response.text
     revisions = response.json()["revisions"]
     assert len(revisions) == 1
-    assert revisions[0]["shot_id"] == "shot-a"
+    assert revisions[0]["shot_id"] == "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
     assert revisions[0]["project_id"] == "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
     assert revisions[0]["status"] == "approved"
 
