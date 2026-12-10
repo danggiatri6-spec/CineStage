@@ -41,18 +41,15 @@ export class GenerationWorkerRuntime {
       });
       return { status: "failed", ...result };
     }
+    let output;
     try {
-      const output = await provider.generate({
+      output = await provider.generate({
         task: structuredClone(task),
         idempotencyKey: task.payload?.idempotency_key
       });
       if (!output || typeof output !== "object") {
         fail("INVALID_PROVIDER_OUTPUT", "Provider generate() must return an output descriptor object.", { target: task.target });
       }
-      const result = this.#bridge.complete({
-        taskId: task.task_id, workerId, leaseToken: task.lease.lease_token, output
-      });
-      return { status: "succeeded", ...result };
     } catch (cause) {
       const error = {
         code: cause?.code ?? "PROVIDER_EXECUTION_FAILED",
@@ -64,5 +61,9 @@ export class GenerationWorkerRuntime {
       });
       return { status: "failed", ...result };
     }
+    const result = this.#bridge.complete({
+      taskId: task.task_id, workerId, leaseToken: task.lease.lease_token, output
+    });
+    return { status: "succeeded", ...result };
   }
 }
