@@ -95,7 +95,7 @@ def import_comfyui_workflow(
     if source_format == "comfyui_api":
         raw_nodes = document
         if "nodes" in document and isinstance(document["nodes"], list):
-            raise WorkflowImportError("UI-format node list requires source_format='comfyui_ui'")
+            raise WorkflowImportError("UI-format nodes list requires source_format='comfyui_ui'")
         node_records = []
         for node_id, node in raw_nodes.items():
             if not isinstance(node, dict):
