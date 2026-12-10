@@ -141,3 +141,10 @@ Dialogue lines can now be registered through the authenticated Series API under 
 The lip-sync import request now carries only `line_id`, `take_id` and the take content digest plus the intended native actor/shot and expected Episode revision. It no longer supplies authoritative dialogue text or timing. The API retrieves both the approved take and dialogue line from their server-side registries, checks that the take is bound to that exact line, then invokes the native bridge. Registration requires `dialogue:write`; import additionally requires `dialogue:read`.
 
 This closes the client-forged-line gap for the native lip-sync import boundary. The registry is immutable for now; screenplay editing/versioning will need an explicit new line revision/ID and a migration policy for existing takes. The current registry is local SQLite and must be replaced by a shared transactional implementation for multi-worker cloud deployment.
+
+
+## Desktop speech media integrity adapter
+
+A filesystem content-addressed speech media store is now available for the desktop/single-host runtime. It stores non-empty audio blobs under their SHA-256 digest, returns an `asset://sha256/<digest>` URI, refuses to overwrite an existing digest object, enforces a configurable byte limit, and re-hashes bytes on every verified read. The store rejects malformed digests, URI/digest mismatches, missing blobs, corrupted blobs, and symlink escapes from its configured root.
+
+This is a storage primitive, not yet the end-to-end trust boundary: the speech-take registration API still accepts a submitted media URI and digest and does not yet require that the URI resolve through this store. The next integration must upload bytes to this store, derive the URI and digest server-side, and make registration/import resolve and verify the stored bytes before review or lip-sync commit. Cloud deployment needs an object-storage adapter with equivalent immutable content-addressed semantics.
