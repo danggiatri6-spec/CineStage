@@ -112,3 +112,27 @@ def test_runtime_rejects_wrong_output_dimensions_before_persistence():
             source_reference_ids=("a", "b"), source_reference_hashes=("a" * 64, "b" * 64),
         )
     assert persisted == []
+
+
+def test_runtime_persists_image_through_content_addressed_store(tmp_path):
+    from cinestage.execution.comfyui_image_output import ComfyUIImageOutputPersister, StoredImageStore
+
+    output = png_bytes()
+    client = FakeClient(output)
+    store = StoredImageStore(tmp_path, public_uri_base="https://media.example/first-frames")
+    persister = ComfyUIImageOutputPersister(store=store)
+    runtime = ComfyUIFirstFrameRuntime(
+        client=client, workflow=make_workflow(),
+        reference_loader=lambda ref: png_bytes(),
+        output_persister=persister,
+        poll_interval_seconds=0.001, timeout_seconds=1,
+    )
+    result = runtime.execute_and_persist(
+        workflow_id="first-frame-v1", workflow_version=1,
+        graph={}, idempotency_key="persisted-first-frame",
+        expected_width=1280, expected_height=720,
+        source_reference_ids=("character", "scene"),
+        source_reference_hashes=("a" * 64, "b" * 64),
+    )
+    assert result["uri"].startswith("https://media.example/first-frames/")
+    assert store.read_image(result["content_sha256"]) == output
