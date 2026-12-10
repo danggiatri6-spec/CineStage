@@ -1,0 +1,60 @@
+# LTX Video Provider (API v2)
+
+## Scope
+
+`LtxVideoProvider` is the first concrete hosted video adapter for the provider-neutral `GenerationWorkerRuntime`. It implements the adapter contract `generate({ task, idempotencyKey })` and supports text-to-video and image-to-video through LTX's asynchronous v2 API.
+
+Official API references:
+- Text-to-video: https://docs.ltx.io/api-documentation/api-reference/async-video-generation/submit-text-to-video
+- Image-to-video: https://docs.ltx.io/api-documentation/api-reference/async-video-generation/submit-image-to-video
+- Async job lifecycle, polling, signed URL retention: https://docs.ltx.io/async-jobs
+- LTX-2.5 model/resolution/FPS/duration matrix: https://docs.ltx.io/models/ltx-2-5
+
+## Configuration
+
+Inject credentials and infrastructure dependencies at runtime; never store API keys in source, job payloads, or logs.
+
+```js
+const provider = new LtxVideoProvider({
+  apiKey: process.env.LTX_API_KEY,
+  model: "ltx-2-5-fast",
+  resolution: "1280x720",
+  fps: 24,
+  durationSeconds: 8,
+  generateAudio: true,
+  outputStore: {
+    async putFromUrl({ url, filename, contentType, metadata }) {
+      // Stream the signed URL into durable object storage.
+      // Return { uri: "s3://bucket/key" } or another durable URI.
+    }
+  }
+});
+```
+
+The output store is deliberately injected. LTX result URLs are signed and expire; the adapter must persist the generated media before reporting success. A deployment should stream to storage rather than buffering large 4K files in memory.
+
+## Request selection and payload mapping
+
+- A compiled video task with an approved image reference (`kind=image`, `status=approved`, HTTPS URI) uses `POST /v2/image-to-video`.
+- Otherwise it uses `POST /v2/text-to-video`.
+- Prompt sections are derived from the compiled shot payload: initial assets/framing, performance, camera, timing, and audio direction.
+- The adapter sends a stable per-worker-attempt `Idempotency-Key`, model, duration, resolution, FPS, and audio flag.
+- It polls the matching `GET /v2/{endpoint}/{job_id}` until completed or failed, then persists `result.video_url`.
+
+The current adapter uses explicit configured duration and output settings. It does not silently round unsupported shot durations or infer a missing reference image. LTX's model support matrix must be reflected in UI validation before users select arbitrary duration/resolution/FPS combinations.
+
+## Failure semantics
+
+- Network failures, HTTP 408/409/425/429 and 5xx are marked retryable.
+- Authentication, validation and terminal provider job failures are non-retryable by default.
+- Poll timeout is retryable, but the provider job ID is included in error details. Before retrying a timed-out attempt, an operator/recovery worker should reconcile provider-side state to avoid duplicate paid generation.
+- Unknown job statuses and malformed responses fail closed.
+- A successful provider result is not reported until the output store returns a durable URI.
+
+## Limitations / next work
+
+- This adapter currently supports video only; image and native-animation providers remain separate.
+- It does not upload local files to LTX. Image references must already be reachable by LTX (HTTPS or an LTX-supported URI). Add a dedicated LTX upload adapter before using private/local reference files.
+- It currently polls within one worker call. For very long jobs, a production deployment should split submit and poll into durable workflow steps so a worker lease is not held for the entire generation.
+- Cancellation of an in-flight LTX provider job is not implemented; cancelling the CineStage queue task fences local result writes but may not stop remote billing/work.
+- API credentials, output storage, provider job recovery, and account quota management are deployment responsibilities.
