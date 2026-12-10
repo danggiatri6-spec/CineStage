@@ -383,3 +383,53 @@ def test_director_coverage_sequence_imports_and_renders_with_real_celstudio(real
             series_root, "ep01", item["shot_id"], 0.0, width=320,
         )
         assert png.startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_speech_take_alignment_compiles_into_real_celstudio_puppet_channels(real_celstudio_project):
+    from celstudio.v2 import project
+    from cinestage.editorial.dialogue import (
+        AlignmentStatus, DialogueLine, SpeechAlignment, SpeechTake,
+    )
+    from cinestage.editorial.speech_performance import speech_take_actions_for_celstudio
+
+    series_root = project.convert_series(real_celstudio_project)
+    loaded = project.load_episode(series_root, "ep01")
+    script = loaded
+    shot = next(item for item in script["shots"] if item["id"] == "s01")
+    actor_id = shot["actors"][0]["id"]
+    duration_frames = int(round(shot["duration"] * script["fps"]))
+    assert duration_frames >= 48
+
+    line = DialogueLine(
+        line_id="line-native-smoke", character_id="hero", text="你好",
+        locale="zh-CN", voice_profile_id="voice-smoke",
+        start_frame=0, end_frame=48,
+    )
+    take = SpeechTake(
+        take_id="take-native-smoke", line_id=line.line_id,
+        media_uri="asset://speech/native-smoke.wav",
+        content_sha256="c" * 64, duration_samples=48000,
+        sample_rate=48000, channels=1, voice_profile_revision=1,
+        alignment_status=AlignmentStatus.MANUAL,
+        alignment=(
+            SpeechAlignment(start_sample=0, end_sample=12000, label="AA",
+                            phoneme="a", viseme="AA"),
+            SpeechAlignment(start_sample=12000, end_sample=24000, label="MBP",
+                            phoneme="m", viseme="MBP"),
+        ),
+    )
+    actions = speech_take_actions_for_celstudio(
+        line, take, actor_id=actor_id, fps_num=int(script["fps"]),
+        shot_start_frame=0, shot_duration_frames=duration_frames,
+    )
+    shot.setdefault("actions", []).extend(actions)
+
+    assert project.check(script, series_root) == []
+    compiled = project.compile_script(script, series_root)
+    compiled_shot = next(item for item in compiled["shots"] if item["id"] == "s01")
+    compiled_actor = next(item for item in compiled_shot["actors"] if item["id"] == actor_id)
+    assert compiled_actor["channels"]["mouth_open"][:3] == [
+        [0.0, 0.95, "linear"],
+        [0.5, 0.0, "linear"],
+        [6.0, 0.0, "linear"],
+    ]
