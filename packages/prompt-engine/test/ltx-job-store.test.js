@@ -62,3 +62,18 @@ test("JSON LTX job store serializes concurrent inserts without losing records", 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+
+test("JSON LTX job store rejects task fingerprint drift for an existing key", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cinestage-ltx-store-"));
+  const filePath = join(dir, "jobs.json");
+  try {
+    const store = new JsonFileLtxJobStore({ filePath });
+    await store.put(record);
+    await assert.rejects(store.put({ ...record, task_fingerprint: "different-shot" }), {
+      code: "LTX_JOB_RECORD_CONFLICT"
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
