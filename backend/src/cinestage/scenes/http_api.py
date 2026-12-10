@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from cinestage.execution.principal import ExecutionPrincipal, require_execution_principal
 from cinestage.execution.scene_continuity import (
     SceneEntity, ScenePackage, SceneReferenceAsset, SceneVersion,
+    ShotSceneBinding, preflight_scene_binding,
 )
 
 from .repository import SceneConflictError, SceneNotFoundError
@@ -25,6 +26,13 @@ class ReviewSceneReferenceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(ge=1)
     approved: bool
+
+
+class CreateSceneVersionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=1)
+    change_reason: str = Field(min_length=1, max_length=1000)
+    state: dict[str, str] = Field(default_factory=dict)
 
 
 def _scope(principal: ExecutionPrincipal, scope: str):
@@ -84,6 +92,37 @@ def get_scene(scene_id: str, request: Request,
     repository = _repository(request)
     package, revision = _get(repository, principal, scene_id)
     return {"revision": revision, "package": package.model_dump(mode="json")}
+
+
+@router.post("/{scene_id}/versions", status_code=201)
+def create_scene_version(scene_id: str, payload: CreateSceneVersionRequest, request: Request,
+        principal: ExecutionPrincipal = Depends(require_execution_principal)):
+    _scope(principal, "scenes:write")
+    repository = _repository(request)
+    package, revision = _get(repository, principal, scene_id)
+    if revision != payload.expected_revision:
+        raise HTTPException(status_code=409, detail=f"scene revision conflict: expected {payload.expected_revision}, found {revision}")
+    active = next((v for v in package.versions if v.scene_version_id == package.scene.active_version_id), None)
+    if active is None or active.approval != "approved":
+        raise HTTPException(status_code=409, detail="scene needs an approved active version before it can be branched")
+    version = SceneVersion(
+        scene_version_id=f"scene-ver-{uuid.uuid4().hex}",
+        scene_id=scene_id,
+        version_number=max(v.version_number for v in package.versions) + 1,
+        identity_anchors=active.identity_anchors,
+        fixed_elements=active.fixed_elements,
+        variable_elements=active.variable_elements,
+        change_reason=payload.change_reason,
+        state=payload.state,
+        approval="draft",
+    )
+    updated = package.model_copy(update={"versions": (*package.versions, version)})
+    try:
+        next_revision = repository.save(updated, tenant_id=principal.tenant_id,
+            project_id=principal.project_id, expected_revision=revision)
+    except SceneConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"revision": next_revision, "version": version.model_dump(mode="json")}
 
 
 @router.post("/{scene_id}/versions/{version_id}/references", status_code=201)
@@ -175,14 +214,13 @@ def review_scene_reference(scene_id: str, version_id: str, asset_id: str,
     return {"revision": next_revision, "package": updated.model_dump(mode="json")}
 
 
-@router.get("/{scene_id}/preflight/{shot_id}")
-def scene_preflight(scene_id: str, shot_id: str, request: Request,
+@router.post("/{scene_id}/preflight")
+def scene_preflight(scene_id: str, binding: ShotSceneBinding, request: Request,
         principal: ExecutionPrincipal = Depends(require_execution_principal)):
     _scope(principal, "scenes:read")
     repository = _repository(request)
     package, revision = _get(repository, principal, scene_id)
-    return {"scene_revision": revision, "status": package.scene.reference_status,
-            "approved": package.scene.reference_status == "approved",
-            "master_reference_asset_id": package.scene.active_version_id and
-                next((v.master_reference_asset_id for v in package.versions if v.scene_version_id == package.scene.active_version_id), None),
-            "shot_id": shot_id}
+    if binding.scene_id != scene_id:
+        raise HTTPException(status_code=422, detail="shot binding scene_id does not match route scene_id")
+    result = preflight_scene_binding(package, binding)
+    return {"scene_revision": revision, "result": result.model_dump(mode="json")}
