@@ -103,6 +103,10 @@ class LtxVideoProvider:
             references.extend(binding.get("reference_images") or [])
         params = package.get("task_parameters") or {}
         references.extend(params.get("reference_images") or [])
+        # The compiler may repeat a pinned reference in asset_bindings and task_parameters.
+        # Deduplicate identical IDs, but reject genuinely distinct references until
+        # this adapter supports multi-image conditioning.
+        references = list(dict.fromkeys(references))
         resolved = {item.get("reference_id"): item for item in package.get("resolved_media") or []
                     if isinstance(item, dict) and isinstance(item.get("reference_id"), str)}
         if not references:
