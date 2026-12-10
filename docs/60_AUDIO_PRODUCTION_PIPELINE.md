@@ -120,3 +120,6 @@ Validation includes deterministic bridge tests and an opt-in real pinned CelStud
 
 
 Production import gate: the Episode lip-sync commit endpoint now requires the SpeechTake review state to be explicitly `approved`. If a DialogueLine declares a `shot_id`, it must match the target Episode shot. This prevents unreviewed provider output or a line accidentally routed to another shot from silently changing a native Puppet timeline. The operation remains revision-checked and requires explicit approval before replacing existing mouth keys.
+
+
+Multi-line shots: lip-sync commits are scoped to the DialogueLine frame interval. Replacing keys for one line removes only that actor's mouth keys inside the same interval; mouth keys belonging to other dialogue lines in the same shot are preserved. Each line receives neutral boundary keys so its mouth pose does not leak into adjacent silence.
