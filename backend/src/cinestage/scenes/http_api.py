@@ -32,12 +32,21 @@ def _scope(principal: ExecutionPrincipal, scope: str):
         raise HTTPException(status_code=403, detail=f"missing required scene scope: {scope}")
 
 
-def _services(request: Request):
+def _repository(request: Request):
     repository = getattr(request.app.state, "scene_repository", None)
-    media = getattr(request.app.state, "asset_media_service", None)
-    if repository is None or media is None:
-        raise HTTPException(status_code=503, detail="scene repository and asset media services must be configured")
-    return repository, media
+    if repository is None:
+        raise HTTPException(status_code=503, detail="scene repository is not configured")
+    return repository
+
+
+def _media_store(request: Request):
+    store = getattr(request.app.state, "scene_media_store", None)
+    if store is None:
+        media_service = getattr(request.app.state, "asset_media_service", None)
+        store = getattr(media_service, "store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="shared asset media store is not configured")
+    return store
 
 
 def _get(repository, principal, scene_id):
@@ -53,7 +62,7 @@ def _get(repository, principal, scene_id):
 def create_scene(payload: CreateSceneRequest, request: Request,
                  principal: ExecutionPrincipal = Depends(require_execution_principal)):
     _scope(principal, "scenes:write")
-    repository, _ = _services(request)
+    repository = _repository(request)
     scene = payload.scene
     version = payload.initial_version
     if scene.reference_status != "reference_required" or scene.active_version_id is not None:
@@ -82,7 +91,8 @@ async def upload_scene_reference(scene_id: str, version_id: str, request: Reques
         role: str, viewpoint: str | None = None,
         principal: ExecutionPrincipal = Depends(require_execution_principal)):
     _scope(principal, "scenes:write")
-    repository, media_service = _services(request)
+    repository = _repository(request)
+    media_store = _media_store(request)
     mime_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if mime_type not in {"image/jpeg", "image/png", "image/webp"}:
         raise HTTPException(status_code=415, detail="supported image types are JPEG, PNG, and WebP")
@@ -104,7 +114,7 @@ async def upload_scene_reference(scene_id: str, version_id: str, request: Reques
     if role not in allowed_roles:
         raise HTTPException(status_code=422, detail="unsupported scene reference role")
     try:
-        stored = media_service.store.put_image(data, mime_type=mime_type)
+        stored = media_store.put_image(data, mime_type=mime_type)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     asset_id = f"scene-ref-{uuid.uuid4().hex}"
