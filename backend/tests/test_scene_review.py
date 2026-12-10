@@ -29,7 +29,7 @@ def test_remote_vlm_review_validates_and_records_contract():
     result = review_contact_sheet(
         image_uri="https://media.example/signed/contact.jpg",
         client=client,
-        context={"project_id": "p1", "shot_ids": ["s1", "s2"], "asset_snapshot_id": "b1:r2"},
+        context={"project_id": "p1", "shot_ids": ["s1", "s2"], "asset_snapshot_id": "b1:r2"},\n        allowed_media_hosts=frozenset({"media.example"}),
     )
     assert result.provider_id == "remote-vlm"
     assert result.findings[0].category == "wardrobe"
@@ -40,7 +40,7 @@ def test_remote_vlm_rejects_non_https_and_missing_server_context():
     client = FakeVLM({})
     with pytest.raises(ValueError, match="HTTPS"):
         review_contact_sheet(image_uri="file:///tmp/sheet.jpg", client=client,
-                             context={"project_id": "p", "shot_ids": ["s"]})
+                             context={"project_id": "p", "shot_ids": ["s"]},\n                             allowed_media_hosts=frozenset({"media.example"}))
     with pytest.raises(ValueError, match="server-resolved"):
         review_contact_sheet(image_uri="https://media.example/s.jpg", client=client,
-                             context={"project_id": "p"})
+                             context={"project_id": "p"},\n                             allowed_media_hosts=frozenset({"media.example"}))
