@@ -15,6 +15,8 @@ on:
       - 'docs/66_MULTI_REFERENCE_FIRST_FRAME.md'
   pull_request:
     paths:
+      - 'backend/src/cinestage/director/api.py'
+      - 'backend/tests/test_director_api.py'
       - 'backend/src/cinestage/execution/first_frame_composer.py'
       - 'backend/src/cinestage/execution/first_frame_approval_store.py'
       - 'backend/src/cinestage/execution/ltx_provider.py'
