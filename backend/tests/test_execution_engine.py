@@ -776,3 +776,31 @@ def test_asset_reference_rejects_non_https_provider_media(tmp_path):
     assert "HTTPS URL" in failed.error
     assert provider.submissions == {}
     assert job.input_snapshot["prompt_package"].get("resolved_media") is None
+
+
+def test_idempotency_key_is_scoped_to_tenant_and_project(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    store = JobStore(tmp_path / "tenant-scoped.sqlite")
+
+    def create_for(tenant, project, user):
+        expires = datetime.now(timezone.utc) + timedelta(minutes=5)
+        receipt = store.issue_authorization_receipt(
+            user_id=user, revision_id="rev-1", revision_sha256="a" * 64,
+            plan_sha256="b" * 64, route="video", provider_id="mock",
+            model_id="mock-v1", estimated_cost=0.0, expires_at=expires,
+            tenant_id=tenant, project_id=project,
+        )
+        return store.create_job_with_receipt(
+            receipt=receipt, user_id=user, revision_id="rev-1",
+            revision_sha256="a" * 64, plan_sha256="b" * 64,
+            idempotency_key="ep01-shot01", route="video", provider_id="mock",
+            model_id="mock-v1", input_snapshot={"shot": "same"}, estimated_cost=0.0,
+            tenant_id=tenant, project_id=project,
+        )
+
+    first, created = create_for("tenant-a", "project-a", "user-a")
+    second, second_created = create_for("tenant-b", "project-b", "user-b")
+    assert created is True and second_created is True
+    assert first.job_id != second.job_id
+    with pytest.raises(JobConflictError):
+        create_for("tenant-a", "project-a", "user-a")
