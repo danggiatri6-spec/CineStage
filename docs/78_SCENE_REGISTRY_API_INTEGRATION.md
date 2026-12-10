@@ -14,7 +14,9 @@ no second image store is introduced.
   verifies MIME signature and computes SHA-256. New references are pending approval.
 - `POST .../references/{asset_id}/review`: explicit human approval. Approving the
   master establishing image approves the scene version and activates it.
-- `GET /api/v1/scenes/{scene_id}/preflight/{shot_id}`: scene readiness inspection.
+- `POST /api/v1/scenes/{scene_id}/versions`: branch a new draft state (night, rain,
+  season, damage) without overwriting the previously approved version.
+- `POST /api/v1/scenes/{scene_id}/preflight`: validate a concrete ShotSceneBinding.
 
 Scopes: `scenes:read`, `scenes:write`, `scenes:review`. Identity comes only from the
 server-installed ExecutionAuthenticator; tenant/project IDs are never accepted in JSON.
@@ -25,10 +27,18 @@ SQLite primary key is tenant + project + scene ID. Each scene record has a repos
 revision and updates use `BEGIN IMMEDIATE` compare-and-swap. A same-name scene in another
 project or a different scene ID remains a separate entity.
 
-## Important current boundary
+## Generation integration
 
-This API increment provides persistence, upload and human approval. The generation
-service still needs the next integration step to load the authoritative scene package
-for every shot binding and reject missing/unapproved references both when issuing an
-authorization receipt and immediately before provider submission. Until that gate is
-wired, do not treat this API alone as generation protection.
+The execution service loads each bound scene from the authoritative tenant/project
+registry and runs preflight when issuing an authorization receipt and creating a job.
+The worker repeats the check immediately before provider submission. The durable job
+pins scene package/revision snapshots. The signed provider-media resolver supports scene
+references, rechecks approval/revision/hash when the provider fetches the URL, and the
+worker attaches the approved master plus selected viewpoints as `resolved_scene_references`.
+
+Scene-bound generation requires `configure_scene_services` and `configure_asset_services`
+to share the same content-addressed media store and signed HTTPS media gateway. A worker
+running in a separate process must install the same scene repository and media resolver.
+
+Remaining integration: screenplay scene detection/entity resolution, UI authoring and
+reference approval, and ShotTake ledger fields for scene version/reference provenance.
