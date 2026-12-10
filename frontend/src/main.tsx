@@ -380,6 +380,16 @@ function App() {
     finally { setKeyframeBusy(false); }
   };
 
+  useEffect(() => {
+    const jobId = firstFrameJob?.job_id;
+    const status = String(firstFrameJob?.status ?? "");
+    if (typeof jobId !== "string" || !jobId || !["queued", "submitted", "running", "retrying"].includes(status)) return;
+    const timer = window.setInterval(() => {
+      if (!firstFrameBusy) void refreshFirstFrameVideoJob();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [firstFrameJob?.job_id, firstFrameJob?.status, firstFrameBusy]);
+
   const loadGenerationSnapshot = async () => {
     if (!assetBible) return;
     setSnapshotLoading(true);
