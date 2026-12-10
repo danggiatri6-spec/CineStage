@@ -143,7 +143,7 @@ test("LTX provider retries transient polling errors without resubmitting the pai
   const output = await provider.generate({ task: task() });
   assert.equal(output.provider_job_id, "single-job");
   assert.equal(submits, 1);
-  assert.equal(polls, firstPolls + 1);
+  assert.equal(polls, 2);
 });
 
 test("LTX provider rejects invalid caller idempotency keys", async () => {
@@ -202,5 +202,5 @@ test("LTX provider resumes a persisted provider job without submitting twice", a
   const output = await second.generate({ task: task() });
   assert.equal(output.provider_job_id, "persisted-ltx-job");
   assert.equal(submissions, 1);
-  assert.equal(polls, 2);
+  assert.equal(polls, firstPolls + 1);
 });
