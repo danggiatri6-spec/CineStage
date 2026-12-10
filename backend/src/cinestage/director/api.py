@@ -519,6 +519,33 @@ def create_app() -> FastAPI:
             "content_sha256": record.content_sha256,
         }
 
+    @app.post("/api/v1/director/revisions/{revision_id}/approve")
+    def approve_director_revision(
+        revision_id: str,
+        principal: ExecutionPrincipal = Depends(require_execution_principal),
+    ):
+        if "director:approve" not in principal.scopes:
+            raise HTTPException(status_code=403, detail="missing required scope: director:approve")
+        revisions = getattr(app.state, "revision_store", None)
+        if revisions is None:
+            raise HTTPException(status_code=503, detail="Director revision store is not configured")
+        try:
+            record = revisions.approve_revision(
+                revision_id, approved_by=principal.user_id,
+                tenant_id=principal.tenant_id, project_id=principal.project_id,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Director revision not found") from exc
+        except Exception as exc:
+            from .errors import DirectorIntentError
+            if isinstance(exc, DirectorIntentError):
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            raise
+        return {
+            "revision_id": record.revision_id, "status": record.status,
+            "approved_at": record.approved_at, "approved_by": record.approved_by,
+        }
+
     @app.post("/api/v1/director/compile", response_model=DirectorExecutionPlan)
     def compile_endpoint(payload: CompileDirectorRequest, principal: ExecutionPrincipal = Depends(require_director_compile_principal)) -> DirectorExecutionPlan:
         findings = validate_director_intent(payload.intent.model_dump(mode="json", exclude_none=True))
