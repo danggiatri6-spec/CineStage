@@ -112,9 +112,11 @@ def configure_generation_providers(app: FastAPI, registry: ProviderRegistry) -> 
     if execution_service is not None:
         execution_service.providers = registry
 
-def configure_scene_services(app: FastAPI, *, repository) -> None:
-    """Install the tenant/project-scoped scene registry and share it with execution."""
+def configure_scene_services(app: FastAPI, *, repository, media_store=None) -> None:
+    """Install the tenant/project-scoped scene registry and optional shared media adapter."""
     app.state.scene_repository = repository
+    if media_store is not None:
+        app.state.scene_media_store = media_store
     execution_service = getattr(app.state, "execution_service", None)
     if execution_service is not None:
         execution_service.scene_repository = repository
@@ -127,6 +129,7 @@ def create_app() -> FastAPI:
     app.state.celstudio_adapter = None
     app.state.asset_bible_repository = None
     app.state.scene_repository = None
+    app.state.scene_media_store = None
     app.state.celstudio_asset_manifest_repository = None
     app.state.asset_media_service = None
     app.state.provider_media_resolver = None
