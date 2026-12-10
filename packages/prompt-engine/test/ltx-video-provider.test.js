@@ -204,3 +204,26 @@ test("LTX provider resumes a persisted provider job without submitting twice", a
   assert.equal(submissions, 1);
   assert.equal(polls, firstPolls + 1);
 });
+
+
+test("LTX recovery rejects a changed caller idempotency key for the same task", async () => {
+  const jobStore = new InMemoryLtxJobStore();
+  const makeProvider = fetchImpl => new LtxVideoProvider({
+    apiKey: "test-key", pollIntervalMs: 1, timeoutMs: 6, jobStore,
+    outputStore: { putFromUrl: async () => ({ uri: "s3://cinestage/unused.mp4" }) },
+    fetchImpl
+  });
+  const first = makeProvider(async (_url, init) => init.method === "POST"
+    ? response({ id: "stable-provider-job" }, 202)
+    : response({ status: "processing" }));
+  await assert.rejects(first.generate({ task: task(), idempotencyKey: "stable-key" }), { code: "LTX_POLL_TIMEOUT" });
+  let submittedAgain = false;
+  const second = makeProvider(async (_url, init) => {
+    if (init.method === "POST") submittedAgain = true;
+    return response({});
+  });
+  await assert.rejects(second.generate({ task: task(), idempotencyKey: "different-key" }), {
+    code: "LTX_JOB_REQUEST_CONFLICT"
+  });
+  assert.equal(submittedAgain, false);
+});
