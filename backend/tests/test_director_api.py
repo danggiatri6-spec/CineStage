@@ -404,6 +404,7 @@ def test_approved_first_frame_video_authorization_binds_server_record_to_directo
     app.state.execution_service = Service()
     class Revision:
         status = "approved"
+        tenant_id = "tenant-a"
         content = {"project_id": "project-a", "shot_id": "shot-a"}
     class RevisionStore:
         def get_revision(self, revision_id):
@@ -560,3 +561,40 @@ def test_configure_asset_services_installs_tenant_scoped_first_frame_reference_r
     assert response.json()["source_reference_hashes"] == [
         asset.versions[0].reference_images[0].content_sha256 for asset in assets
     ]
+
+
+def test_director_revision_listing_is_tenant_project_and_shot_scoped(tmp_path):
+    import copy, json
+    from pathlib import Path
+    from uuid import uuid4
+    from cinestage.director.api import create_app
+    from cinestage.director.revisions import RevisionStore
+    from cinestage.execution.principal import ExecutionPrincipal
+
+    fixture = json.loads((Path(__file__).parent / "fixtures/director_intent_two_person_handoff.v1.json").read_text())
+    store = RevisionStore(tmp_path / "revisions.sqlite3")
+    for tenant, project, shot in (
+        ("tenant-a", "project-a", "shot-a"),
+        ("tenant-b", "project-a", "shot-a"),
+        ("tenant-a", "project-b", "shot-a"),
+        ("tenant-a", "project-a", "shot-b"),
+    ):
+        intent = copy.deepcopy(fixture)
+        intent.update(revision_id=str(uuid4()), project_id=project, shot_id=shot, status="draft")
+        record = store.create_revision(intent, created_by="director", tenant_id=tenant)
+        store.approve_revision(record.revision_id, approved_by="reviewer")
+
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(user_id="u", tenant_id="tenant-a", project_id="project-a",
+                scopes=frozenset({"first_frame:use"}))
+    app = create_app()
+    app.state.execution_authenticator = Authenticator()
+    app.state.revision_store = store
+    response = TestClient(app).get("/api/v1/director/revisions?shot_id=shot-a")
+    assert response.status_code == 200, response.text
+    revisions = response.json()["revisions"]
+    assert len(revisions) == 1
+    assert revisions[0]["shot_id"] == "shot-a"
+    assert revisions[0]["project_id"] == "project-a"
+    assert revisions[0]["status"] == "approved"
