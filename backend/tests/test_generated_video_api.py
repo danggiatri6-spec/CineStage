@@ -79,3 +79,25 @@ def test_generated_video_returns_not_found_for_missing_job(tmp_path):
     client, _, _ = _client(tmp_path, error=JobNotFoundError("missing"))
     response = client.get("/api/v1/execution/jobs/missing/video")
     assert response.status_code == 404
+
+def test_generated_video_supports_single_byte_range_without_full_read(tmp_path):
+    client, expected, _ = _client(tmp_path)
+    store = client.app.state.generated_video_store
+
+    def fail_full_read(_digest):
+        raise AssertionError("range-capable stores must not read the complete video")
+
+    store.read_video = fail_full_read
+    response = client.get("/api/v1/execution/jobs/job-1/video", headers={"Range": "bytes=2-7"})
+    assert response.status_code == 206
+    assert response.content == expected[2:8]
+    assert response.headers["content-range"] == f"bytes 2-7/{len(expected)}"
+    assert response.headers["accept-ranges"] == "bytes"
+
+
+def test_generated_video_rejects_unsatisfiable_range(tmp_path):
+    client, expected, _ = _client(tmp_path)
+    response = client.get("/api/v1/execution/jobs/job-1/video",
+                          headers={"Range": f"bytes={len(expected)}-"})
+    assert response.status_code == 416
+    assert response.headers["content-range"] == f"bytes */{len(expected)}"

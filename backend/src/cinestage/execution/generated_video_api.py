@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import Protocol
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 
 from .principal import ExecutionPrincipal, require_execution_principal
 from .service import AuthorizationError
@@ -14,6 +14,26 @@ class GeneratedVideoReader(Protocol):
     """Storage contract implemented by local disks and cloud object stores."""
 
     def read_video(self, content_sha256: str) -> bytes: ...
+
+def _parse_range(value: str | None, size: int) -> tuple[int, int] | None:
+    if value is None:
+        return None
+    if not value.startswith("bytes=") or "," in value:
+        raise ValueError("only one byte range is supported")
+    spec = value[6:].strip()
+    if "-" not in spec:
+        raise ValueError("malformed byte range")
+    first, last = spec.split("-", 1)
+    if not first:
+        suffix = int(last)
+        if suffix <= 0:
+            raise ValueError("invalid suffix byte range")
+        return max(0, size - suffix), size - 1
+    start = int(first)
+    end = size - 1 if not last else int(last)
+    if start < 0 or start >= size or end < start:
+        raise ValueError("unsatisfiable byte range")
+    return start, min(end, size - 1)
 
 
 router = APIRouter(prefix="/api/v1/execution/jobs", tags=["generated-media"])
@@ -50,18 +70,54 @@ def get_generated_video(
     declared_digest = output.get("content_sha256")
     if declared_digest is not None and declared_digest != digest:
         raise HTTPException(status_code=409, detail="generated video asset metadata is inconsistent")
+
     try:
+        size_fn = getattr(store, "video_size", None)
+        range_fn = getattr(store, "read_video_range", None)
+        if callable(size_fn) and callable(range_fn):
+            total_size = int(size_fn(digest))
+            if total_size < 1:
+                raise FileNotFoundError(digest)
+            try:
+                selected = _parse_range(request.headers.get("range"), total_size)
+            except (ValueError, TypeError):
+                return Response(status_code=416, headers={"Content-Range": f"bytes */{total_size}"})
+            start, end = selected if selected is not None else (0, total_size - 1)
+            status_code = 206 if selected is not None else 200
+            def chunks():
+                cursor = start
+                while cursor <= end:
+                    chunk_end = min(cursor + 1024 * 1024 - 1, end)
+                    chunk = range_fn(digest, cursor, chunk_end)
+                    if not isinstance(chunk, bytes) or len(chunk) != chunk_end - cursor + 1:
+                        raise IOError("video range reader returned an invalid chunk")
+                    yield chunk
+                    cursor = chunk_end + 1
+            headers = {
+                "Content-Length": str(end - start + 1), "Accept-Ranges": "bytes",
+                "Content-Disposition": 'inline; filename="generated.mp4"',
+                "Cache-Control": "private, no-store, max-age=0", "Pragma": "no-cache",
+                "X-Content-Type-Options": "nosniff",
+            }
+            if selected is not None:
+                headers["Content-Range"] = f"bytes {start}-{end}/{total_size}"
+            return StreamingResponse(chunks(), status_code=status_code, media_type="video/mp4", headers=headers)
+        # Compatibility for older adapters; production cloud stores must implement range methods.
         data = store.read_video(digest)
+        try:
+            selected = _parse_range(request.headers.get("range"), len(data))
+        except (ValueError, TypeError):
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{len(data)}"})
+        start, end = selected if selected is not None else (0, len(data) - 1)
+        headers = {
+            "Content-Length": str(end - start + 1), "Accept-Ranges": "bytes",
+            "Content-Disposition": 'inline; filename="generated.mp4"',
+            "Cache-Control": "private, no-store, max-age=0", "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+        }
+        if selected is not None:
+            headers["Content-Range"] = f"bytes {start}-{end}/{len(data)}"
+        return Response(content=data[start:end + 1], status_code=206 if selected is not None else 200,
+                        media_type="video/mp4", headers=headers)
     except (FileNotFoundError, ValueError, OSError) as exc:
         raise HTTPException(status_code=404, detail="generated video asset is unavailable") from exc
-    return Response(
-        content=data,
-        media_type="video/mp4",
-        headers={
-            "Content-Length": str(len(data)),
-            "Content-Disposition": 'inline; filename="generated.mp4"',
-            "Cache-Control": "private, no-store, max-age=0",
-            "Pragma": "no-cache",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )

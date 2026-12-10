@@ -118,6 +118,22 @@ class LocalGeneratedVideoStore:
             raise IOError("stored video content hash mismatch")
         return data
 
+    def video_size(self, content_sha256: str) -> int:
+        """Return the immutable object's size without loading its bytes."""
+        return self._video_path(content_sha256).stat().st_size
+
+    def read_video_range(self, content_sha256: str, start: int, end: int) -> bytes:
+        """Read an inclusive byte range without loading the complete MP4."""
+        if start < 0 or end < start:
+            raise ValueError("invalid video byte range")
+        path = self._video_path(content_sha256)
+        with path.open("rb") as handle:
+            handle.seek(start)
+            data = handle.read(end - start + 1)
+        if len(data) != end - start + 1:
+            raise IOError("stored video range is truncated")
+        return data
+
 
 class LtxOutputPersister:
     """Download LTX result URLs and register durable assets in the local video store."""
