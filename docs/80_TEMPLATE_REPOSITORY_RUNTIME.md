@@ -22,6 +22,7 @@ The original source files remain under `template-sources/`; the facade indexes m
 - `search_all(query=None)`: unified search over all three catalogs; every result carries a `record_type`.
 - `recommend_templates(category, required_tags, available_inputs, limit)`: deterministic ranking for explicit shot requirements, with missing required inputs surfaced before human review.
 - `recommend_for_shot(intent, available_inputs, limit)`: derives retrieval tags only from explicit fields in a validated `StructuredShotIntent`, then calls the same deterministic recommender.
+- `compose_for_shot(intent, available_inputs, limit_per_role)`: assembles a role-based recommendation stack (continuity, scene, character, performance, camera, sound, shot structure), with per-role provenance and a combined missing-input gate.
 - `summary()`: counts structured templates, shot presets, imported workflows and workflows marked runtime-tested.
 
 Example:
@@ -113,3 +114,17 @@ The caller must obtain the requirements from creator instructions, screenplay/sh
 
 
 The shot-intent adapter does not infer that an asset exists. It can identify that a shot has a scene description, subject, action beat, camera instruction, dialogue or reference IDs; the caller still supplies the separately verified `available_inputs` set. Every candidate returns missing required input names and requires review before application.
+
+
+## Batch 07 — shot template composition
+
+The first composition pass builds a role-based recommendation plan from one validated `StructuredShotIntent`.
+
+- Roles: continuity, scene, character, performance, camera, sound and shot structure.
+- Each role selects the highest-ranked eligible template from the deterministic candidate list; a template is not selected twice.
+- The result records template ID/version, matched tags, source URL/commit and missing required inputs.
+- Creator-locked visual facts, creator constraints, forbidden changes and source reference IDs are copied into a separate lock manifest.
+- Overall status is `needs_inputs` if any selected template has missing required inputs; otherwise `ready_for_review`. The result always requires creator review.
+- No prompt compilation, asset creation, graph execution or media generation occurs in this stage.
+
+This is a composition proposal, not yet an executable production graph. The next integration stage must bind each required input to a real approved asset or creator decision, then pass the reviewed shot intent to the provider-neutral prompt compiler and the CelStudio native-animation compiler.
