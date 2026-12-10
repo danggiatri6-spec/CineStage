@@ -804,3 +804,58 @@ def test_idempotency_key_is_scoped_to_tenant_and_project(tmp_path):
     assert first.job_id != second.job_id
     with pytest.raises(JobConflictError):
         create_for("tenant-a", "project-a", "user-a")
+
+
+def test_legacy_global_idempotency_migration_preserves_jobs_and_children(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "legacy-jobs.sqlite"
+    with sqlite3.connect(database) as db:
+        db.executescript("""
+            CREATE TABLE jobs (
+              job_id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT,
+              idempotency_key TEXT NOT NULL UNIQUE, route TEXT NOT NULL,
+              provider_id TEXT NOT NULL, model_id TEXT NOT NULL, status TEXT NOT NULL,
+              input_sha256 TEXT NOT NULL, input_snapshot TEXT NOT NULL,
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+              attempt_count INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL,
+              next_attempt_at TEXT, next_poll_at TEXT,
+              cancel_requested INTEGER NOT NULL DEFAULT 0, lease_owner TEXT,
+              lease_expires_at TEXT, provider_job_id TEXT, output TEXT, error TEXT,
+              estimated_cost REAL, actual_cost REAL
+            );
+            CREATE TABLE job_attempts (
+              job_id TEXT NOT NULL REFERENCES jobs(job_id) ON DELETE CASCADE,
+              attempt_number INTEGER NOT NULL, started_at TEXT NOT NULL,
+              finished_at TEXT, provider_job_id TEXT, status TEXT NOT NULL,
+              error TEXT, output TEXT, estimated_cost REAL, actual_cost REAL,
+              PRIMARY KEY(job_id, attempt_number)
+            );
+            CREATE TABLE job_events (
+              event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+              job_id TEXT NOT NULL REFERENCES jobs(job_id),
+              occurred_at TEXT NOT NULL, event_type TEXT NOT NULL, details TEXT NOT NULL
+            );
+            INSERT INTO jobs(job_id,idempotency_key,route,provider_id,model_id,status,
+              input_sha256,input_snapshot,created_at,updated_at,max_attempts)
+              VALUES('legacy-job','legacy-key','video','mock','mock-v1','succeeded',
+                'aaaaaaaa','{}','2026-01-01','2026-01-01',3);
+            INSERT INTO job_attempts(job_id,attempt_number,started_at,status)
+              VALUES('legacy-job',1,'2026-01-01','succeeded');
+            INSERT INTO job_events(job_id,occurred_at,event_type,details)
+              VALUES('legacy-job','2026-01-01','queued','{}');
+        """)
+
+    JobStore(database)
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT job_id FROM jobs WHERE idempotency_key='legacy-key'").fetchone() == ("legacy-job",)
+        assert db.execute("SELECT COUNT(*) FROM job_attempts WHERE job_id='legacy-job'").fetchone() == (1,)
+        assert db.execute("SELECT COUNT(*) FROM job_events WHERE job_id='legacy-job'").fetchone() == (1,)
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        indexes = db.execute("PRAGMA index_list(jobs)").fetchall()
+        unique_columns = []
+        for index in indexes:
+            if index[2]:
+                unique_columns.append(tuple(row[2] for row in db.execute(
+                    "PRAGMA index_info('" + index[1] + "')").fetchall()))
+        assert ("tenant_id", "project_id", "idempotency_key") in unique_columns
