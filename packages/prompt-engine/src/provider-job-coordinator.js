@@ -16,7 +16,7 @@ export class InMemoryProviderJobStore {
   insert(job) {
     const current = this.#jobs.get(job.job_id);
     if (current) {
-      if (current.task_id !== job.task_id || current.provider_job_id !== job.provider_job_id) fail("PROVIDER_JOB_CONFLICT", "Provider job ID is already bound to another task.", { job_id: job.job_id });
+      if (current.task_id !== job.task_id || current.provider_job_id !== job.provider_job_id || JSON.stringify(current.task) !== JSON.stringify(job.task)) fail("PROVIDER_JOB_CONFLICT", "Provider job ID is already bound to another task.", { job_id: job.job_id });
       return clone(current);
     }
     this.#jobs.set(job.job_id, clone(job));
@@ -53,7 +53,7 @@ export class ProviderJobCoordinator {
     }
     const existing = this.#store.get(jobId);
     if (existing) {
-      if (existing.task_id !== taskId || existing.provider_job_id !== providerJobId || existing.provider !== provider) {
+      if (existing.task_id !== taskId || existing.provider_job_id !== providerJobId || existing.provider !== provider || JSON.stringify(existing.task) !== JSON.stringify(task)) {
         fail("PROVIDER_JOB_CONFLICT", "A local job ID cannot be rebound to another provider task.", { job_id: jobId });
       }
       return existing;
@@ -110,7 +110,7 @@ export class ProviderJobCoordinator {
   }
 
   failPhase({ jobId, workerId, leaseToken, error, retryable = false, retryDelayMs = 0 } = {}) {
-    return this.#withLease(jobId, workerId, leaseToken, ["poll_leased", "persist_leased"], job => ({
+    if (retryable && (!Number.isFinite(retryDelayMs) || retryDelayMs < 0)) fail("PROVIDER_RETRY_DELAY_INVALID", "retryDelayMs must be non-negative.");\n    return this.#withLease(jobId, workerId, leaseToken, ["poll_leased", "persist_leased"], job => ({
       ...job,
       state: retryable ? (job.phase === "poll" ? "poll_queued" : "persist_queued") : "failed",
       next_run_at: this.#clock() + retryDelayMs,
