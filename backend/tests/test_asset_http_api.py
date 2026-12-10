@@ -313,3 +313,46 @@ def test_generated_video_keyframe_import_rejects_store_bytes_with_wrong_hash(tmp
     )
     assert response.status_code == 409
     assert "SHA-256" in response.json()["detail"]
+
+
+def test_generated_video_keyframe_import_is_idempotent_for_same_frame(tmp_path):
+    from types import SimpleNamespace
+    import hashlib
+
+    client, repository = configured_client(tmp_path)
+    video = b"\x00\x00\x00\x18ftypisom" + b"stable-video-payload"
+    digest = hashlib.sha256(video).hexdigest()
+    client.app.state.execution_service = SimpleNamespace(get_job=lambda job_id, principal: SimpleNamespace(
+        job_id=job_id, status="succeeded",
+        output={
+            "asset_uri": f"asset://video/{digest}",
+            "content_sha256": digest,
+            "duration_seconds": 9,
+            "provenance": {"review_status": "pending_review"},
+        },
+    ))
+    client.app.state.generated_video_store = SimpleNamespace(read_video=lambda requested: video)
+    frame = b"\xff\xd8\xffsame-frame\xff\xd9"
+    client.app.state.video_keyframe_extractor = SimpleNamespace(
+        extract_jpeg=lambda data, timestamp_seconds: frame,
+    )
+    path = (
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions/"
+        "character-v1/references/from-job/job-idempotent"
+    )
+    first = client.post(path, json={
+        "expected_revision": 1, "timestamp_seconds": 2.0, "role": "expression",
+    })
+    assert first.status_code == 201, first.text
+    reference_id = first.json()["reference"]["reference_id"]
+    assert first.json()["bible_revision"] == 2
+
+    retry = client.post(path, json={
+        "expected_revision": 2, "timestamp_seconds": 2.0, "role": "expression",
+    })
+    assert retry.status_code == 201, retry.text
+    assert retry.json()["reference"]["reference_id"] == reference_id
+    assert retry.json()["bible_revision"] == 2
+    saved = repository.get(tenant_id="tenant-1", project_id="project-1", bible_id="bible-1")
+    assert saved.revision == 2
+    assert len(saved.assets[0].versions[0].reference_images) == 1
