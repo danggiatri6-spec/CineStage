@@ -2,6 +2,7 @@
 from .models import ExecutionJob, JobAttempt, JobAttemptStatus, JobStatus
 from .store import JobStore, JobConflictError, JobNotFoundError
 from .providers import GenerationProvider, ProviderSubmission, ProviderStatus, MockGenerationProvider
+from .comfyui_provider import ComfyUIProvider, UrllibComfyUIClient
 from .service import ExecutionService, AuthorizationError, ExecutionRejectedError
 from .leases import LeaseHeartbeat
 from .worker import ExecutionBackend, ExecutionWorker, LocalExecutionBackend
@@ -15,7 +16,7 @@ from .scorpio_ai import (
 __all__ = [
     "ExecutionJob", "JobAttempt", "JobAttemptStatus", "JobStatus", "JobStore", "JobConflictError",
     "JobNotFoundError", "GenerationProvider", "ProviderSubmission", "ProviderStatus",
-    "MockGenerationProvider", "ExecutionService", "ExecutionBackend", "ExecutionWorker", "LocalExecutionBackend", "AuthorizationError", "LeaseHeartbeat",
+    "MockGenerationProvider", "ComfyUIProvider", "UrllibComfyUIClient", "ExecutionService", "ExecutionBackend", "ExecutionWorker", "LocalExecutionBackend", "AuthorizationError", "LeaseHeartbeat",
     "ExecutionRejectedError", "ExecutionPrincipal", "ExecutionAuthenticator", "require_execution_principal", "require_execution_scope", "ScorpioAIConfig", "ScorpioAIProvider",
     "ScorpioAIConfigurationError", "ScorpioAIIntegrationPending", "OIDCConfig", "OIDCJWTAuthenticator", "OIDCConfigurationError",
 ]
