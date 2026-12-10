@@ -391,10 +391,11 @@ def test_speech_take_alignment_compiles_into_real_celstudio_puppet_channels(real
         AlignmentStatus, DialogueLine, SpeechAlignment, SpeechTake,
     )
     from cinestage.editorial.speech_performance import speech_take_actions_for_celstudio
+    from cinestage.celstudio.native import NativeCelStudioAdapter
 
     series_root = project.convert_series(real_celstudio_project)
-    loaded = project.load_episode(series_root, "ep01")
-    script = loaded
+    loaded = NativeCelStudioAdapter(project).load_episode(series_root, "ep01")
+    script = loaded["script"]
     shot = next(item for item in script["shots"] if item["id"] == "s01")
     actor_id = shot["actors"][0]["id"]
     duration_frames = int(round(shot["duration"] * script["fps"]))
@@ -430,6 +431,6 @@ def test_speech_take_alignment_compiles_into_real_celstudio_puppet_channels(real
     compiled_actor = next(item for item in compiled_shot["actors"] if item["id"] == actor_id)
     assert compiled_actor["channels"]["mouth_open"][:3] == [
         [0.0, 0.95, "linear"],
-        [0.5, 0.0, "linear"],
-        [6.0, 0.0, "linear"],
+        [0.25, 0.0, "linear"],
+        [duration_frames / script["fps"], 0.0, "linear"],
     ]
