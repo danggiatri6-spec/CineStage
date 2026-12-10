@@ -1,4 +1,5 @@
 from copy import deepcopy
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -230,3 +231,40 @@ def test_speech_take_cannot_be_registered_without_authoritative_dialogue_line(tm
         json={"take": make_take().model_dump(mode="json")},
     )
     assert response.status_code == 404
+
+
+
+def test_take_registration_rejects_client_digest_without_server_uploaded_blob(tmp_path):
+    client, auth, _ = configured_client(tmp_path)
+    auth.scopes = frozenset({"speech:write", "dialogue:write", "dialogue:read"})
+    client.post(
+        "/api/v1/celstudio/series/project-1/dialogue-lines",
+        json={"line": make_line().model_dump(mode="json")},
+    )
+    forged = make_take().model_dump(mode="json")
+    response = client.post(
+        "/api/v1/celstudio/series/project-1/speech-takes",
+        json={"take": forged},
+    )
+    assert response.status_code == 422
+    assert "does not exist" in response.json()["detail"]
+
+
+def test_take_registration_and_lipsync_import_reject_tampered_server_blob(tmp_path):
+    client, auth, adapter = configured_client(tmp_path)
+    auth.scopes = frozenset({"speech:write", "dialogue:write", "dialogue:read"})
+    client.post(
+        "/api/v1/celstudio/series/project-1/dialogue-lines",
+        json={"line": make_line().model_dump(mode="json")},
+    )
+    uploaded = upload_take_media(client, make_take())
+    digest = uploaded.content_sha256
+    media_path = Path(tmp_path / "speech-media") / digest[:2] / digest[2:]
+    media_path.write_bytes(b"tampered-audio")
+    response = client.post(
+        "/api/v1/celstudio/series/project-1/speech-takes",
+        json={"take": uploaded.model_dump(mode="json")},
+    )
+    assert response.status_code == 422
+    assert "integrity" in response.json()["detail"]
+    assert adapter.revision == 1
