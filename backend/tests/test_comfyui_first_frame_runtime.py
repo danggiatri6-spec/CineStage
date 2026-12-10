@@ -29,7 +29,7 @@ class FakeClient:
 
 
 def png_bytes(width=1280, height=720):
-    return b"\\x89PNG\\r\\n\\x1a\\n" + b"\\x00\\x00\\x00\\x0dIHDR" + struct.pack(">II", width, height)
+    return b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + struct.pack(">II", width, height)
 
 
 def make_workflow():
