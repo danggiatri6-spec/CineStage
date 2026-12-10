@@ -347,7 +347,7 @@ class TemplateRepository:
         if intent.subjects:
             tags.update({"character", "identity-lock"})
         if intent.action_beats:
-            tags.update({"physical-action", "beat", "timecode"})
+            tags.update({"physical-action", "beat", "timecode", "acting", "micro-action"})
         if intent.camera.framing or intent.camera.movement or intent.camera.focal_length_mm:
             tags.update({"camera", "cinematography"})
         if intent.dialogue or intent.sound.dialogue:
