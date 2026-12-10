@@ -34,6 +34,8 @@ class SQLiteSceneReviewTaskRepository:
         if max_attempts < 1 or retry_delay_seconds < 0:
             raise ValueError("max_attempts must be positive and retry delay non-negative")
         self.database = str(database)
+        if self.database == ":memory:":
+            raise ValueError("use a file-backed SQLite database for a durable multi-connection queue")
         self.max_attempts = max_attempts
         self.retry_delay_seconds = retry_delay_seconds
         if self.database != ":memory:":
@@ -155,6 +157,10 @@ class SQLiteSceneReviewTaskRepository:
                 db.rollback()
                 raise SceneReviewTaskConflict("task lease is missing, expired, or owned by another worker")
             db.commit()
+
+    def heartbeat(self, task_id: str, worker_id: str, lease_seconds: int) -> None:
+        """LeaseHeartbeat-compatible renewal method."""
+        self.renew_lease(task_id, worker_id, lease_seconds=lease_seconds)
 
     def complete(self, task_id: str, worker_id: str, *, result: dict[str, Any]) -> None:
         now = _stamp(_now())
