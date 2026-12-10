@@ -159,10 +159,11 @@ export class LtxVideoProvider {
     const key = suppliedKey ?? ("cs-" + createHash("sha256").update(fallbackIdentity).digest("hex"));
     throwIfAborted(signal);
     const requestFingerprint = createHash("sha256").update(JSON.stringify({ endpoint, request })).digest("hex");
+    const taskFingerprint = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
     const taskKey = "ltx:" + createHash("sha256").update(String(task.task_id ?? key)).digest("hex");
     const existing = await this.#jobStore.get(taskKey);
     if (existing) {
-      if (existing.request_fingerprint !== requestFingerprint || existing.endpoint !== endpoint ||
+      if (existing.request_fingerprint !== requestFingerprint || existing.task_fingerprint !== taskFingerprint || existing.endpoint !== endpoint ||
           (existing.idempotency_key != null && existing.idempotency_key !== key)) {
         fail("LTX_JOB_REQUEST_CONFLICT", "Persisted LTX job belongs to different immutable generation input or idempotency identity.", { task_id: task.task_id });
       }
@@ -179,7 +180,7 @@ export class LtxVideoProvider {
     const record = await this.#jobStore.put({
       key: taskKey, task_id: task.task_id, provider_job_id: submitted.id,
       idempotency_key: key, endpoint, request_fingerprint: requestFingerprint,
-      submitted_at: new Date().toISOString()
+      task_fingerprint: taskFingerprint, submitted_at: new Date().toISOString()
     });
     return { provider_job_id: record.provider_job_id, task_key: taskKey, status: "submitted", resumed: false };
   }
@@ -194,7 +195,8 @@ export class LtxVideoProvider {
     const identity = String(task.task_id ?? providerJobId);
     const taskKey = "ltx:" + createHash("sha256").update(identity).digest("hex");
     const persisted = await this.#jobStore.get(taskKey);
-    if (!persisted || persisted.provider_job_id !== providerJobId) {
+    const taskFingerprint = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+    if (!persisted || persisted.provider_job_id !== providerJobId || persisted.task_fingerprint !== taskFingerprint) {
       fail("LTX_PROVIDER_JOB_NOT_BOUND", "Provider job ID is not bound to this immutable CineStage task.", { task_id: task.task_id, provider_job_id: providerJobId });
     }
     const imageReference = findApprovedImageReference(payload);
