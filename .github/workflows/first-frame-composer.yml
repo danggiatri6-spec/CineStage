@@ -4,9 +4,13 @@ on:
     branches: [work/multi-reference-first-frame]
     paths:
       - 'backend/src/cinestage/execution/first_frame_composer.py'
+      - 'backend/src/cinestage/execution/comfyui_first_frame_renderer.py'
+      - 'backend/tests/test_comfyui_first_frame_renderer.py'
       - 'backend/src/cinestage/execution/first_frame_approval_store.py'
       - 'backend/src/cinestage/execution/ltx_provider.py'
       - 'backend/src/cinestage/director/api.py'
+      - 'backend/src/cinestage/execution/comfyui_first_frame_renderer.py'
+      - 'backend/tests/test_comfyui_first_frame_renderer.py'
       - 'backend/tests/test_director_api.py'
       - 'backend/tests/test_first_frame_approval_store.py'
       - 'backend/tests/test_ltx_provider.py'
@@ -37,4 +41,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -e '.[dev]'
-      - run: pytest -q tests/test_first_frame_composer.py tests/test_first_frame_approval_store.py tests/test_ltx_provider.py tests/test_director_api.py
+      - run: pytest -q tests/test_comfyui_first_frame_renderer.py tests/test_first_frame_composer.py tests/test_first_frame_approval_store.py tests/test_ltx_provider.py tests/test_director_api.py
