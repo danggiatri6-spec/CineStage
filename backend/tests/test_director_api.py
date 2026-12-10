@@ -592,7 +592,7 @@ def test_director_revision_listing_is_tenant_project_and_shot_scoped(tmp_path):
     app = create_app()
     app.state.execution_authenticator = Authenticator()
     app.state.revision_store = store
-    response = TestClient(app).get("/api/v1/director/revisions?shot_id=shot-a")
+    response = TestClient(app).get("/api/v1/director/revisions?shot_id=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
     assert response.status_code == 200, response.text
     revisions = response.json()["revisions"]
     assert len(revisions) == 1
