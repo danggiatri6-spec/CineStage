@@ -60,7 +60,7 @@ export class GenerationOrchestrator {
       if (existing.input_fingerprint !== fingerprint) fail("IDEMPOTENCY_CONFLICT", "The idempotency key was already used for different input.", { job_id: existingId });
       return clone(existing);
     }
-    const jobId = `gen_${fingerprint.slice(0, 16)}`;
+    const jobId = `gen_${digest({ fingerprint, idempotencyKey }).slice(0, 16)}`;
     const now = this.#clock();
     const job = {
       job_id: jobId, idempotency_key: idempotencyKey, input_fingerprint: fingerprint,
