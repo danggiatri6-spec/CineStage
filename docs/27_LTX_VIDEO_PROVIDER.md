@@ -22,16 +22,15 @@ const provider = new LtxVideoProvider({
   fps: 24,
   durationSeconds: 8,
   generateAudio: true,
-  outputStore: {
-    async putFromUrl({ url, filename, contentType, metadata }) {
-      // Stream the signed URL into durable object storage.
-      // Return { uri: "s3://bucket/key" } or another durable URI.
-    }
-  }
+  outputStore: new FileSystemOutputStore({
+    directory: process.env.CINESTAGE_OUTPUT_DIR
+  })
 });
 ```
 
 The output store is deliberately injected. LTX result URLs are signed and expire; the adapter must persist the generated media before reporting success. A deployment should stream to storage rather than buffering large 4K files in memory.
+
+For PC/local execution, `FileSystemOutputStore` is included. It streams the signed MP4 into a configured directory, enforces a maximum byte count, rejects non-HTTPS and non-allowlisted hosts, writes with restrictive permissions, and returns a `file://` URI. Its default host allowlist is `storage.googleapis.com`; override only when the official LTX response host requires it.
 
 ## Request selection and payload mapping
 
@@ -71,4 +70,5 @@ The current adapter uses explicit configured duration and output settings. It do
 - It currently polls within one worker call. For very long jobs, a production deployment should split submit and poll into durable workflow steps so a worker lease is not held for the entire generation.
 - The provider's resolver is an application boundary: it must authorize asset access and return bytes from the local/project asset store. Do not accept arbitrary filesystem paths from untrusted job payloads.
 - Cancellation of an in-flight LTX provider job is not implemented; cancelling the CineStage queue task fences local result writes but may not stop remote billing/work.
+- `FileSystemOutputStore` is a desktop/single-machine option. Cloud deployments should inject an object-storage adapter and return a durable cloud URI.
 - API credentials, output storage, provider job recovery, and account quota management are deployment responsibilities.
