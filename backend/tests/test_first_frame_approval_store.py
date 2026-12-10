@@ -129,3 +129,15 @@ def test_identical_composite_reference_can_be_approved_by_separate_tenants(tmp_p
     assert descriptor_a["reference_id"] == descriptor_b["reference_id"]
     assert store.verify_descriptor(descriptor_a)
     assert store.verify_descriptor(descriptor_b)
+
+
+def test_approved_reference_descriptor_is_retrieved_and_verified_without_bearer_token(tmp_path):
+    store = FirstFrameApprovalStore(tmp_path / "approvals.sqlite3")
+    store.approve(make_review(), tenant_id="tenant-a", reviewer_id="creator",
+                  approved_at="2026-12-10T12:00:00Z")
+    descriptor = store.get_approved_reference(tenant_id="tenant-a", project_id="p1", review_id="review-1")
+    assert descriptor is not None
+    assert "approval_token" not in descriptor
+    assert store.verify_approved_reference(descriptor)
+    assert not store.verify_approved_reference(dict(descriptor, shot_id="other-shot"))
+    assert store.get_approved_reference(tenant_id="tenant-b", project_id="p1", review_id="review-1") is None
