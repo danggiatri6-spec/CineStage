@@ -2,7 +2,7 @@
 from __future__ import annotations
 from pathlib import Path
 from typing import Mapping
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
 from pydantic import BaseModel, ConfigDict
 
 from .compiler_models import AssetSnapshot, CompilationRequest, DirectorExecutionPlan, ProviderCapabilities
@@ -19,6 +19,7 @@ from cinestage.execution.providers import ProviderRegistry, GenerationProvider
 from cinestage.execution.comfyui_provider import ComfyUIProvider
 from cinestage.execution.ltx_provider import LtxVideoProvider
 from cinestage.execution.generated_video_api import GeneratedVideoReader, router as generated_video_router
+from cinestage.execution.principal import ExecutionPrincipal, require_execution_principal
 
 
 class CompileDirectorRequest(BaseModel):
@@ -175,7 +176,7 @@ def create_app() -> FastAPI:
         return {"status": "ok", "service": "cinestage-director-core"}
 
     @app.post("/api/v1/director/compile", response_model=DirectorExecutionPlan)
-    def compile_endpoint(payload: CompileDirectorRequest) -> DirectorExecutionPlan:
+    def compile_endpoint(payload: CompileDirectorRequest, principal: ExecutionPrincipal = Depends(require_execution_principal)) -> DirectorExecutionPlan:
         findings = validate_director_intent(payload.intent.model_dump(mode="json", exclude_none=True))
         if findings:
             raise HTTPException(status_code=422, detail=[
