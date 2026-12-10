@@ -39,6 +39,7 @@ def make_provider(*, client=None, persist=None, unresolved=False):
 
 def test_submit_uses_approved_workflow_and_explicit_bindings():
     client = FakeComfyClient()
+    client.responses[("POST", "/prompt")] = {"prompt_id": "prompt-123"}
     provider = make_provider(client=client)
     submission = provider.submit(
         route="video",
