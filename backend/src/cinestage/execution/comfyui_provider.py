@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import copy
 import json
-import mimetypes
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -69,17 +68,17 @@ class UrllibComfyUIClient:
         if mime_type not in {"image/png", "image/jpeg", "image/webp"}:
             raise ValueError("unsupported ComfyUI image upload MIME type")
         safe_name = urllib.parse.quote(filename, safe="._-")
-        if safe_name != filename or "/" in filename or "\\" in filename or filename in {"", ".", ".."}:
+        if safe_name != filename or "/" in filename or "\" in filename or filename in {"", ".", ".."}:
             raise ValueError("ComfyUI upload filename must be a plain safe filename")
         boundary = "----CineStage" + uuid.uuid4().hex
         body = (
-            f"--{boundary}\\r\\nContent-Disposition: form-data; name=\\"image\\"; filename=\\"{filename}\\"\\r\\n"
-            f"Content-Type: {mime_type}\\r\\n\\r\\n"
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{filename}\"\r\n"
+            f"Content-Type: {mime_type}\r\n\r\n"
         ).encode("utf-8") + content + (
-            f"\\r\\n--{boundary}\\r\\nContent-Disposition: form-data; name=\\"type\\"\\r\\n\\r\\ninput"
-            f"\\r\\n--{boundary}\\r\\nContent-Disposition: form-data; name=\\"subfolder\\"\\r\\n\\r\\n{subfolder}"
-            f"\\r\\n--{boundary}\\r\\nContent-Disposition: form-data; name=\\"overwrite\\"\\r\\n\\r\\ntrue"
-            f"\\r\\n--{boundary}--\\r\\n"
+            f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"type\"\r\n\r\ninput"
+            f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"subfolder\"\r\n\r\n{subfolder}"
+            f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\ntrue"
+            f"\r\n--{boundary}--\r\n"
         ).encode("utf-8")
         request = urllib.request.Request(
             self.base_url + "/upload/image", data=body,
@@ -107,7 +106,7 @@ class UrllibComfyUIClient:
 
     def download_image(self, *, filename: str, subfolder: str = "", image_type: str = "output") -> bytes:
         """Download an output image from ComfyUI's /view endpoint with a hard size cap."""
-        if not isinstance(filename, str) or not filename or "/" in filename or "\\" in filename:
+        if not isinstance(filename, str) or not filename or "/" in filename or "\" in filename:
             raise ValueError("ComfyUI output filename must be a plain filename")
         if image_type not in {"output", "temp", "input"}:
             raise ValueError("unsupported ComfyUI image type")
