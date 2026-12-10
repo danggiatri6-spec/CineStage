@@ -2,6 +2,9 @@ import { PromptEngineError } from "./errors.js";
 import { resolveAssets } from "./asset-resolver.js";
 import { detectDirectionConflicts } from "./conflict-detector.js";
 import { ImageCompiler, VideoCompiler, NativeAnimationCompiler } from "./compilers.js";
+import { auditAssetContinuity } from "./continuity-auditor.js";
+export { TemplateRegistry } from "./template-registry.js";
+export { auditAssetContinuity } from "./continuity-auditor.js";
 
 export { PromptEngineError, finding } from "./errors.js";
 export { resolveAssets, buildAssetContext } from "./asset-resolver.js";
@@ -11,10 +14,11 @@ export { ImageCompiler, VideoCompiler, NativeAnimationCompiler } from "./compile
 /** Compile a requested target without mutating the canonical shot or asset store. */
 export function compileShot({ shot, assetStore, target, requireApprovedAssets = true }) {
   const conflicts = detectDirectionConflicts(shot);
-  const blocking = conflicts.filter(item => item.severity === "blocking");
-  if (blocking.length) throw new PromptEngineError("SHOT_CONFLICT", "Shot contains blocking direction conflicts.", { findings: conflicts });
-
   const assets = resolveAssets(shot, assetStore, { requireApproved: requireApprovedAssets });
+  const continuity = auditAssetContinuity(shot, assets);
+  const findings = [...conflicts, ...continuity];
+  const blocking = findings.filter(item => item.severity === "blocking");
+  if (blocking.length) throw new PromptEngineError("VALIDATION_BLOCKED", "Shot failed blocking validation.", { findings });
   const context = Object.freeze({ shot: structuredClone(shot), assets });
   const compilers = {
     image: new ImageCompiler(),
@@ -26,7 +30,7 @@ export function compileShot({ shot, assetStore, target, requireApprovedAssets = 
   const payload = compiler.compile(context);
   return Object.freeze({
     payload,
-    validation: { status: conflicts.some(item => item.severity === "review") ? "review_required" : "passed", findings: conflicts },
+    validation: { status: findings.some(item => item.severity === "review") ? "review_required" : "passed", findings },
     provenance: {
       shot_id: shot.shot_id,
       asset_versions: Object.values(assets).map(asset => ({ asset_id: asset.asset_id, version: asset.version })),
