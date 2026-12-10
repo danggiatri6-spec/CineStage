@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { PromptEngineError } from "./errors.js";
@@ -67,7 +67,7 @@ export class JsonFileLtxJobStore {
     await this.#load();
     const write = async () => {
       const current = this.#jobs.get(record.key);
-      if (current && (current.request_fingerprint !== record.request_fingerprint || current.provider_job_id !== record.provider_job_id)) {
+      if (current && (current.request_fingerprint !== record.request_fingerprint || current.task_fingerprint !== record.task_fingerprint || current.provider_job_id !== record.provider_job_id)) {
         fail("LTX_JOB_RECORD_CONFLICT", "LTX task key is already bound to a different provider job.", { key: record.key });
       }
       if (current) return clone(current);
@@ -81,6 +81,8 @@ export class JsonFileLtxJobStore {
         await rename(temp, this.#filePath);
       } catch (error) {
         fail("LTX_JOB_STORE_WRITE_FAILED", "Could not persist the LTX provider job record.", { cause: error.message });
+      } finally {
+        await unlink(temp).catch(() => {});
       }
       this.#jobs = next;
       return clone(this.#jobs.get(record.key));
