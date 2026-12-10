@@ -20,6 +20,7 @@ The original source files remain under `template-sources/`; the facade indexes m
 - `search(category=None, tags=(), query=None)`: category/tag/text search over canonical method templates.
 - `search_shot_presets(query=None, tags=())` and `search_workflows(query=None, task=None)`: specialized catalog search.
 - `search_all(query=None)`: unified search over all three catalogs; every result carries a `record_type`.
+- `recommend_templates(category, required_tags, available_inputs, limit)`: deterministic ranking for explicit shot requirements, with missing required inputs surfaced before human review.
 - `summary()`: counts structured templates, shot presets, imported workflows and workflows marked runtime-tested.
 
 Example:
@@ -94,3 +95,17 @@ Three additional methods:
 - `ai.workflow.overlap_clip_motion_handoff`: overlap-aware clip segmentation, motion-safe join windows and held end states.
 
 CineStudio's documented 121-frame clips and 25-frame overlaps at 24fps are retained as source-specific evidence only. The reusable template explicitly requires provider capability negotiation; those exact values are not universal model settings. CineStudio is a Blender/LTX pipeline and these templates are not declared CelStudio-native compatible.
+
+
+## Batch 06 — deterministic template recommendation
+
+`TemplateRepository.recommend_templates()` now ranks structured/reviewed/tested method templates against explicit category, required tags and available input names.
+
+- Tag matches contribute the primary relevance score; supplied required inputs contribute a secondary score.
+- Missing required inputs are returned per candidate.
+- Results are labeled `needs_inputs` or `ready_for_review`.
+- Discovered/extracted records are not eligible for recommendation.
+- The method is deterministic retrieval, not autonomous creative judgment.
+- It never executes a workflow or applies a template to a shot.
+
+The caller must obtain the requirements from creator instructions, screenplay/shot metadata or reviewed AI interpretation. It must not fabricate available inputs or silently mark missing references as satisfied.
