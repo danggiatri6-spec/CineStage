@@ -1,4 +1,4 @@
-from cinestage.director.compiler_models import DirectorPlan
+from cinestage.director.compiler_models import AssetReference, DirectorPlan
 from cinestage.execution.director_plan_prompt_compiler import DirectorPlanPromptCompiler
 from cinestage.execution.prompt_recipes import PromptRecipe, PromptRecipeRegistry
 
@@ -37,9 +37,34 @@ def test_director_plan_compiles_to_recipe_without_losing_canonical_fields():
     )
     assert "looks toward the door" in context.action
     assert "gaze_mode" in context.action
+    assert "hero" in context.action
+    assert "asset-version-7" in context.action
     assert "shot_size" in context.camera
     assert "Keep the same wardrobe." in context.continuity
     assert "HARD constraint" in context.continuity
     assert context.reference_visual_description is None
     assert compiled.style_bible_version == 3
     assert compiled.prompt
+
+
+def test_bound_reference_ids_are_preserved_as_visual_locks():
+    plan = make_plan().model_copy(update={
+        "asset_references": (AssetReference(
+            entity_id="hero", asset_id="character-hero",
+            version_id="asset-version-7", asset_type="character",
+            reference_images=("ref-front", "ref-profile"),
+        ),)
+    })
+    registry = PromptRecipeRegistry((PromptRecipe(
+        recipe_id="test-i2v-ref", version=1, provider_id="provider",
+        model_id="model", task="image_to_video", input_mode="image",
+        negative_prompt_mode="separate",
+    ),))
+    context, _ = DirectorPlanPromptCompiler().compile(
+        plan, provider_id="provider", model_id="model",
+        task="image_to_video", input_mode="image", recipes=registry,
+    )
+    assert "ref-front" in context.reference_visual_description
+    assert "ref-profile" in context.reference_visual_description
+    assert "character-hero" in context.action
+    assert "asset-version-7" in context.action
