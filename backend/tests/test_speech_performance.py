@@ -9,14 +9,13 @@ from cinestage.editorial.speech_performance import speech_take_to_performance_tr
 from cinestage.celstudio.performance_adapter import viseme_actions_for_celstudio
 
 
-def make_aligned_take(**alignment_overrides):
+def make_aligned_take(viseme="AA"):
     alignment = SpeechAlignment(
         start_sample=0,
         end_sample=48000,
         label="AA",
         phoneme="AA",
-        viseme="AA",
-        **alignment_overrides,
+        viseme=viseme,
     )
     return SpeechTake(
         take_id="take-aligned",
