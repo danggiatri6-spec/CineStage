@@ -204,7 +204,7 @@ export class LtxVideoProvider {
       }
     }
     if (status?.status !== "completed") {
-      throw providerError("LTX_POLL_TIMEOUT", "LTX generation exceeded the configured polling timeout.", true, { provider_job_id: submitted.id });
+      throw providerError("LTX_POLL_TIMEOUT", "LTX generation exceeded the configured polling timeout.", true, { provider_job_id: providerJobId });
     }
     throwIfAborted(signal);
     const videoUrl = status.result?.video_url;
