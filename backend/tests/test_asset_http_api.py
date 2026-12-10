@@ -235,8 +235,7 @@ def test_generated_video_keyframe_import_creates_unapproved_asset_reference(tmp_
 
     client, repository = configured_client(tmp_path)
     app = client.app
-    mp4_digest = "a" * 64
-    app.state.execution_service = SimpleNamespace(get_job=lambda job_id, principal: SimpleNamespace(
+    import hashlib\n    mp4_bytes = b"\x00\x00\x00\x18ftypisom" + b"test-video-payload"\n    mp4_digest = hashlib.sha256(mp4_bytes).hexdigest()\n    app.state.execution_service = SimpleNamespace(get_job=lambda job_id, principal: SimpleNamespace(
         job_id=job_id, status="succeeded",
         output={
             "asset_uri": f"asset://video/{mp4_digest}",
@@ -245,7 +244,7 @@ def test_generated_video_keyframe_import_creates_unapproved_asset_reference(tmp_
             "provenance": {"review_status": "pending_review"},
         },
     ))
-    app.state.generated_video_store = SimpleNamespace(read_video=lambda digest: b"valid-mp4")
+    app.state.generated_video_store = SimpleNamespace(read_video=lambda digest: mp4_bytes)
     jpeg = b"\xff\xd8\xffgenerated-frame\xff\xd9"
     app.state.video_keyframe_extractor = SimpleNamespace(
         extract_jpeg=lambda data, timestamp_seconds: jpeg,
@@ -282,3 +281,31 @@ def test_generated_video_keyframe_import_rejects_non_pending_or_forged_output(tm
         json={"expected_revision": 1, "timestamp_seconds": 1, "role": "front"},
     )
     assert response.status_code == 409
+
+
+
+def test_generated_video_keyframe_import_rejects_store_bytes_with_wrong_hash(tmp_path):
+    from types import SimpleNamespace
+    import hashlib
+
+    client, _ = configured_client(tmp_path)
+    mp4_bytes = b"\x00\x00\x00\x18ftypisom" + b"actual-video"
+    expected_digest = hashlib.sha256(b"different-video").hexdigest()
+    client.app.state.execution_service = SimpleNamespace(get_job=lambda job_id, principal: SimpleNamespace(
+        job_id=job_id, status="succeeded",
+        output={
+            "asset_uri": f"asset://video/{expected_digest}",
+            "content_sha256": expected_digest,
+            "provenance": {"review_status": "pending_review"},
+        },
+    ))
+    client.app.state.generated_video_store = SimpleNamespace(read_video=lambda digest: mp4_bytes)
+    client.app.state.video_keyframe_extractor = SimpleNamespace(
+        extract_jpeg=lambda *args, **kwargs: pytest.fail("extractor must not run for mismatched bytes"),
+    )
+    response = client.post(
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions/character-v1/references/from-job/job-123",
+        json={"expected_revision": 1, "timestamp_seconds": 1, "role": "front"},
+    )
+    assert response.status_code == 409
+    assert "SHA-256" in response.json()["detail"]
