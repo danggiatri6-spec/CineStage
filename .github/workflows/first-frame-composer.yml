@@ -14,7 +14,11 @@ on:
   pull_request:
     paths:
       - 'backend/src/cinestage/execution/first_frame_composer.py'
+      - 'backend/src/cinestage/execution/first_frame_approval_store.py'
+      - 'backend/src/cinestage/execution/ltx_provider.py'
       - 'backend/tests/test_first_frame_composer.py'
+      - 'backend/tests/test_first_frame_approval_store.py'
+      - 'backend/tests/test_ltx_provider.py'
       - '.github/workflows/first-frame-composer.yml'
       - 'docs/66_MULTI_REFERENCE_FIRST_FRAME.md'
 jobs:
