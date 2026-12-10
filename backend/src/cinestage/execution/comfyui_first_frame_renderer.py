@@ -7,6 +7,8 @@ This adapter never treats prompt submission as image completion.
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 from typing import Any, Callable
 
 from .first_frame_composer import CompositeArtifact, FirstFrameRequest
@@ -61,11 +63,14 @@ class ComfyUIFirstFrameRenderer:
             port = f"reference_{index}"
             if port not in self.workflow.input_bindings:
                 raise ValueError(f"approved workflow has no input mapping for {port}")
-            logical[port] = self.resolve_reference({
+            resolved = self.resolve_reference({
                 "reference_id": reference.reference_id, "asset_id": reference.asset_id,
                 "asset_version_id": reference.asset_version_id, "role": reference.role,
                 "uri": reference.uri, "content_sha256": reference.content_sha256,
             })
+            if not isinstance(resolved, str) or not resolved.strip():
+                raise RuntimeError(f"asset resolver returned no ComfyUI image handle for {reference.reference_id}")
+            logical[port] = resolved
         graph = copy.deepcopy(self.workflow.graph)
         for name, value in logical.items():
             target = self.workflow.input_bindings.get(name)
@@ -73,11 +78,30 @@ class ComfyUIFirstFrameRenderer:
                 raise ValueError(f"approved workflow has no server mapping for {name}")
             node_id, input_name = target.split(".", 1)
             graph[node_id]["inputs"][input_name] = value
+        # Fingerprint all immutable inputs: retries are idempotent, but revised
+        # references or direction must never reuse a stale shot composite.
+        fingerprint_payload = {
+            "project_id": request.project_id, "episode_id": request.episode_id,
+            "shot_id": request.shot_id,
+            "references": [
+                {"reference_id": item.reference_id, "asset_version_id": item.asset_version_id,
+                 "role": item.role, "content_sha256": item.content_sha256}
+                for item in request.references
+            ],
+            "composition_instruction": request.composition_instruction,
+            "locked_facts": list(request.locked_facts),
+            "forbidden_changes": list(request.forbidden_changes),
+            "width": request.width, "height": request.height,
+            "workflow_id": self.workflow.workflow_id, "workflow_version": self.workflow.version,
+            "workflow_source_sha256": self.workflow.source_sha256,
+        }
+        fingerprint = hashlib.sha256(
+            json.dumps(fingerprint_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
         result = self.execute_and_persist(
             workflow_id=self.workflow.workflow_id, workflow_version=self.workflow.version,
             graph=graph,
-            idempotency_key=(f"first-frame:{request.project_id}:{request.episode_id}:"
-                             f"{request.shot_id}:{self.workflow.workflow_id}:{self.workflow.version}"),
+            idempotency_key=f"first-frame:{request.project_id}:{request.episode_id}:{request.shot_id}:{fingerprint}",
             expected_width=request.width, expected_height=request.height,
         )
         if not isinstance(result, dict):
