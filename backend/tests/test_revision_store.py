@@ -156,3 +156,25 @@ def test_tenant_scoped_approval_cannot_mutate_another_tenants_revision(tmp_path)
         tenant_id="tenant-a", project_id="project-a",
     )
     assert approved.status == "approved"
+
+
+def test_child_revision_cannot_cross_tenant_or_project_boundary(tmp_path):
+    store = RevisionStore(tmp_path / "director.sqlite3")
+    parent_intent = new_revision()
+    parent_intent["project_id"] = "project-a"
+    parent = store.create_revision(parent_intent, created_by="director", tenant_id="tenant-a")
+
+    cross_tenant = new_revision(parent.revision_id)
+    cross_tenant["project_id"] = "project-a"
+    with pytest.raises(DirectorIntentError):
+        store.create_revision(cross_tenant, created_by="intruder", tenant_id="tenant-b")
+
+    cross_project = new_revision(parent.revision_id)
+    cross_project["project_id"] = "project-b"
+    with pytest.raises(DirectorIntentError):
+        store.create_revision(cross_project, created_by="director", tenant_id="tenant-a")
+
+    with pytest.raises(DirectorIntentError):
+        store.create_child_revision(
+            parent.revision_id, {**new_revision(), "project_id": "project-b"}, created_by="director"
+        )
