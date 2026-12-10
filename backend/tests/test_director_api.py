@@ -89,7 +89,15 @@ def test_configure_generated_video_store_requires_supported_store(tmp_path):
     store = LocalGeneratedVideoStore(tmp_path / "generated")
     configure_generated_video_store(app, store)
     assert app.state.generated_video_store is store
-    with pytest.raises(TypeError, match="LocalGeneratedVideoStore"):
+
+    class CloudReader:
+        def read_video(self, content_sha256):
+            return b"cloud-video"
+
+    cloud = CloudReader()
+    configure_generated_video_store(app, cloud)
+    assert app.state.generated_video_store is cloud
+    with pytest.raises(TypeError, match="read_video"):
         configure_generated_video_store(create_app(), object())
 
 
