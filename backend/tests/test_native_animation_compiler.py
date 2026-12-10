@@ -1,0 +1,121 @@
+import copy
+
+import pytest
+
+from cinestage.celstudio.director_bridge import CelStudioDirectorMapping, CelStudioProjection
+from cinestage.celstudio.native_animation_compiler import NativeAnimationCompiler
+from cinestage.director.compiler_models import DirectorPlan
+
+
+def plan(**overrides):
+    values = dict(
+        plan_version="1", compiler_version="1", intent_id="intent-1",
+        intent_revision_id="rev-1", intent_sha256="a" * 64,
+        task_mode="keyframe", duration_seconds=4, fps=24,
+        aspect_ratio="16:9", resolution="1080p", shot_id="shot-1",
+        scene_summary="A character reacts to a sound.",
+        participants=({"actor_id": "hero"},),
+        blocking=({
+            "actor_id": "hero",
+            "root_transform": {
+                "position": {"x": 0, "y": 0, "z": 0},
+                "rotation": {"x": 0, "y": 0, "z": 0, "w": 1},
+            },
+            "path": [{
+                "time": 1.0,
+                "transform": {"position": {"x": 1, "y": 0, "z": 0}},
+            }],
+        },),
+        performances=({"actor_id": "hero", "emotional_state": "surprise"},),
+        interactions=(), prop_state_events=(), scene_anchors=(),
+        camera={}, beats=(), hard_constraints=(), soft_constraints=(),
+        asset_references=(), continuity_requirements=(),
+    )
+    values.update(overrides)
+    return DirectorPlan(**values)
+
+
+def mapping():
+    return CelStudioDirectorMapping(
+        set_name="room",
+        character_by_actor={"hero": "hero-rig"},
+        projection=CelStudioProjection(
+            pixels_per_meter=100, origin_x=500, ground_y=700,
+        ),
+    )
+
+
+def base_script():
+    return {
+        "fps": 24,
+        "characters": {"hero-rig": {}},
+        "sets": {"room": {}},
+        "shots": [],
+    }
+
+
+def test_compiles_explicit_blocking_and_emotion_to_native_script_without_mutating_input():
+    original = base_script()
+    snapshot = copy.deepcopy(original)
+    result = NativeAnimationCompiler().compile(plan(), original, mapping())
+
+    assert original == snapshot
+    assert result.shot_id == "shot-1"
+    assert result.action_count == 2
+    shot = result.script["shots"][0]
+    assert shot["actors"][0]["character"] == "hero-rig"
+    assert shot["actions"][0]["do"] == "to"
+    assert shot["actions"][1]["do"] == "face"
+    assert result.validated_by_native_runtime is False
+
+
+def test_requires_native_keyframe_or_hybrid_route():
+    with pytest.raises(ValueError, match="keyframe or hybrid"):
+        NativeAnimationCompiler().compile(
+            plan(task_mode="video"), base_script(), mapping()
+        )
+
+
+def test_requires_explicit_actor_binding_and_never_guesses():
+    bad_mapping = CelStudioDirectorMapping(
+        set_name="room", character_by_actor={},
+        projection=CelStudioProjection(100, 500, 700),
+    )
+    with pytest.raises(ValueError, match="Missing explicit CelStudio character mapping"):
+        NativeAnimationCompiler().compile(plan(), base_script(), bad_mapping)
+
+
+def test_native_adapter_validates_generated_script_and_catalogue():
+    class Adapter:
+        def action_catalogue(self):
+            return {"verbs": {"to": {}, "face": {}}, "channels": {},
+                    "expressions": [], "eases": []}
+
+        def validate(self, root, script):
+            assert root == "/project"
+            assert script["shots"][0]["id"] == "shot-1"
+            return []
+
+    result = NativeAnimationCompiler().compile(
+        plan(), base_script(), mapping(),
+        native_adapter=Adapter(), project_root="/project",
+    )
+    assert result.validated_by_native_runtime is True
+    assert not result.findings
+
+
+def test_catalogue_mismatch_is_reported_without_silent_action_rewrite():
+    class Adapter:
+        def action_catalogue(self):
+            return {"verbs": {"to": {}}, "channels": {},
+                    "expressions": [], "eases": []}
+
+        def validate(self, root, script):
+            return []
+
+    result = NativeAnimationCompiler().compile(
+        plan(), base_script(), mapping(),
+        native_adapter=Adapter(), project_root="/project",
+    )
+    assert any(f["code"] == "celstudio.native_verb_unavailable" for f in result.findings)
+    assert result.script["shots"][0]["actions"][-1]["do"] == "face"
