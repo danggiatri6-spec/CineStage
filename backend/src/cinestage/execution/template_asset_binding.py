@@ -43,6 +43,7 @@ def bind_template_inputs(
     bible: AssetBible,
     *,
     required_input_names: tuple[str, ...],
+    optional_input_names: tuple[str, ...] = (),
     asset_bindings: tuple[TemplateAssetInput, ...] = (),
     media_uri_by_reference_id: Mapping[str, str],
     creator_decisions: Mapping[str, str] | None = None,
@@ -57,16 +58,24 @@ def bind_template_inputs(
     if not isinstance(bible, AssetBible):
         raise TypeError("bible must be an AssetBible")
     required = tuple(required_input_names)
+    optional = tuple(optional_input_names)
+    declared = required + tuple(name for name in optional if name not in required)
     if any(not isinstance(name, str) or not name.strip() for name in required):
         raise ValueError("required input names must be non-empty strings")
     if len(required) != len(set(required)):
         raise ValueError("required input names must be unique")
+    if any(not isinstance(name, str) or not name.strip() for name in optional):
+        raise ValueError("optional input names must be non-empty strings")
+    if set(required) & set(optional):
+        raise ValueError("an input cannot be both required and optional")
+    if len(declared) != len(set(declared)):
+        raise ValueError("declared input names must be unique")
     if not isinstance(media_uri_by_reference_id, Mapping):
         raise TypeError("media_uri_by_reference_id must be a mapping")
 
     bindings_by_name: dict[str, list[TemplateAssetInput]] = {}
     for binding in asset_bindings:
-        if binding.input_name not in required:
+        if binding.input_name not in declared:
             raise ValueError(f"asset binding references undeclared input {binding.input_name!r}")
         bindings_by_name.setdefault(binding.input_name, []).append(binding)
     for input_name, values in bindings_by_name.items():
@@ -77,8 +86,8 @@ def bind_template_inputs(
             raise ValueError(f"input {input_name!r} repeats the same asset reference")
 
     media_names = set(media_input_names)
-    if media_names - set(required):
-        raise ValueError("media input names must be declared required inputs")
+    if media_names - set(declared):
+        raise ValueError("media input names must be declared inputs")
     decisions = dict(creator_decisions or {})
     if set(decisions) & media_names:
         raise ValueError("media inputs must be satisfied by approved Asset Bible references")
@@ -93,13 +102,13 @@ def bind_template_inputs(
     missing: list[str] = []
     used_bindings: set[tuple[str, str, str]] = set()
 
-    for input_name in required:
+    for input_name in declared:
         input_bindings = bindings_by_name.get(input_name, [])
         if not input_bindings:
             decision = decisions.get(input_name)
             if isinstance(decision, str) and decision.strip():
                 available.append(input_name)
-            else:
+            elif input_name in required:
                 missing.append(input_name)
             continue
 
