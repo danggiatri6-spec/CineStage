@@ -182,8 +182,14 @@ class ExecutionService:
         if repository is None:
             raise ExecutionRejectedError("authoritative scene registry is not configured")
         from .scene_continuity import ShotSceneBinding, preflight_scene_binding
-        manifests = self._shot_manifests(package)
-        manifest_ids = {item["shot_id"] for item in manifests}
+        raw_manifests = package.get("shot_control_manifests") or ()
+        if not isinstance(raw_manifests, (list, tuple)):
+            raise ExecutionRejectedError("shot_control_manifests must be a list")
+        manifest_ids = set()
+        for item in raw_manifests:
+            if not isinstance(item, dict) or not isinstance(item.get("shot_id"), str) or not item["shot_id"].strip():
+                raise ExecutionRejectedError("shot control manifest is missing a valid shot_id")
+            manifest_ids.add(item["shot_id"])
         seen_shots: set[str] = set()
         snapshots: list[dict[str, Any]] = []
         for raw_binding in raw:
