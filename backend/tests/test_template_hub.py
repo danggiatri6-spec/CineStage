@@ -35,7 +35,7 @@ def test_seed_jsonl_records_validate_against_canonical_schema():
     schema = json.loads((ROOT / "schemas/cinematic-template.schema.json").read_text())
     records = load_jsonl_records((ROOT / "data/template-catalog.seed.jsonl").read_text())
     validated = validate_template_records(records, schema)
-    assert len(validated) == 4
+    assert len(validated) == 10
 
 
 def test_shot_preset_catalog_contains_ten_extracted_presets():
@@ -83,3 +83,24 @@ def test_catalog_rejects_duplicate_ids():
     ]}
     with pytest.raises(TemplateHubError, match="duplicate"):
         load_shot_preset_catalog(json.dumps(catalog))
+
+
+def test_method_templates_keep_source_evidence_separate_from_analysis():
+    schema = json.loads((ROOT / "schemas/cinematic-template.schema.json").read_text())
+    records = load_jsonl_records((ROOT / "data/template-catalog.seed.jsonl").read_text())
+    validated = validate_template_records(records, schema)
+    by_id = {item["template_id"]: item for item in validated}
+    item = by_id["film.performance.physical_micro_action"]
+    assert item["provenance"]["access_status"] == "raw_file_accessible"
+    assert item["evidence"]["source_original"]["prompt_text"] is None
+    assert item["evidence"]["creator_intent"]["statement"]
+    assert item["evidence"]["model_analysis"]["summary"]
+    assert item["validation"]["execution_test"] == "not_run"
+
+
+def test_search_finds_visual_contract_and_video_task_card_methods():
+    records = load_jsonl_records((ROOT / "data/template-catalog.seed.jsonl").read_text())
+    visual = search_templates(records, category="film.preproduction", query="visual contract")
+    task_cards = search_templates(records, category="ai.workflow", tags=("task-card",))
+    assert [item["template_id"] for item in visual] == ["film.preproduction.visual_contract"]
+    assert [item["template_id"] for item in task_cards] == ["film.workflow.video_task_card"]
