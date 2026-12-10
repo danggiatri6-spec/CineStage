@@ -84,3 +84,34 @@ def test_renderer_rejects_unknown_node_classes():
             workflow=make_workflow(), known_node_classes=frozenset(),
             execute_and_persist=lambda **kwargs: {}, resolve_reference=lambda ref: "uploaded.png",
         )
+
+
+
+def test_renderer_idempotency_changes_when_shot_direction_changes():
+    calls = []
+    def execute(**kwargs):
+        calls.append(kwargs)
+        return {
+            "uri": "https://media.example/composite.png", "content_sha256": "c" * 64,
+            "mime_type": "image/png", "width": kwargs["expected_width"], "height": kwargs["expected_height"],
+            "source_reference_ids": ["char", "scene"], "source_reference_hashes": ["a" * 64, "b" * 64],
+        }
+    renderer = ComfyUIFirstFrameRenderer(
+        workflow=make_workflow(), known_node_classes=frozenset({"LoadImage", "ImageComposer", "SaveImage"}),
+        execute_and_persist=execute, resolve_reference=lambda ref: f"uploaded/{ref['reference_id']}.png",
+    )
+    request = make_request()
+    renderer.render(request)
+    revised = request.model_copy(update={"composition_instruction": "Hero sits beside the window, close-up."})
+    renderer.render(revised)
+    assert calls[0]["idempotency_key"] != calls[1]["idempotency_key"]
+
+
+def test_renderer_rejects_empty_asset_resolution():
+    renderer = ComfyUIFirstFrameRenderer(
+        workflow=make_workflow(), known_node_classes=frozenset({"LoadImage", "ImageComposer", "SaveImage"}),
+        execute_and_persist=lambda **kwargs: {},
+        resolve_reference=lambda ref: " ",
+    )
+    with pytest.raises(RuntimeError, match="no ComfyUI image handle"):
+        renderer.render(make_request())
