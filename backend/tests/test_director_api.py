@@ -624,3 +624,64 @@ def test_director_revision_approval_endpoint_is_tenant_project_scoped(tmp_path):
     denied = TestClient(app).post(f"/api/v1/director/revisions/{record.revision_id}/approve")
     assert denied.status_code == 404
     assert store.get_revision(record.revision_id).status == "draft"
+
+
+def test_execution_plan_compiles_from_tenant_scoped_approved_revision_and_asset_bible(tmp_path):
+    import copy, json
+    from pathlib import Path
+    from cinestage.director.api import create_app, configure_revision_store, configure_generation_provider
+    from cinestage.director.revisions import RevisionStore
+    from cinestage.assets.bible import AssetBible, AssetRecord, AssetVersion, AssetKind
+    from cinestage.director.compiler_models import ProviderCapabilities
+    from cinestage.execution.providers import MockGenerationProvider
+    from cinestage.execution.principal import ExecutionPrincipal
+
+    fixture = json.loads((Path(__file__).parent / "fixtures/director_intent_two_person_handoff.v1.json").read_text())
+    store = RevisionStore(tmp_path / "revisions.sqlite3")
+    record = store.create_revision(copy.deepcopy(fixture), created_by="director", tenant_id="tenant-a")
+    store.approve_revision(
+        record.revision_id, approved_by="reviewer",
+        tenant_id="tenant-a", project_id=fixture["project_id"],
+    )
+
+    bible = AssetBible(
+        project_id=fixture["project_id"], bible_id="bible-a", revision=1,
+        assets=(
+            AssetRecord(asset_id="char-w", entity_id="woman", kind=AssetKind.CHARACTER,
+                canonical_name="Woman", versions=(AssetVersion(version_id="char-woman-v3", version_number=3, approved=True, locked=True),),
+                active_version_id="char-woman-v3"),
+            AssetRecord(asset_id="char-m", entity_id="man", kind=AssetKind.CHARACTER,
+                canonical_name="Man", versions=(AssetVersion(version_id="char-man-v2", version_number=2, approved=True, locked=True),),
+                active_version_id="char-man-v2"),
+            AssetRecord(asset_id="prop-cup", entity_id="cup-v1", kind=AssetKind.PROP,
+                canonical_name="Ceramic cup", versions=(AssetVersion(version_id="cup-v1", version_number=1, approved=True, locked=True),),
+                active_version_id="cup-v1"),
+        ),
+    )
+    class Repository:
+        def get(self, *, tenant_id, project_id, bible_id):
+            assert (tenant_id, project_id, bible_id) == ("tenant-a", fixture["project_id"], "bible-a")
+            return bible
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(user_id="u", tenant_id="tenant-a", project_id=fixture["project_id"],
+                scopes=frozenset({"director:compile"}))
+
+    app = create_app()
+    app.state.execution_authenticator = Authenticator()
+    app.state.asset_bible_repository = Repository()
+    configure_revision_store(app, store)
+    configure_generation_provider(
+        app, MockGenerationProvider("ltx", "ltx-2-5-fast"),
+        ProviderCapabilities(provider_id="ltx", model_id="ltx-2-5-fast",
+            capability_version="test-v1", supported_modes=("video",)),
+    )
+    response = TestClient(app).post(
+        f"/api/v1/director/revisions/{record.revision_id}/execution-plan",
+        json={"bible_id": "bible-a", "provider_id": "ltx", "model_id": "ltx-2-5-fast", "mode": "video"},
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["plan"]["intent_revision_id"] == record.revision_id
+    assert result["plan"]["shot_id"] == fixture["shot_id"]
+    assert result["routes"][0]["prompt_package"]["model_id"] == "ltx-2-5-fast"
