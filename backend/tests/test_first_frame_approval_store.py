@@ -76,3 +76,39 @@ def test_approval_records_are_tenant_scoped(tmp_path):
     assert store.verify_descriptor(descriptor)
     other_tenant = dict(descriptor, tenant_id="tenant-b")
     assert not store.verify_descriptor(other_tenant)
+
+
+def test_existing_global_reference_unique_schema_is_migrated_without_data_loss(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "legacy.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("""
+            CREATE TABLE first_frame_approvals (
+                tenant_id TEXT NOT NULL, review_id TEXT NOT NULL,
+                project_id TEXT NOT NULL, episode_id TEXT NOT NULL, shot_id TEXT NOT NULL,
+                artifact_sha256 TEXT NOT NULL, artifact_uri TEXT NOT NULL, mime_type TEXT NOT NULL,
+                reference_id TEXT NOT NULL UNIQUE, approval_token_sha256 TEXT NOT NULL UNIQUE,
+                reviewer_id TEXT NOT NULL, approved_at TEXT NOT NULL,
+                source_reference_ids TEXT NOT NULL, source_reference_hashes TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, review_id)
+            )
+        """)
+        db.execute(
+            "INSERT INTO first_frame_approvals VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("tenant-a", "review-old", "p", "e", "s", "a" * 64,
+             "https://media.example/a.png", "image/png", "shared-ref", "t" * 64,
+             "reviewer", "2026-12-10T12:00:00Z", "[]", "[]")
+        )
+
+    FirstFrameApprovalStore(path)
+    with sqlite3.connect(path) as db:
+        rows = db.execute(
+            "SELECT tenant_id, review_id, reference_id FROM first_frame_approvals"
+        ).fetchall()
+        schema = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='first_frame_approvals'"
+        ).fetchone()[0]
+    assert rows == [("tenant-a", "review-old", "shared-ref")]
+    assert "reference_id TEXT NOT NULL UNIQUE" not in schema
+    assert "UNIQUE (tenant_id, reference_id)" in schema
