@@ -235,7 +235,10 @@ def test_generated_video_keyframe_import_creates_unapproved_asset_reference(tmp_
 
     client, repository = configured_client(tmp_path)
     app = client.app
-    import hashlib\n    mp4_bytes = b"\x00\x00\x00\x18ftypisom" + b"test-video-payload"\n    mp4_digest = hashlib.sha256(mp4_bytes).hexdigest()\n    app.state.execution_service = SimpleNamespace(get_job=lambda job_id, principal: SimpleNamespace(
+    import hashlib
+    mp4_bytes = b"\x00\x00\x00\x18ftypisom" + b"test-video-payload"
+    mp4_digest = hashlib.sha256(mp4_bytes).hexdigest()
+    app.state.execution_service = SimpleNamespace(get_job=lambda job_id, principal: SimpleNamespace(
         job_id=job_id, status="succeeded",
         output={
             "asset_uri": f"asset://video/{mp4_digest}",
