@@ -96,3 +96,16 @@ A failed job currently requires a new idempotency key. Automatic retries are del
 ## Next integration boundary: native lip sync
 
 Speech alignment records currently preserve explicit sample intervals and labels; they do not guess phonemes or mouth shapes. The bridge now maps explicit phoneme/viseme annotations into PerformanceTrack and native CelStudio mouth actions. A production aligner must still bind its alignment to the exact SpeechTake checksum and supply calibrated viseme labels; the current bridge does not perform forced alignment or infer mouth shapes. Generated dialogue audio remains usable independently and lip sync stays pending when no valid alignment is available.
+
+
+## Provider research and first live-adapter candidates (2026-12-10)
+
+A documentation review identifies two complementary candidates; neither is enabled by default and CI must remain credential-free.
+
+| Candidate | Verified documented capability | CineStage implication |
+| --- | --- | --- |
+| ElevenLabs | Multilingual TTS includes Chinese; the stream-with-timestamps endpoint returns generated audio plus character-level alignment; its Forced Alignment service lists Chinese among supported languages. | Strong candidate for an expressive Mandarin voice benchmark and character/word timing. Character timing is not phoneme timing or viseme output, so do not feed it directly into the mouth-shape adapter. |
+| Azure AI Speech | SSML and SDK synthesis events expose word boundaries and viseme events. Its FacialExpression output is documented for zh-CN and supplies 55 facial blend-shape channels at 60 FPS. | Strong candidate for a Mandarin lip-sync benchmark. The 55-channel 3D facial data must be calibrated/down-projected to the existing 2D/2.5D Puppet controls; it is not a drop-in replacement for the three native mouth channels. |
+| Tencent Cloud TTS | Long-text asynchronous synthesis documents Mandarin/Cantonese support, SSML, and 8/16 kHz output. | Possible bulk narration adapter, but not the first short-drama performance target without separate higher-rate mastering and alignment validation. |
+
+The first live evaluation should compare Mandarin dramatic lines (neutral, anger, whisper, crying, fast dialogue) across ElevenLabs and Azure using identical scripts and human listening review. Keep TTS generation and alignment as separate provider capabilities so the project can use the best audio provider with a compatible aligner. Do not claim either provider is superior before listening tests. No paid request is made by CI, and no provider credentials are stored in the repository.
