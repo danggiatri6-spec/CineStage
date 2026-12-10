@@ -75,7 +75,7 @@ def test_template_asset_binding_rejects_wrong_asset_kind_and_insecure_uri():
         bind_template_inputs(
             sample_bible(), required_input_names=("scene_reference",),
             asset_bindings=(sample_binding(),),
-            media_uri_by_reference_id={"a" * 64: "http://media.example/ref"},
+            media_uri_by_reference_id={"scene-front": "http://media.example/ref"},
         )
 
 
