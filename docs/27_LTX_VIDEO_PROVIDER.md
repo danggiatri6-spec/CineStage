@@ -40,6 +40,7 @@ The output store is deliberately injected. LTX result URLs are signed and expire
 - Prompt sections are derived from the compiled shot payload: initial assets/framing, performance, camera, timing, and audio direction.
 - The adapter sends a stable per-worker-attempt `Idempotency-Key`, model, duration, resolution, FPS, and audio flag.
 - It polls the matching `GET /v2/{endpoint}/{job_id}` until completed or failed, then persists `result.video_url`.
+- Transient polling network/5xx/429 errors are retried with bounded exponential backoff without resubmitting the paid generation job.
 
 The current adapter uses explicit configured duration and output settings. It does not silently round unsupported shot durations or infer a missing reference image. LTX's model support matrix must be reflected in UI validation before users select arbitrary duration/resolution/FPS combinations.
 
