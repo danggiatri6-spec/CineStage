@@ -104,6 +104,8 @@ class ComfyUIProvider:
         workflow = self.workflows.get(workflow_id)
         if workflow is None or selection.get("version") != workflow.version:
             raise ProviderConfigurationError("approved ComfyUI workflow/version is not registered")
+        if workflow.task not in {"unknown", "image_to_video", "text_to_video"}:
+            raise ProviderConfigurationError(f"workflow task {workflow.task!r} is incompatible with video route")
         if workflow.unresolved_node_classes:
             raise ProviderConfigurationError(
                 "workflow has unresolved node classes: " + ", ".join(workflow.unresolved_node_classes)
@@ -122,7 +124,18 @@ class ComfyUIProvider:
         node_bindings = selection.get("node_bindings", {})
         if not isinstance(node_bindings, dict):
             raise ValueError("ComfyUI node_bindings must be an object")
-        graph = self._apply_bindings(workflow.graph, node_bindings)
+        mapped_targets = set(workflow.input_bindings.values())
+        missing_mappings = set(bindings) - set(workflow.input_bindings)
+        if missing_mappings:
+            raise ProviderConfigurationError(
+                "logical workflow inputs have no server-declared node mapping: " + ", ".join(sorted(missing_mappings))
+            )
+        if mapped_targets.intersection(node_bindings):
+            raise ValueError("node_bindings cannot override server-declared logical input mappings")
+        graph = self._apply_bindings(workflow.graph, {
+            **{workflow.input_bindings[name]: value for name, value in bindings.items()},
+            **node_bindings,
+        })
         # ComfyUI does not expose a general idempotency-key contract. A stable client
         # ID is useful for tracing, but cannot guarantee deduplication after a crash.
         client_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"cinestage:{idempotency_key}"))
@@ -148,9 +161,12 @@ class ComfyUIProvider:
             outputs = record.get("outputs")
             if isinstance(outputs, dict) and outputs:
                 descriptor = self.output_persister({
+                    "provider_id": self.provider_id,
+                    "model_id": self.model_id,
                     "provider_job_id": provider_job_id,
                     "outputs": outputs,
                     "prompt": record.get("prompt"),
+                    "idempotency_key": f"{self.provider_id}:{provider_job_id}",
                 })
                 if not isinstance(descriptor, dict) or not descriptor.get("asset_uri"):
                     raise RuntimeError("output_persister must return a durable asset_uri descriptor")
