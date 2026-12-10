@@ -31,6 +31,7 @@ from .intelligence import build_celstudio_intelligence
 from .storage import SeriesWorkspaceNotFound
 from .render_export import NativeEpisodeExportError, render_episode_video
 from cinestage.editorial.dialogue import DialogueLine, SpeechTake
+from cinestage.editorial.speech_review_store import SpeechReviewConflict, SpeechReviewNotFound
 from .speech_bridge import SpeechLipSyncImportRejected, import_speech_take_lipsync_into_episode
 
 
@@ -115,6 +116,18 @@ class DirectorSequenceImportRequest(BaseModel):
     expression_duration: float = Field(default=0.28, gt=0, le=10)
 
 
+
+
+class RegisterSpeechTakeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    take: SpeechTake
+
+
+class ReviewSpeechTakeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: str = Field(pattern=r"^(approved|rejected)$")
+    expected_revision: int = Field(ge=1)
+    note: str | None = Field(default=None, max_length=2000)
 
 
 class SpeechLipSyncImportRequest(BaseModel):
@@ -594,6 +607,52 @@ def get_series_episode_audio_waveform(
 
 
 
+@series_router.post("/{series_id}/speech-takes", status_code=201)
+def register_series_speech_take(
+    series_id: str, payload: RegisterSpeechTakeRequest, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Register an immutable take; client review state is reset to needs_review."""
+    if principal.project_id != series_id:
+        raise HTTPException(status_code=403, detail="Speech take is outside the authenticated project scope")
+    if "speech:write" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required scope: speech:write")
+    store = getattr(request.app.state, "speech_review_store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="Authoritative speech review store is not configured")
+    try:
+        record = store.register(payload.take, tenant_id=principal.tenant_id, project_id=principal.project_id)
+        return {key: value for key, value in record.items() if key != "take"} | {"take": record["take"].model_dump(mode="json")}
+    except SpeechReviewConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@series_router.post("/{series_id}/speech-takes/{take_id}/review")
+def review_series_speech_take(
+    series_id: str, take_id: str, payload: ReviewSpeechTakeRequest, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Record an authenticated, revision-checked human review decision."""
+    if principal.project_id != series_id:
+        raise HTTPException(status_code=403, detail="Speech take is outside the authenticated project scope")
+    if "speech:review" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required scope: speech:review")
+    store = getattr(request.app.state, "speech_review_store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="Authoritative speech review store is not configured")
+    try:
+        record = store.review(
+            take_id, tenant_id=principal.tenant_id, project_id=principal.project_id,
+            reviewer_user_id=principal.user_id, decision=payload.decision,
+            expected_revision=payload.expected_revision, note=payload.note,
+        )
+        return {key: value for key, value in record.items() if key != "take"} | {"take": record["take"].model_dump(mode="json")}
+    except SpeechReviewNotFound as exc:
+        raise HTTPException(status_code=404, detail="Speech take not found") from exc
+    except SpeechReviewConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @series_router.post("/{series_id}/episodes/{episode_id}/speech-lipsync-import")
 def import_speech_lipsync_to_series_episode(
     series_id: str, episode_id: str, payload: SpeechLipSyncImportRequest,
@@ -602,14 +661,28 @@ def import_speech_lipsync_to_series_episode(
 ):
     """Commit explicit SpeechTake alignment as native Puppet mouth keys."""
     adapter, root = _series(request, series_id, principal, write=True)
+    store = getattr(request.app.state, "speech_review_store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="Authoritative speech review store is not configured")
+    if "speech:read" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required scope: speech:read")
     try:
+        approved_take = store.get_approved_take(
+            payload.take.take_id, tenant_id=principal.tenant_id, project_id=principal.project_id,
+        )
+        if approved_take.content_sha256 != payload.take.content_sha256:
+            raise SpeechReviewConflict("submitted take content does not match the server-registered take")
         return import_speech_take_lipsync_into_episode(
-            payload.line, payload.take, adapter, root, episode_id,
+            payload.line, approved_take, adapter, root, episode_id,
             shot_id=payload.shot_id,
             actor_id=payload.actor_id,
             expected_revision=payload.expected_revision,
             replace_existing_mouth_keys=payload.replace_existing_mouth_keys,
         )
+    except SpeechReviewNotFound as exc:
+        raise HTTPException(status_code=404, detail="Speech take not found") from exc
+    except SpeechReviewConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except SpeechLipSyncImportRejected as exc:
         detail = str(exc)
         if "revision conflict" in detail:
