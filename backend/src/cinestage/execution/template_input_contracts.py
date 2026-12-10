@@ -7,11 +7,11 @@ from typing import Any, Iterable
 from cinestage.assets.bible import AssetKind
 
 
-MEDIA_KINDS = frozenset({"image", "image_set", "video", "audio"})
+MEDIA_KINDS = frozenset({"image", "image_asset", "image_set", "video", "audio"})
 SCALAR_KINDS = frozenset({
     "seconds", "observable_action", "actor_or_point", "timed_action",
     "constraints", "enum", "path", "text", "story_intent", "stable_id",
-    "document", "visual_contract", "asset_manifest",
+    "document", "visual_contract", "asset_manifest", "action_timeline", "audio_metadata",\n    "camera_contract", "capability_manifest", "continuity_context", "file",\n    "integer_or_null", "manifest", "provider_metadata", "script_line",\n    "sound_plan", "spatial_layout", "spatial_pose", "structured_shot",\n    "versioned_reference",
 })
 
 
