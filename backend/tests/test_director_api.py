@@ -110,3 +110,36 @@ def test_configure_generation_provider_rejects_mismatched_capability_identity():
     )
     with pytest.raises(ValueError, match="does not match"):
         configure_generation_provider(app, provider, capabilities)
+
+
+
+def test_configure_ltx_provider_registers_exact_model_and_rejects_wrong_identity():
+    from cinestage.director.api import create_app, configure_ltx_provider
+    from cinestage.director.compiler_models import ProviderCapabilities
+    from cinestage.execution.ltx_provider import LtxVideoProvider
+    from cinestage.execution.providers import ProviderConfigurationError
+
+    class Client:
+        def request_json(self, method, path, *, body=None, headers=None):
+            return {}
+
+    app = create_app()
+    provider = LtxVideoProvider(
+        model_id="ltx-2-5-fast", client=Client(),
+        output_persister=lambda result: {"asset_uri": "asset://generated/1"},
+    )
+    capabilities = ProviderCapabilities(
+        provider_id="ltx", model_id="ltx-2-5-fast", capability_version="ltx25-v1",
+        supported_modes=("video",), supported_fields=("first_frame", "negative_prompt"),
+        max_duration_seconds=20, min_duration_seconds=6, supported_fps=(24, 25),
+        supported_aspect_ratios=("16:9", "9:16", "1:1"), max_reference_images=1,
+    )
+    configure_ltx_provider(app, provider, capabilities)
+    assert app.state.generation_provider_registry.provider_for("ltx", "ltx-2-5-fast") is provider
+
+    wrong = ProviderCapabilities(
+        provider_id="other", model_id="ltx-2-5-fast", capability_version="v1",
+        supported_modes=("video",),
+    )
+    with pytest.raises(ValueError, match="identify the same model"):
+        configure_ltx_provider(create_app(), provider, wrong)
