@@ -21,12 +21,19 @@ from cinestage.execution.prompt_recipes import (
 )
 
 
-def _json(value: Any) -> str | None:
+def _plain(value: Any) -> Any:
     if isinstance(value, BaseModel):
-        value = value.model_dump(mode="json", exclude_none=True)
-    elif hasattr(value, "model_dump"):
-        value = value.model_dump(mode="json", exclude_none=True)
-    if value in (None, [], {}, ()):
+        return _plain(value.model_dump(mode="json", exclude_none=True))
+    if isinstance(value, dict):
+        return {str(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_plain(item) for item in value]
+    return value
+
+
+def _json(value: Any) -> str | None:
+    value = _plain(value)
+    if value is None or value == [] or value == {}:
         return None
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
