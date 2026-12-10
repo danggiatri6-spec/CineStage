@@ -84,13 +84,14 @@ The first provider-neutral dialogue slice now includes:
 - capability negotiation and a provider protocol that rejects unsupported required controls;
 - strict result checks for line identity, voice revision, provider identity, declared sample rate, media URI scheme and review state;
 - a SQLite job store for desktop/single-host execution, with tenant/project-scoped idempotency keys, request-digest conflict detection, lease claims, persisted takes and stale-worker fencing;
+- an async speech worker that reuses successful idempotent takes, reports a live lease as in-progress, renews leases during long provider calls, and persists accepted results; provider-side idempotency is still required for safe recovery across the external-submit/local-commit crash window;
 - explicit phoneme/viseme fields on alignment records and a bridge into the renderer-neutral PerformanceTrack plus CelStudio's native three-channel mouth-key adapter; unknown viseme labels and unaligned takes fail closed;
 - lease renewal and expiry fencing primitives; a future worker integration must actively heartbeat during long-running synthesis before claiming it is crash-safe end to end;
 - fake-provider tests only. No paid TTS service is called by CI.
 
 SQLite connections are closed deterministically. SQLite remains a local/single-host implementation, not a cloud multi-worker database. Cloud deployment must implement the same atomic store contract on shared transactional storage. A provider-side idempotency key is passed through, but exactly-once billing cannot be guaranteed unless the provider itself guarantees idempotent submission.
 
-A failed job currently requires a new idempotency key. Automatic retries are deliberately not enabled until provider failure classes and provider-side idempotency semantics are defined. Lease recovery prevents expired/stale workers from renewing or committing, but the current store is not yet wired into the synthesis worker lifecycle. A provider request may still be in flight when a lease is lost.
+A failed job currently requires a new idempotency key. Automatic retries are deliberately not enabled until provider failure classes and provider-side idempotency semantics are defined. Lease recovery prevents expired/stale workers from renewing or committing, but the worker now renews its lease while synthesis is active. A provider request may still be in flight when a lease is lost, so the adapter must honor the same idempotency key.
 
 ## Next integration boundary: native lip sync
 
