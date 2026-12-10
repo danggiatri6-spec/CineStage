@@ -41,3 +41,32 @@ durable task repository, project-scoped media publisher, concrete remote VLM
 vendor adapter, lease heartbeat, and production API enqueue route remain to be
 integrated. The worker must not be advertised as production-ready until those
 adapters and failure/retry semantics are implemented and exercised.
+
+
+## SQLite durable queue
+
+`SQLiteSceneReviewTaskRepository` stores scene-review tasks in a queue separate
+from generation jobs. It supports immutable task-ID idempotency, transactional
+worker claims, expiring leases, lease renewal, scoped result reads, and bounded
+retry attempts. A crashed worker's expired lease can be reclaimed; a task whose
+final attempt expires is marked failed rather than remaining stuck in running.
+
+Example:
+
+```python
+from cinestage.execution import SQLiteSceneReviewTaskRepository
+
+repository = SQLiteSceneReviewTaskRepository(
+    "var/cinestage/scene-review.sqlite3",
+    max_attempts=3,
+    retry_delay_seconds=15,
+)
+created, task_id = repository.enqueue(task)
+claimed = repository.claim_next("cpu-worker-01", lease_seconds=300)
+```
+
+This is a single-node SQLite implementation, not a distributed SaaS queue.
+The worker should renew its lease during long CPU/VLM operations; the current
+worker orchestration does not yet run a lease-heartbeat thread. Production cloud
+deployment still needs a shared transactional repository, authenticated enqueue
+API, project-authorized media publisher, and concrete remote VLM adapter.
