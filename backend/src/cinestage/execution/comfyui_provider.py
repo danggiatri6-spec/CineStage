@@ -67,6 +67,7 @@ class ComfyUIProvider:
         client: ComfyUIHTTPClient,
         output_persister: Callable[[dict[str, Any]], dict[str, Any]],
         known_node_classes: frozenset[str],
+        media_input_resolver: Callable[[dict[str, Any]], str] | None = None,
     ):
         if not model_id.strip():
             raise ValueError("model_id is required")
@@ -75,6 +76,7 @@ class ComfyUIProvider:
         self.client = client
         self.output_persister = output_persister
         self.known_node_classes = known_node_classes
+        self.media_input_resolver = media_input_resolver
         if not self.workflows:
             raise ValueError("at least one approved ComfyUI workflow is required")
         for workflow in self.workflows.values():
@@ -132,8 +134,32 @@ class ComfyUIProvider:
             )
         if mapped_targets.intersection(node_bindings):
             raise ValueError("node_bindings cannot override server-declared logical input mappings")
+        resolved_media = prompt_package.get("resolved_media", [])
+        if not isinstance(resolved_media, list):
+            raise ValueError("prompt_package.resolved_media must be a list")
+        media_by_id = {
+            item.get("reference_id"): item for item in resolved_media
+            if isinstance(item, dict) and isinstance(item.get("reference_id"), str)
+        }
+        mapped_values = {}
+        for name, value in bindings.items():
+            if isinstance(value, dict) and set(value) == {"$media_ref"}:
+                reference_id = value["$media_ref"]
+                media = media_by_id.get(reference_id)
+                if media is None:
+                    raise ProviderConfigurationError(f"media reference {reference_id!r} is not resolved in the immutable job")
+                if self.media_input_resolver is None:
+                    raise ProviderConfigurationError(
+                        "ComfyUI media_input_resolver is required to upload approved references into ComfyUI"
+                    )
+                uploaded_name = self.media_input_resolver(media)
+                if not isinstance(uploaded_name, str) or not uploaded_name.strip():
+                    raise RuntimeError("media_input_resolver must return a non-empty ComfyUI input filename")
+                mapped_values[name] = uploaded_name
+            else:
+                mapped_values[name] = value
         graph = self._apply_bindings(workflow.graph, {
-            **{workflow.input_bindings[name]: value for name, value in bindings.items()},
+            **{workflow.input_bindings[name]: value for name, value in mapped_values.items()},
             **node_bindings,
         })
         # ComfyUI does not expose a general idempotency-key contract. A stable client
