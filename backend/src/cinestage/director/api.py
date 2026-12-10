@@ -1,8 +1,10 @@
 """HTTP boundary for Director Core, CelStudio, and project assets."""
 from __future__ import annotations
 from pathlib import Path
+import os
 from typing import Mapping
 from fastapi import FastAPI, HTTPException, Depends
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict
 
 from .compiler_models import AssetSnapshot, CompilationRequest, DirectorExecutionPlan, ProviderCapabilities
@@ -199,7 +201,39 @@ def create_app() -> FastAPI:
 app = create_app()
 
 
+def create_app_from_env() -> FastAPI:
+    """Create a production-oriented app with mandatory OIDC and explicit CORS origins.
+
+    Infrastructure stores/providers remain deployment-injected; the factory does
+    not silently substitute in-memory or unauthenticated cloud services.
+    """
+    from cinestage.execution.oidc import OIDCConfig, OIDCJWTAuthenticator
+
+    issuer = os.environ.get("CINESTAGE_OIDC_ISSUER", "").strip()
+    audience = os.environ.get("CINESTAGE_OIDC_AUDIENCE", "").strip()
+    jwks_url = os.environ.get("CINESTAGE_OIDC_JWKS_URL", "").strip()
+    if not issuer or not audience or not jwks_url:
+        raise RuntimeError(
+            "CINESTAGE_OIDC_ISSUER, CINESTAGE_OIDC_AUDIENCE and "
+            "CINESTAGE_OIDC_JWKS_URL are required for production startup"
+        )
+    app = create_app()
+    app.state.execution_authenticator = OIDCJWTAuthenticator(OIDCConfig(
+        issuer=issuer, audience=audience, jwks_url=jwks_url,
+        algorithms=tuple(filter(None, os.environ.get("CINESTAGE_OIDC_ALGORITHMS", "RS256").split(","))),
+    ))
+    origins = [item.strip() for item in os.environ.get("CINESTAGE_CORS_ORIGINS", "").split(",") if item.strip()]
+    if origins:
+        app.add_middleware(
+            CORSMiddleware, allow_origins=origins, allow_credentials=True,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type", "Range", "If-Range"],
+            expose_headers=["Accept-Ranges", "Content-Range", "Content-Length", "ETag"],
+        )
+    return app
+
+
 def run() -> None:
-    """Run the local development API server."""
+    """Run the production-configured API server."""
     import uvicorn
-    uvicorn.run("cinestage.director.api:app", host="127.0.0.1", port=8000, reload=False)
+    uvicorn.run(create_app_from_env(), host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))
