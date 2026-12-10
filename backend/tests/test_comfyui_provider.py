@@ -18,7 +18,7 @@ class FakeComfyClient:
         return response
 
 
-def make_provider(*, client=None, persist=None, unresolved=False):
+def make_provider(*, client=None, persist=None, unresolved=False, media_input_resolver=None):
     classes = frozenset({"LoadImage", "LTXVImgToVideo", "SaveVideo"})
     graph = {
         "1": {"class_type": "LoadImage", "inputs": {"image": "placeholder.png"}},
@@ -39,6 +39,7 @@ def make_provider(*, client=None, persist=None, unresolved=False):
         client=client or FakeComfyClient(),
         output_persister=persist or (lambda result: {"asset_uri": "s3://media/video.mp4", "sha256": "a" * 64}),
         known_node_classes=classes,
+        media_input_resolver=media_input_resolver,
     )
 
 
@@ -129,3 +130,50 @@ def test_submit_rejects_required_input_without_server_mapping():
             "bindings": {"reference_image": "x", "positive_prompt": "y"},
             "node_bindings": {},
         }}, idempotency_key="k")
+
+
+
+def test_submit_resolves_asset_reference_by_uploading_it_to_comfyui():
+    client = FakeComfyClient()
+    client.responses[("POST", "/prompt")] = {"prompt_id": "p-media"}
+    uploaded = []
+    provider = make_provider(
+        client=client,
+        media_input_resolver=lambda media: uploaded.append(media) or "cinestage/reference-01.png",
+    )
+    provider.submit(
+        route="video",
+        prompt_package={
+            "resolved_media": [{
+                "reference_id": "ref-sha256", "uri": "https://assets.example/ref.png",
+                "mime_type": "image/png", "content_sha256": "ref-sha256",
+            }],
+            "comfyui_workflow": {
+                "workflow_id": "ltx-i2v", "version": 1,
+                "bindings": {"reference_image": {"$media_ref": "ref-sha256"},
+                             "positive_prompt": "cinematic close-up"},
+                "node_bindings": {},
+            },
+        },
+        idempotency_key="media-job",
+    )
+    assert uploaded[0]["uri"] == "https://assets.example/ref.png"
+    assert client.calls[0][2]["prompt"]["1"]["inputs"]["image"] == "cinestage/reference-01.png"
+
+
+def test_submit_rejects_media_reference_without_upload_adapter():
+    provider = make_provider()
+    with pytest.raises(ProviderConfigurationError, match="media_input_resolver"):
+        provider.submit(
+            route="video",
+            prompt_package={
+                "resolved_media": [{"reference_id": "ref1", "uri": "https://assets.example/ref.png"}],
+                "comfyui_workflow": {
+                    "workflow_id": "ltx-i2v", "version": 1,
+                    "bindings": {"reference_image": {"$media_ref": "ref1"},
+                                 "positive_prompt": "prompt"},
+                    "node_bindings": {},
+                },
+            },
+            idempotency_key="media-job",
+        )
