@@ -87,7 +87,7 @@ const provider = new LtxVideoProvider({
 ```
 
 - `jobStore` implements asynchronous `get(key)` and `put(record)`.
-- A task-scoped stable key maps to the immutable request fingerprint, endpoint, and LTX provider job ID.
+- A task-scoped stable key maps to the immutable provider-request fingerprint, canonical shot-payload fingerprint, endpoint, and LTX provider job ID. Polling rejects a mismatched task ID, provider job ID, or changed shot payload.
 - On worker restart/retry of the same worker task, the adapter reuses the persisted provider job ID and resumes polling; it does not submit a second generation request.
 - If the same task key is presented with different generation input, the adapter fails closed with `LTX_JOB_REQUEST_CONFLICT`.
 - The default in-memory store is for tests/development only. `JsonFileLtxJobStore` is a single-process desktop persistence option.
