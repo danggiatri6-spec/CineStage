@@ -12,6 +12,7 @@ from cinestage.execution.template_hub import (
     load_jsonl_records,
     load_shot_preset_catalog,
     search_templates,
+    TemplateRepository,
     validate_template_records,
 )
 
@@ -116,3 +117,22 @@ def test_storyboard_asset_and_review_templates_are_discoverable():
     assert asset[0]["template_id"] == "film.asset.static_asset_brief"
     assert review[0]["template_id"] == "film.review.execution_review"
     assert beat[0]["template_id"] == "film.shot.beat_prompt_structure"
+
+
+def test_template_repository_loads_all_catalog_layers():
+    repository = TemplateRepository.from_directory(ROOT)
+    assert repository.summary() == {
+        "structured_templates": 14,
+        "shot_presets": 10,
+        "imported_workflows": 5,
+        "workflow_execution_tested": 0,
+    }
+    assert repository.get_template("film.performance.physical_micro_action") is not None
+    assert repository.get_shot_preset("film.shot.preset.intimate_close_up") is not None
+    assert repository.get_workflow("comfyui.kling4.i2v")["status"] == "imported_not_executed"
+
+
+def test_template_repository_search_is_category_and_tag_aware():
+    repository = TemplateRepository.from_directory(ROOT)
+    found = repository.search(category="film.shot", tags=("continuity",), query="last-frame")
+    assert [item["template_id"] for item in found] == ["film.continuity.last_frame_chaining"]
