@@ -62,7 +62,7 @@ def test_renderer_executes_approved_graph_and_preserves_provenance():
     assert review.status == "pending_review"
     assert calls[0]["graph"]["1"]["inputs"]["image"] == "uploaded/char.png"
     assert calls[0]["graph"]["2"]["inputs"]["image"] == "uploaded/scene.png"
-    assert calls[0]["graph"]["3"]["inputs"]["locks"] == "face\\ncoat\\nwindow position"
+    assert calls[0]["graph"]["3"]["inputs"]["locks"] == "face\ncoat\nwindow position"
     assert calls[0]["graph"]["3"]["inputs"]["negative"] == "no extra people"
     assert review.artifact.source_reference_ids == ("char", "scene")
     assert [item["content_sha256"] for item in resolved] == ["a" * 64, "b" * 64]
