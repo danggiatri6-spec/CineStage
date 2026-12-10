@@ -66,7 +66,24 @@ The sample shot manifest carries a complete 11.5-second / 276-frame shot descrip
 
 The associated `.blend` files are multi-megabyte binary Blender assets and are not copied into this text-only source snapshot. They remain linked to their upstream repository and require a Blender compatibility/runtime review before any conversion. These assets are not directly executable by CelStudio.
 
-## 4. CineStage implementation in this batch
+
+## 4. Official ComfyUI video workflows
+
+Repository: https://github.com/Comfy-Org/workflow_templates
+Pinned commit: `122c445307a8af3e48d1e62e95e75b7bfa521ece`
+
+Five actual ComfyUI UI-format JSON graphs were preserved under `template-sources/comfyui/` and indexed in `templates/ai-video-workflows.catalog.json`:
+- `api_seedance2_0_r2v_real_human.json`: reference-to-video with image/video/audio/reference-asset inputs and real-human asset grouping nodes.
+- `api_ltx2_5_i2v.json`: LTX 2.5 image-to-video, with optional last-frame input and video save node.
+- `api_kling4_i2v.json`: Kling 4 image-to-video, with first/middle/last frame inputs and a multi-shot timed prompt example.
+- `api_bytedance_seedance2_5_flash_i2v.json`: Seedance 2.5 Flash reference workflow with multiple reference modalities.
+- `api_seedance2_5_blockout_to_video.json`: Seedance 2.5 blockout-to-video, using a grey-box reference video as authority for camera path, shot order and pacing, with named image references for character/environment/props and a sound-aware prompt.
+
+The official templates demonstrate an important architecture: camera/blocking/timing can be supplied by a reference video, while image references supply identity and appearance. CineStage should preserve these reference roles as typed inputs rather than concatenate them into an undifferentiated prompt.
+
+The raw graphs are UI-format ComfyUI workflows, not the API prompt graph format. The existing safe importer parses them as inert JSON, records node classes and unresolved node dependencies, and does not execute nodes or download model weights. Five source graphs are imported but not executed; their provider nodes and account/credit requirements must be resolved in the user's ComfyUI environment.
+
+## 5. CineStage implementation in this batch
 
 - `schemas/cinematic-template.schema.json`: canonical record validation.
 - `data/template-catalog.seed.jsonl`: four initial method-derived records.
