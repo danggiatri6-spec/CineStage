@@ -16,6 +16,8 @@ from typing import Any, Callable, Protocol
 from .providers import ProviderConfigurationError, ProviderStatus, ProviderSubmission
 from .workflow_templates import WorkflowTemplate
 
+MAX_JSON_RESPONSE_BYTES = 2 * 1024 * 1024
+
 
 class ComfyUIHTTPClient(Protocol):
     def request_json(self, method: str, path: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]: ...
@@ -43,9 +45,12 @@ class UrllibComfyUIClient:
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                payload = json.loads(response.read().decode("utf-8"))
+                raw = response.read(MAX_JSON_RESPONSE_BYTES + 1)
+                if len(raw) > MAX_JSON_RESPONSE_BYTES:
+                    raise RuntimeError("ComfyUI JSON response exceeds configured size limit")
+                payload = json.loads(raw.decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:1000]
+            detail = exc.read(1001).decode("utf-8", errors="replace")[:1000]
             raise RuntimeError(f"ComfyUI HTTP {exc.code}: {detail}") from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             raise RuntimeError(f"ComfyUI transport error: {exc}") from exc
