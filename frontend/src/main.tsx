@@ -116,6 +116,8 @@ function App() {
   const [firstFrameRevisionId, setFirstFrameRevisionId] = useState("");
   const [firstFrameRevisions, setFirstFrameRevisions] = useState<Array<{ revision_id: string; status: string; shot_id: string; created_at: string; content_sha256: string }>>([]);
   const [firstFrameRevisionsLoading, setFirstFrameRevisionsLoading] = useState(false);
+  const [firstFrameVideoModels, setFirstFrameVideoModels] = useState<Array<{ provider_id: string; model_id: string; supported_modes: string[] }>>([]);
+  const [firstFrameVideoModel, setFirstFrameVideoModel] = useState("");
   const [firstFrameAuthorization, setFirstFrameAuthorization] = useState<Record<string, unknown> | null>(null);
   const [firstFrameJob, setFirstFrameJob] = useState<Record<string, unknown> | null>(null);
   const [firstFrameJobKey, setFirstFrameJobKey] = useState("");
@@ -234,6 +236,41 @@ function App() {
       }
     } catch (err) { setError(err instanceof Error ? err.message : "讀取已批准 Director revisions 失敗"); }
     finally { setFirstFrameRevisionsLoading(false); }
+  };
+
+  const loadFirstFrameVideoModels = async () => {
+    setFirstFrameRevisionsLoading(true); setError("");
+    try {
+      const response = await request("/api/v1/director/provider-capabilities");
+      const payload = await response.json() as { capabilities?: Array<{ provider_id: string; model_id: string; supported_modes: string[] }> };
+      const models = (payload.capabilities ?? []).filter((item) =>
+        item.provider_id === "ltx" && item.model_id.startsWith("ltx-2-5-") && item.supported_modes.includes("video"));
+      setFirstFrameVideoModels(models);
+      if (firstFrameVideoModel && !models.some((item) => `${item.provider_id}/${item.model_id}` === firstFrameVideoModel)) {
+        setFirstFrameVideoModel("");
+      }
+    } catch (err) { setError(err instanceof Error ? err.message : "讀取 LTX 模型目錄失敗"); }
+    finally { setFirstFrameRevisionsLoading(false); }
+  };
+
+  const compileFirstFrameExecutionPlan = async () => {
+    if (!firstFrameReview || !firstFrameRevisionId || !assetBible || !firstFrameVideoModel) {
+      setError("請選擇已批准的 Director Revision、Asset Bible 與 LTX 模型。"); return;
+    }
+    const [provider_id, model_id] = firstFrameVideoModel.split("/", 2);
+    setFirstFrameBusy(true); setError(""); setFirstFrameAuthorization(null); setFirstFrameJob(null);
+    try {
+      const response = await request(`/api/v1/director/revisions/${encodeURIComponent(firstFrameRevisionId)}/execution-plan`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bible_id: assetBible.bible_id, provider_id, model_id, mode: "video",
+          aspect_ratio: "16:9", resolution: "1080p",
+        }),
+      });
+      const plan = await response.json();
+      setFirstFramePlan(JSON.stringify(plan, null, 2));
+    } catch (err) { setError(err instanceof Error ? err.message : "Director execution plan 自動編譯失敗"); }
+    finally { setFirstFrameBusy(false); }
   };
 
   const authorizeFirstFrameVideo = async () => {
@@ -1250,7 +1287,21 @@ function App() {
                   </div>
                   {firstFrameRevisionId && <small>已選擇：{firstFrameRevisionId}</small>}
                   {!firstFrameRevisions.length && <small>尚未載入版本，或此專案／鏡頭目前沒有可用的已批准版本。</small>}
-                  <label>Execution Plan JSON<textarea value={firstFramePlan} onChange={(e) => setFirstFramePlan(e.target.value)} placeholder='貼上 Director execution plan JSON（必須包含與此首幀相同的 shot_id）' /></label>
+                  <div className="first-frame-load">
+                    <label>LTX Video Model
+                      <select value={firstFrameVideoModel} onChange={(e) => setFirstFrameVideoModel(e.target.value)}>
+                        <option value="">選擇已註冊的 LTX 模型…</option>
+                        {firstFrameVideoModels.map((item) => <option key={item.model_id} value={`${item.provider_id}/${item.model_id}`}>{item.provider_id} · {item.model_id}</option>)}
+                      </select>
+                    </label>
+                    <button className="small-button" onClick={() => void loadFirstFrameVideoModels()} disabled={firstFrameRevisionsLoading}>
+                      {firstFrameRevisionsLoading ? "載入中…" : "載入可用模型"}
+                    </button>
+                  </div>
+                  <button className="primary-button" onClick={() => void compileFirstFrameExecutionPlan()} disabled={firstFrameBusy || !firstFrameRevisionId || !firstFrameVideoModel || !assetBible}>
+                    {firstFrameBusy ? "編譯中…" : "從 Director Revision 自動編譯 Execution Plan"}
+                  </button>
+                  <label>Execution Plan JSON（可檢查，必要時手動調整）<textarea value={firstFramePlan} onChange={(e) => setFirstFramePlan(e.target.value)} placeholder="由已批准的 Director Revision + Asset Bible + Provider 能力自動生成" /></label>
                   <button className="primary-button" onClick={() => void authorizeFirstFrameVideo()} disabled={firstFrameBusy}>驗證並簽發 LTX 影片授權</button>
                 </div>
               </>}
