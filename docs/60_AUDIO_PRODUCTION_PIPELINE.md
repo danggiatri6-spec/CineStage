@@ -132,3 +132,12 @@ A local SQLite review ledger now stores SpeechTakes under authenticated tenant/p
 The native lip-sync import endpoint no longer trusts the request body's review flag. It loads the take from this ledger, requires the stored status to be approved, and verifies that the submitted content hash matches the registered immutable take. New scopes are `speech:write` for registration, `speech:review` for review, and `speech:read` for importing an approved take. The ledger must be installed with `configure_speech_review_store`; without it, registration/import fail closed with service unavailable.
 
 The ledger is local/single-host SQLite, matching the current desktop MVP. Cloud deployment must use a shared transactional implementation with the same tenant/project isolation, compare-and-swap review transition, immutable content binding and reviewer audit fields. The dialogue line itself is still supplied by the caller and checked against the native shot/actor; a server-authoritative screenplay/dialogue-line registry is a subsequent hardening step.
+
+
+## Authoritative dialogue-line registry
+
+Dialogue lines can now be registered through the authenticated Series API under tenant/project scope. A line ID is immutable: re-registering identical content is idempotent, while reusing the ID with changed text, speaker, voice profile, timing, scene or shot binding returns a conflict. The server records the authenticated creator and a SHA-256 digest of the canonical line payload.
+
+The lip-sync import request now carries only `line_id`, `take_id` and the take content digest plus the intended native actor/shot and expected Episode revision. It no longer supplies authoritative dialogue text or timing. The API retrieves both the approved take and dialogue line from their server-side registries, checks that the take is bound to that exact line, then invokes the native bridge. Registration requires `dialogue:write`; import additionally requires `dialogue:read`.
+
+This closes the client-forged-line gap for the native lip-sync import boundary. The registry is immutable for now; screenplay editing/versioning will need an explicit new line revision/ID and a migration policy for existing takes. The current registry is local SQLite and must be replaced by a shared transactional implementation for multi-worker cloud deployment.
