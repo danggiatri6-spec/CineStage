@@ -64,9 +64,9 @@ test("GenerationOrchestrator submits jobs into the capability-aware worker queue
   engine.validateJob(job.job_id);
   const submitted = await engine.submitJob(job.job_id);
   assert.equal(submitted.state, "submitted");
-  assert.equal(submitted.provider_job_id, "worker:" + job.job_id);
+  assert.equal(submitted.provider_job_id, "worker:" + job.job_id + ":attempt:1");
   const task = coordinator.claimNext("video-worker");
-  assert.equal(task.task_id, job.job_id);
+  assert.equal(task.task_id, job.job_id + ":attempt:1");
   assert.equal(task.payload.generation_job_id, job.job_id);
   assert.deepEqual(task.payload.asset_version_pins, [{ asset_id: "loc-1", version: 3 }]);
 });
