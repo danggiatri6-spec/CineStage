@@ -65,15 +65,15 @@ export class JsonFileLtxJobStore {
 
   async put(record) {
     await this.#load();
-    const current = this.#jobs.get(record.key);
-    if (current && (current.request_fingerprint !== record.request_fingerprint || current.provider_job_id !== record.provider_job_id)) {
-      fail("LTX_JOB_RECORD_CONFLICT", "LTX task key is already bound to a different provider job.", { key: record.key });
-    }
-    if (current) return clone(current);
-    const next = new Map(this.#jobs);
-    next.set(record.key, clone(record));
-    const snapshot = JSON.stringify({ schema_version: 1, jobs: [...next.values()] }, null, 2) + "\n";
     const write = async () => {
+      const current = this.#jobs.get(record.key);
+      if (current && (current.request_fingerprint !== record.request_fingerprint || current.provider_job_id !== record.provider_job_id)) {
+        fail("LTX_JOB_RECORD_CONFLICT", "LTX task key is already bound to a different provider job.", { key: record.key });
+      }
+      if (current) return clone(current);
+      const next = new Map(this.#jobs);
+      next.set(record.key, clone(record));
+      const snapshot = JSON.stringify({ schema_version: 1, jobs: [...next.values()] }, null, 2) + "\\n";
       await mkdir(dirname(this.#filePath), { recursive: true });
       const temp = this.#filePath + "." + randomUUID() + ".tmp";
       try {
@@ -82,10 +82,10 @@ export class JsonFileLtxJobStore {
       } catch (error) {
         fail("LTX_JOB_STORE_WRITE_FAILED", "Could not persist the LTX provider job record.", { cause: error.message });
       }
+      this.#jobs = next;
+      return clone(this.#jobs.get(record.key));
     };
-    this.#writeChain = this.#writeChain.then(write);
-    await this.#writeChain;
-    this.#jobs = next;
-    return clone(this.#jobs.get(record.key));
-  }
-}
+    const pending = this.#writeChain.catch(() => {}).then(write);
+    this.#writeChain = pending;
+    return pending;
+  }}
