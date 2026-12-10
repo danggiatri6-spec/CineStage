@@ -57,3 +57,5 @@ export { JsonFileJobStore } from "./json-file-job-store.js";
 export { WorkerCoordinator, InMemoryWorkerLeaseStore, WorkerQueueTransport } from "./worker-coordinator.js";
 
 export { WorkerResultBridge } from "./worker-result-bridge.js";
+
+export { GenerationWorkerRuntime } from "./generation-worker-runtime.js";
