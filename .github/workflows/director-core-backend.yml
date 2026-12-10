@@ -6,6 +6,7 @@ on:
       - feature/director-core-v1
       - work/ai-video-control-pipeline
       - work/structured-prompt-compiler
+      - work/template-hub-foundation
   pull_request:
     paths:
       - "backend/**"
