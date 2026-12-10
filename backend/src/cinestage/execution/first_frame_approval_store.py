@@ -43,9 +43,8 @@ class FirstFrameApprovalStore:
             raise ValueError("use a file-backed database for durable approval records")
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as db:
-            db.execute(_CREATE_TABLE.format(table="first_frame_approvals").replace(
-                ",\n    UNIQUE (tenant_id, reference_id)", ""
-            )) if not self._table_exists(db) else None
+            if not self._table_exists(db):
+                db.execute(_CREATE_TABLE.format(table="first_frame_approvals"))
             self._migrate_global_reference_uniqueness(db)
 
     @staticmethod
