@@ -25,6 +25,8 @@ def make_take(**overrides):
         output_sha256="b" * 64,
     )
     data.update(overrides)
+    if "prompt" in overrides and "prompt_sha256" not in overrides:
+        data["prompt_sha256"] = hashlib.sha256(data["prompt"].encode()).hexdigest()
     return ShotTake(**data)
 
 
