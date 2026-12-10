@@ -59,3 +59,5 @@ export { WorkerCoordinator, InMemoryWorkerLeaseStore, WorkerQueueTransport } fro
 export { WorkerResultBridge } from "./worker-result-bridge.js";
 
 export { GenerationWorkerRuntime } from "./generation-worker-runtime.js";
+
+export { LtxVideoProvider } from "./ltx-video-provider.js";
