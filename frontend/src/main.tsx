@@ -121,6 +121,12 @@ function App() {
   const [firstFrameAuthorization, setFirstFrameAuthorization] = useState<Record<string, unknown> | null>(null);
   const [firstFrameJob, setFirstFrameJob] = useState<Record<string, unknown> | null>(null);
   const [firstFrameJobKey, setFirstFrameJobKey] = useState("");
+  const [keyframeAssetVersion, setKeyframeAssetVersion] = useState("");
+  const [keyframeTimestamp, setKeyframeTimestamp] = useState("1");
+  const [keyframeRole, setKeyframeRole] = useState("identity");
+  const [keyframeView, setKeyframeView] = useState("");
+  const [keyframeBusy, setKeyframeBusy] = useState(false);
+  const [keyframeImportResult, setKeyframeImportResult] = useState<Record<string, unknown> | null>(null);
 
   useEffect(() => () => {
     for (const source of audioSourcesRef.current) {
@@ -332,6 +338,30 @@ function App() {
       setFirstFrameJob(await response.json() as Record<string, unknown>);
     } catch (err) { setError(err instanceof Error ? err.message : "讀取影片生成狀態失敗"); }
     finally { setFirstFrameBusy(false); }
+  };
+
+  const importGeneratedVideoKeyframe = async () => {
+    const jobId = firstFrameJob?.job_id;
+    if (typeof jobId !== "string" || !jobId || !assetBible || !keyframeAssetVersion) {
+      setError("請選擇已完成的影片任務、Asset Bible 素材版本。"); return;
+    }
+    const [assetId, versionId] = keyframeAssetVersion.split("/", 2);
+    if (!assetId || !versionId) { setError("素材版本選擇無效。"); return; }
+    const timestamp = Number(keyframeTimestamp);
+    if (!Number.isFinite(timestamp) || timestamp < 0) { setError("關鍵影格時間必須是大於或等於 0 的秒數。"); return; }
+    setKeyframeBusy(true); setError(""); setKeyframeImportResult(null);
+    try {
+      const response = await request(
+        `/api/v1/assets/bibles/${encodeURIComponent(assetBible.bible_id)}/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}/references/from-job/${encodeURIComponent(jobId)}`,
+        { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ expected_revision: assetBible.revision, timestamp_seconds: timestamp, role: keyframeRole, view: keyframeView.trim() || null }) },
+      );
+      const result = await response.json() as Record<string, unknown>;
+      setKeyframeImportResult(result);
+      await loadAssetBible();
+      setKeyframeAssetVersion("");
+    } catch (err) { setError(err instanceof Error ? err.message : "關鍵影格匯入失敗"); }
+    finally { setKeyframeBusy(false); }
   };
 
   const loadGenerationSnapshot = async () => {
@@ -1320,6 +1350,21 @@ function App() {
                   </div>
                   {typeof firstFrameJob.error === "string" && firstFrameJob.error && <p className="first-frame-job-error">{firstFrameJob.error}</p>}
                   {firstFrameJob.output && <pre className="first-frame-result">{JSON.stringify(firstFrameJob.output, null, 2)}</pre>}
+                  {firstFrameJob.status === "succeeded" && firstFrameJob.output && <div className="first-frame-keyframe-import">
+                    <strong>從生成影片擷取關鍵影格</strong>
+                    <small>匯入後會成為未批准的 Asset Bible 參考圖，需再次人工審核才能用於生成。</small>
+                    <label>目標素材／版本<select value={keyframeAssetVersion} onChange={(e) => setKeyframeAssetVersion(e.target.value)}>
+                      <option value="">選擇可編輯的素材版本…</option>
+                      {(assetBible?.assets ?? []).flatMap((asset) => (asset.versions ?? []).filter((version) => !version.locked).map((version) => ({ asset, version }))).map(({ asset, version }) => <option key={`${asset.asset_id}/${version.version_id}`} value={`${asset.asset_id}/${version.version_id}`}>{asset.canonical_name} · {asset.kind} · v{version.version_number}</option>)}
+                    </select></label>
+                    <div className="first-frame-load">
+                      <label>擷取時間（秒）<input type="number" min="0" step="0.1" value={keyframeTimestamp} onChange={(e) => setKeyframeTimestamp(e.target.value)} /></label>
+                      <label>參考圖用途<select value={keyframeRole} onChange={(e) => setKeyframeRole(e.target.value)}><option value="identity">身份</option><option value="front">正面</option><option value="side">側面</option><option value="expression">表情</option><option value="wardrobe">服裝</option><option value="pose">姿勢</option><option value="environment">場景</option><option value="prop">道具</option></select></label>
+                      <label>視角標籤<input value={keyframeView} onChange={(e) => setKeyframeView(e.target.value)} placeholder="例如：近景、側面、夜景" /></label>
+                    </div>
+                    <button className="primary-button" onClick={() => void importGeneratedVideoKeyframe()} disabled={keyframeBusy || !keyframeAssetVersion || !assetBible}>{keyframeBusy ? "擷取並匯入中…" : "擷取並加入 Asset Bible（待審核）"}</button>
+                    {keyframeImportResult && <pre className="first-frame-result">{JSON.stringify(keyframeImportResult, null, 2)}</pre>}
+                  </div>}
                   <button className="small-button" onClick={() => void refreshFirstFrameVideoJob()} disabled={firstFrameBusy}>刷新任務狀態</button>
                 </>}
               </div>}
