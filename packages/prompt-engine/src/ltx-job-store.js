@@ -12,7 +12,7 @@ export class InMemoryLtxJobStore {
   async get(key) { const value = this.#jobs.get(key); return value ? clone(value) : null; }
   async put(record) {
     const current = this.#jobs.get(record.key);
-    if (current && (current.request_fingerprint !== record.request_fingerprint || current.provider_job_id !== record.provider_job_id)) {
+    if (current && (current.request_fingerprint !== record.request_fingerprint || current.task_fingerprint !== record.task_fingerprint || current.provider_job_id !== record.provider_job_id)) {
       fail("LTX_JOB_RECORD_CONFLICT", "LTX task key is already bound to a different provider job.", { key: record.key });
     }
     if (!current) this.#jobs.set(record.key, clone(record));
@@ -48,7 +48,7 @@ export class JsonFileLtxJobStore {
     }
     for (const record of parsed.jobs) {
       if (!record || typeof record.key !== "string" || typeof record.provider_job_id !== "string" ||
-          typeof record.request_fingerprint !== "string" || typeof record.endpoint !== "string") {
+          typeof record.request_fingerprint !== "string" || typeof record.task_fingerprint !== "string" || typeof record.endpoint !== "string") {
         fail("LTX_JOB_STORE_INVALID_RECORD", "LTX job store contains an invalid provider job record.");
       }
       if (this.#jobs.has(record.key)) fail("LTX_JOB_STORE_DUPLICATE_KEY", "LTX job store contains duplicate keys.", { key: record.key });
