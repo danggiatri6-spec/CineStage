@@ -4,7 +4,7 @@ const fail = (code, message, details = {}) => { throw new PromptEngineError(code
 
 /**
  * Executes one leased generation task through an injected provider adapter.
- * Adapters implement generate({ task, idempotencyKey }) and return a durable
+ * Adapters implement generate({ task, idempotencyKey, signal }) and return a durable
  * output descriptor (normally an object-storage URI plus metadata).
  */
 export class GenerationWorkerRuntime {
@@ -48,6 +48,7 @@ export class GenerationWorkerRuntime {
     }
     let output;
     let heartbeatError = null;
+    const abortController = new AbortController();
     const heartbeat = () => {
       try {
         this.#coordinator.heartbeatWorker(workerId);
@@ -56,13 +57,15 @@ export class GenerationWorkerRuntime {
         });
       } catch (error) {
         heartbeatError = error;
+        abortController.abort(error);
       }
     };
     const timer = setInterval(heartbeat, this.#heartbeatIntervalMs);
     try {
       output = await provider.generate({
         task: structuredClone(task),
-        idempotencyKey: task.payload?.idempotency_key
+        idempotencyKey: task.payload?.idempotency_key,
+        signal: abortController.signal
       });
       if (heartbeatError) throw heartbeatError;
       if (!output || typeof output !== "object") {
@@ -81,6 +84,10 @@ export class GenerationWorkerRuntime {
       return { status: "failed", ...result };
     } finally {
       clearInterval(timer);
+    }
+    const latestTask = this.#coordinator.getTask(task.task_id);
+    if (latestTask?.state !== "leased" || latestTask.lease?.lease_token !== task.lease.lease_token) {
+      fail("WORKER_LEASE_LOST", "Worker task was cancelled or its lease was lost before result commit.", { task_id: task.task_id });
     }
     const result = this.#bridge.complete({
       taskId: task.task_id, workerId, leaseToken: task.lease.lease_token, output
