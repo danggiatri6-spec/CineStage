@@ -54,6 +54,7 @@ class JobStore:
 
     def _initialize(self):
         with closing(self._connect()) as db:
+            db.execute("PRAGMA foreign_keys=OFF")
             db.executescript("""
             CREATE TABLE IF NOT EXISTS jobs (
               job_id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, idempotency_key TEXT NOT NULL UNIQUE,
@@ -98,8 +99,37 @@ class JobStore:
                 db.execute("ALTER TABLE authorization_receipts ADD COLUMN tenant_id TEXT")
             if "project_id" not in receipt_columns:
                 db.execute("ALTER TABLE authorization_receipts ADD COLUMN project_id TEXT")
+            # SQLite cannot drop an inline UNIQUE constraint; rebuild the parent table.
+            unique_idempotency = False
+            for index in db.execute("PRAGMA index_list(jobs)").fetchall():
+                if index["unique"]:
+                    cols = [row["name"] for row in db.execute("PRAGMA index_info(" + str(index["name"]) + ")").fetchall()]
+                    if cols == ["idempotency_key"]:
+                        unique_idempotency = True
+                        break
+            if unique_idempotency:
+                db.executescript("""
+                CREATE TABLE jobs_new (
+                  job_id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, idempotency_key TEXT NOT NULL,
+                  route TEXT NOT NULL, provider_id TEXT NOT NULL, model_id TEXT NOT NULL, status TEXT NOT NULL,
+                  input_sha256 TEXT NOT NULL, input_snapshot TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                  attempt_count INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL, next_attempt_at TEXT, next_poll_at TEXT,
+                  cancel_requested INTEGER NOT NULL DEFAULT 0, lease_owner TEXT, lease_expires_at TEXT, provider_job_id TEXT,
+                  output TEXT, error TEXT, estimated_cost REAL, actual_cost REAL,
+                  UNIQUE(tenant_id, project_id, idempotency_key)
+                );
+                INSERT INTO jobs_new SELECT job_id,tenant_id,project_id,idempotency_key,route,provider_id,model_id,status,
+                  input_sha256,input_snapshot,created_at,updated_at,attempt_count,max_attempts,next_attempt_at,next_poll_at,
+                  cancel_requested,lease_owner,lease_expires_at,provider_job_id,output,error,estimated_cost,actual_cost FROM jobs;
+                DROP TABLE jobs;
+                ALTER TABLE jobs_new RENAME TO jobs;
+                """)
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_legacy_idempotency ON jobs(idempotency_key) WHERE tenant_id IS NULL OR project_id IS NULL")
             db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_tenant_project ON jobs(tenant_id, project_id, created_at)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_claim ON jobs(status, next_attempt_at, next_poll_at, created_at)")
+            db.execute("PRAGMA foreign_keys=ON")
+            if db.execute("PRAGMA foreign_key_check").fetchall():
+                raise RuntimeError("jobs table migration left foreign-key violations")
 
     def create_job(self, *, idempotency_key: str, route: str, provider_id: str, model_id: str,
                    input_snapshot: dict[str, Any], max_attempts: int = 3,
@@ -115,7 +145,7 @@ class JobStore:
         now = _now()
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
-            existing = db.execute("SELECT * FROM jobs WHERE idempotency_key=?", (idempotency_key,)).fetchone()
+            existing = db.execute("SELECT * FROM jobs WHERE tenant_id IS NULL AND project_id IS NULL AND idempotency_key=?", (idempotency_key,)).fetchone()
             if existing:
                 if (existing["input_sha256"] != digest or existing["route"] != route
                         or existing["provider_id"] != provider_id or existing["model_id"] != model_id):
@@ -188,7 +218,7 @@ class JobStore:
             if auth["estimated_cost"] != estimated_cost:
                 db.rollback()
                 raise JobConflictError("authorization receipt cost estimate mismatch")
-            existing = db.execute("SELECT * FROM jobs WHERE idempotency_key=?", (idempotency_key,)).fetchone()
+            existing = db.execute("SELECT * FROM jobs WHERE tenant_id IS ? AND project_id IS ? AND idempotency_key=?", (tenant_id, project_id, idempotency_key)).fetchone()
             if auth["consumed_at"] is not None:
                 if (existing is not None and auth["consumed_job_id"] == existing["job_id"]
                     and existing["input_sha256"] == digest and existing["route"] == route
