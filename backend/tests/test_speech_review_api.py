@@ -185,9 +185,10 @@ def test_lipsync_import_rejects_client_take_hash_mismatch(tmp_path):
         "/api/v1/celstudio/series/project-1/dialogue-lines",
         json={"line": make_line().model_dump(mode="json")},
     )
+    uploaded = upload_take_media(client, make_take())
     client.post(
         "/api/v1/celstudio/series/project-1/speech-takes",
-        json={"take": make_take().model_dump(mode="json")},
+        json={"take": uploaded.model_dump(mode="json")},
     )
     client.post(
         "/api/v1/celstudio/series/project-1/speech-takes/take-1/review",
