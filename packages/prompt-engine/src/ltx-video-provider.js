@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { PromptEngineError } from "./errors.js";
+import { InMemoryLtxJobStore } from "./ltx-job-store.js";
 
 const fail = (code, message, details = {}) => { throw new PromptEngineError(code, message, details); };
 const retryableStatus = status => status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
@@ -63,6 +64,7 @@ export class LtxVideoProvider {
   #apiKey;
   #fetch;
   #outputStore;
+  #jobStore;
   #mediaResolver;
   #mediaUploader;
   #model;
@@ -77,7 +79,7 @@ export class LtxVideoProvider {
   #baseUrl;
 
   constructor({
-    apiKey, fetchImpl = globalThis.fetch, outputStore,
+    apiKey, fetchImpl = globalThis.fetch, outputStore, jobStore = new InMemoryLtxJobStore(),
     mediaResolver, mediaUploader,
     model = "ltx-2-5-fast", resolution = "1280x720", fps = 24,
     durationSeconds = 8, generateAudio = true,
@@ -88,6 +90,7 @@ export class LtxVideoProvider {
     if (typeof apiKey !== "string" || !apiKey.trim()) fail("LTX_API_KEY_REQUIRED", "LTX API key must be injected at runtime.");
     if (typeof fetchImpl !== "function") fail("LTX_FETCH_REQUIRED", "A fetch implementation is required.");
     if (!outputStore || typeof outputStore.putFromUrl !== "function") fail("LTX_OUTPUT_STORE_REQUIRED", "A durable outputStore.putFromUrl() adapter is required.");
+    if (!jobStore || typeof jobStore.get !== "function" || typeof jobStore.put !== "function") fail("LTX_JOB_STORE_REQUIRED", "jobStore must implement async get() and put().");
     if (!["ltx-2-5-fast", "ltx-2-5-pro"].includes(model)) fail("LTX_MODEL_UNSUPPORTED", "This adapter currently supports documented LTX-2.5 Fast and Pro models only.", { model });
     const resolutions = ["1280x720", "720x1280", "720x720", "1080x720", "720x1080", "1920x1080", "1080x1920", "1080x1080", "1620x1080", "1080x1620", "2560x1440", "1440x2560", "1440x1440", "2160x1440", "1440x2160", "3840x2160", "2160x3840", "2160x2160", "3240x2160", "2160x3240"];
     if (!resolutions.includes(resolution)) fail("LTX_RESOLUTION_UNSUPPORTED", "Resolution is not in the documented LTX-2.5 support matrix.", { resolution });
@@ -104,6 +107,7 @@ export class LtxVideoProvider {
     if (mediaResolver != null && typeof mediaResolver !== "function") fail("LTX_MEDIA_RESOLVER_INVALID", "mediaResolver must be a function.");
     if (mediaResolver && (!mediaUploader || typeof mediaUploader.upload !== "function")) fail("LTX_MEDIA_UPLOADER_REQUIRED", "mediaUploader.upload() is required when mediaResolver is configured.");
     this.#outputStore = outputStore;
+    this.#jobStore = jobStore;
     this.#mediaResolver = mediaResolver;
     this.#mediaUploader = mediaUploader;
     this.#model = model;
@@ -150,13 +154,29 @@ export class LtxVideoProvider {
     const fallbackIdentity = String(task.task_id ?? "ltx");
     const key = suppliedKey ?? ("cs-" + createHash("sha256").update(fallbackIdentity).digest("hex"));
     throwIfAborted(signal);
-    const submitted = await this.#request("/v2/" + endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Idempotency-Key": key },
-      body: JSON.stringify(request), signal
-    });
-    if (typeof submitted.id !== "string" || !submitted.id) {
-      fail("LTX_INVALID_SUBMIT_RESPONSE", "LTX submit response did not contain a job id.");
+    const requestFingerprint = createHash("sha256").update(JSON.stringify({ endpoint, request })).digest("hex");
+    const taskKey = "ltx:" + createHash("sha256").update(String(task.task_id ?? key)).digest("hex");
+    let jobRecord = await this.#jobStore.get(taskKey);
+    let providerJobId;
+    if (jobRecord) {
+      if (jobRecord.request_fingerprint !== requestFingerprint || jobRecord.endpoint !== endpoint) {
+        fail("LTX_JOB_REQUEST_CONFLICT", "Persisted LTX job belongs to different immutable generation input.", { task_id: task.task_id });
+      }
+      providerJobId = jobRecord.provider_job_id;
+    } else {
+      const submitted = await this.#request("/v2/" + endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+        body: JSON.stringify(request), signal
+      });
+      if (typeof submitted.id !== "string" || !submitted.id) {
+        fail("LTX_INVALID_SUBMIT_RESPONSE", "LTX submit response did not contain a job id.");
+      }
+      jobRecord = await this.#jobStore.put({
+        key: taskKey, task_id: task.task_id, provider_job_id: submitted.id,
+        endpoint, request_fingerprint: requestFingerprint, submitted_at: new Date().toISOString()
+      });
+      providerJobId = jobRecord.provider_job_id;
     }
     const deadline = Date.now() + this.#timeoutMs;
     let status;
@@ -165,7 +185,7 @@ export class LtxVideoProvider {
       let pollAttempt = 0;
       while (true) {
         try {
-          status = await this.#request("/v2/" + endpoint + "/" + encodeURIComponent(submitted.id), { method: "GET", signal });
+          status = await this.#request("/v2/" + endpoint + "/" + encodeURIComponent(providerJobId), { method: "GET", signal });
           break;
         } catch (error) {
           if (error?.retryable !== true || pollAttempt >= this.#pollRetryAttempts || Date.now() >= deadline) throw error;
@@ -177,10 +197,10 @@ export class LtxVideoProvider {
       if (status.status === "completed") break;
       if (status.status === "failed") {
         const detail = status.error ?? {};
-        throw providerError(detail.type ?? "LTX_JOB_FAILED", detail.message ?? "LTX generation job failed.", false, { provider_job_id: submitted.id });
+        throw providerError(detail.type ?? "LTX_JOB_FAILED", detail.message ?? "LTX generation job failed.", false, { provider_job_id: providerJobId });
       }
       if (!["pending", "processing"].includes(status.status)) {
-        fail("LTX_UNKNOWN_JOB_STATUS", "LTX returned an unknown job status.", { status: status.status, provider_job_id: submitted.id });
+        fail("LTX_UNKNOWN_JOB_STATUS", "LTX returned an unknown job status.", { status: status.status, provider_job_id: providerJobId });
       }
     }
     if (status?.status !== "completed") {
@@ -195,7 +215,7 @@ export class LtxVideoProvider {
       url: videoUrl,
       filename: task.task_id + ".mp4",
       contentType: "video/mp4",
-      metadata: { provider: "ltx", provider_job_id: submitted.id, model: this.#model, shot_id: payload.shot_id },
+      metadata: { provider: "ltx", provider_job_id: providerJobId, model: this.#model, shot_id: payload.shot_id },
       signal
     });
     throwIfAborted(signal);
