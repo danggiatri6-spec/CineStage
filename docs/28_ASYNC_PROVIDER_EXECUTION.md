@@ -79,3 +79,12 @@ Local cancellation and remote cancellation are different facts. A local abort si
 ## Current implementation boundary
 
 The current `GenerationWorkerRuntime` and `LtxVideoProvider.generate()` still use the single-call submit/poll/download path. The LTX provider can resume a persisted provider job when a durable job store is explicitly injected, but its default is in-memory and the polling loop still holds the worker lease. `JsonFileLtxJobStore` is single-process JSON persistence, not a transactional multi-worker queue. The current `InMemoryWorkerLeaseStore` is test-only and is not restart durable. Separate submit/poll/download scheduling, SQLite worker leases, and cloud transactional storage remain unimplemented. Do not describe long-running provider jobs as production-recoverable yet.
+
+
+## Result persistence binding hardening
+
+Before downloading a completed provider URL, the LTX adapter now re-reads the durable task-scoped provider-job record and verifies all three bindings: the exact provider job ID, the immutable compiled payload fingerprint, and the expected text-to-video/image-to-video endpoint. A caller cannot pass an arbitrary provider job ID and attach its output URL to another CineStage task. The guard runs before the output store is invoked.
+
+The staged lifecycle test now performs a real submit stage before polling, matching the production contract. A regression test asserts that an unbound provider job is rejected without downloading any bytes.
+
+This does not yet solve the larger scheduling boundary: GenerationWorkerRuntime still invokes the compatibility generate() method for LTX, so the staged methods are not yet wired to short-lived queue leases and durable delayed poll tasks. Cloud deployment still needs a transactional shared job/queue store and scheduler.
