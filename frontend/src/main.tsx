@@ -1359,7 +1359,7 @@ function App() {
                     </select></label>
                     <div className="first-frame-load">
                       <label>擷取時間（秒）<input type="number" min="0" step="0.1" value={keyframeTimestamp} onChange={(e) => setKeyframeTimestamp(e.target.value)} /></label>
-                      <label>參考圖用途<select value={keyframeRole} onChange={(e) => setKeyframeRole(e.target.value)}><option value="identity">身份</option><option value="front">正面</option><option value="side">側面</option><option value="expression">表情</option><option value="wardrobe">服裝</option><option value="pose">姿勢</option><option value="environment">場景</option><option value="prop">道具</option></select></label>
+                      <label>參考圖用途<select value={keyframeRole} onChange={(e) => setKeyframeRole(e.target.value)}><option value="identity">身份</option><option value="front">正面</option><option value="profile">側面</option><option value="expression">表情</option><option value="wardrobe">服裝</option><option value="environment">場景</option><option value="prop">道具</option><option value="style">風格</option><option value="detail">細節</option></select></label>
                       <label>視角標籤<input value={keyframeView} onChange={(e) => setKeyframeView(e.target.value)} placeholder="例如：近景、側面、夜景" /></label>
                     </div>
                     <button className="primary-button" onClick={() => void importGeneratedVideoKeyframe()} disabled={keyframeBusy || !keyframeAssetVersion || !assetBible}>{keyframeBusy ? "擷取並匯入中…" : "擷取並加入 Asset Bible（待審核）"}</button>
