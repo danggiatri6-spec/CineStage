@@ -1,0 +1,29 @@
+name: Continuity Review Gate
+
+on:
+  push:
+    branches:
+      - work/continuity-review-gate
+  pull_request:
+    paths:
+      - "backend/src/cinestage/execution/scene_review.py"
+      - "backend/tests/test_scene_review.py"
+      - ".github/workflows/continuity-review-gate.yml"
+
+jobs:
+  continuity-review-gate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - name: Install package and test dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Run continuity review gate tests
+        run: python -m pytest tests/test_scene_review.py
