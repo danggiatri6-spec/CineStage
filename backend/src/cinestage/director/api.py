@@ -7,7 +7,7 @@ import uuid
 from typing import Callable, Mapping
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .compiler_models import AssetSnapshot, CompilationRequest, DirectorExecutionPlan, ProviderCapabilities
 from .models import DirectorIntent
@@ -35,6 +35,13 @@ def require_director_compile_principal(
     return principal
 
 
+
+class FirstFrameVideoAuthorizationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    execution_plan: dict
+    revision_id: str = Field(min_length=1)
+    ttl_seconds: int = Field(default=300, ge=1, le=900)
+    asset_manifest_revision: int | None = Field(default=None, ge=1)
 
 class CompileDirectorRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -189,7 +196,7 @@ def configure_ltx_provider(
         raise ValueError("LTX capability declaration must include video mode")
     approval_store = getattr(app.state, "first_frame_approval_store", None)
     provider.first_frame_approval_verifier = (
-        approval_store.verify_descriptor if approval_store is not None else None
+        approval_store.verify_approved_reference if approval_store is not None else None
     )
     configure_generation_provider(app, provider, capabilities)
 
@@ -297,6 +304,63 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=409, detail="first-frame review is no longer approvable") from exc
         return descriptor
+
+    @app.post("/api/v1/first-frames/reviews/{review_id}/video-authorization")
+    def authorize_first_frame_video(
+        review_id: str,
+        payload: FirstFrameVideoAuthorizationRequest,
+        request,
+        principal: ExecutionPrincipal = Depends(require_execution_principal),
+    ):
+        if "first_frame:use" not in principal.scopes or "execution:create" not in principal.scopes:
+            raise HTTPException(status_code=403, detail="first_frame:use and execution:create scopes are required")
+        store = app.state.first_frame_approval_store
+        service = getattr(app.state, "execution_service", None)
+        revisions = getattr(app.state, "revision_store", None)
+        if store is None or service is None or revisions is None:
+            raise HTTPException(status_code=503, detail="approval and execution services are not configured")
+        approved = store.get_approved_reference(
+            tenant_id=principal.tenant_id, project_id=principal.project_id, review_id=review_id,
+        )
+        if approved is None:
+            raise HTTPException(status_code=404, detail="approved first-frame review not found")
+        bound = dict(payload.execution_plan)
+        director_plan = bound.get("plan") or {}
+        if director_plan.get("shot_id") != approved["shot_id"]:
+            raise HTTPException(status_code=409, detail="approved first frame belongs to a different Director shot")
+        if payload.asset_manifest_revision is not None:
+            from cinestage.execution.http_api import _bind_asset_manifest
+            bound = _bind_asset_manifest(request, bound, principal, payload.asset_manifest_revision)
+        routes = bound.get("routes") or []
+        video_index = next((i for i, item in enumerate(routes) if isinstance(item, dict) and item.get("route") == "video"), None)
+        if video_index is None:
+            raise HTTPException(status_code=422, detail="execution plan has no video route")
+        selected = dict(routes[video_index])
+        package = selected.get("prompt_package")
+        if not isinstance(package, dict) or not selected.get("enabled"):
+            raise HTTPException(status_code=422, detail="execution plan has no enabled video prompt package")
+        if package.get("provider_id") != "ltx" or not str(package.get("model_id", "")).startswith("ltx-2-5-"):
+            raise HTTPException(status_code=422, detail="approved first-frame submission requires a registered LTX model")
+        if package.get("approved_first_frame") is not None:
+            raise HTTPException(status_code=422, detail="client-supplied approved_first_frame is forbidden")
+        package = dict(package)
+        package["approved_first_frame"] = approved
+        selected["prompt_package"] = package
+        routes[video_index] = selected
+        bound["routes"] = routes
+        try:
+            authorization = service.issue_authorization(
+                bound, revision_store=revisions, revision_id=payload.revision_id,
+                route="video", ttl_seconds=payload.ttl_seconds, principal=principal,
+            )
+        except Exception as exc:
+            from cinestage.execution.service import AuthorizationError, ExecutionRejectedError
+            if isinstance(exc, AuthorizationError):
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
+            if isinstance(exc, ExecutionRejectedError):
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise
+        return {"execution_plan": bound, **authorization}
 
     @app.post("/api/v1/director/compile", response_model=DirectorExecutionPlan)
     def compile_endpoint(payload: CompileDirectorRequest, principal: ExecutionPrincipal = Depends(require_director_compile_principal)) -> DirectorExecutionPlan:
