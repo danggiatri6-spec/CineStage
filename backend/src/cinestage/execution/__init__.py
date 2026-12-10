@@ -11,13 +11,13 @@ from .leases import LeaseHeartbeat
 from .worker import ExecutionBackend, ExecutionWorker, LocalExecutionBackend
 from .principal import ExecutionPrincipal, ExecutionAuthenticator, require_execution_principal, require_execution_scope
 from .oidc import OIDCConfig, OIDCJWTAuthenticator, OIDCConfigurationError
-from .scorpio_ai import (
+from .scene_detection import SceneFrame, SceneDetectionResult, detect_scenes_and_contact_sheet\nfrom .scene_review import ContinuityFinding, ContinuityReview, RemoteVLMClient, review_contact_sheet\nfrom .scorpio_ai import (
     ScorpioAIConfig, ScorpioAIProvider, ScorpioAIConfigurationError,
     ScorpioAIIntegrationPending,
 )
 
 __all__ = [
-    "ExecutionJob", "JobAttempt", "JobAttemptStatus", "JobStatus", "JobStore", "JobConflictError",
+    "SceneFrame", "SceneDetectionResult", "detect_scenes_and_contact_sheet", "ContinuityFinding", "ContinuityReview", "RemoteVLMClient", "review_contact_sheet", "ExecutionJob", "JobAttempt", "JobAttemptStatus", "JobStatus", "JobStore", "JobConflictError",
     "JobNotFoundError", "GenerationProvider", "ProviderSubmission", "ProviderStatus",
     "MockGenerationProvider", "ComfyUIProvider", "UrllibComfyUIClient", "LtxVideoProvider", "UrllibLtxClient", "LocalGeneratedVideoStore", "LtxOutputPersister", "WorkflowTemplate", "WorkflowPort", "WorkflowDependency", "import_comfyui_workflow", "ExecutionService", "ExecutionBackend", "ExecutionWorker", "LocalExecutionBackend", "AuthorizationError", "LeaseHeartbeat",
     "ExecutionRejectedError", "ExecutionPrincipal", "ExecutionAuthenticator", "require_execution_principal", "require_execution_scope", "ScorpioAIConfig", "ScorpioAIProvider",
