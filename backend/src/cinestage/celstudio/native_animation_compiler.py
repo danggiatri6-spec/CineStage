@@ -67,6 +67,64 @@ class NativeAnimationCompiler:
         if shot is None:
             raise RuntimeError("CelStudio bridge did not emit the requested shot")
 
+        # Add time-coded gaze changes after the initial pose. CelStudio's native
+        # look_at action is reused; no new animation verb or guessed target is added.
+        actor_specs = {
+            actor.get("id"): actor.get("start", {})
+            for actor in shot.get("actors", [])
+            if isinstance(actor, dict) and isinstance(actor.get("id"), str)
+        }
+        for performance_index, performance in enumerate(plan.performances):
+            actor_id = performance.get("actor_id")
+            if actor_id not in actor_specs:
+                continue
+            source = actor_specs[actor_id]
+            for event_index, event in enumerate(performance.get("gaze_events", [])):
+                path = f"performances[{performance_index}].gaze_events[{event_index}]"
+                interval = event.get("interval") or {}
+                start = interval.get("start")
+                end = interval.get("end")
+                target = event.get("target")
+                target_actor = (target or {}).get("entity", {}).get("entity_id")
+                if (not isinstance(start, (int, float)) or isinstance(start, bool)
+                        or not isinstance(end, (int, float)) or isinstance(end, bool)
+                        or start < 0 or end <= start or end > plan.duration_seconds):
+                    findings.append({
+                        "code": "celstudio.gaze_event_time_invalid",
+                        "severity": "requires_director_review",
+                        "path": path,
+                        "message": "Gaze event requires a positive interval inside the shot.",
+                    })
+                    continue
+                if target_actor not in actor_specs:
+                    findings.append({
+                        "code": "celstudio.gaze_event_target_unresolved",
+                        "severity": "requires_director_review",
+                        "path": path,
+                        "message": "Timed gaze currently requires an explicitly blocked actor target.",
+                    })
+                    continue
+                target_spec = actor_specs[target_actor]
+                transition = event.get("transition_seconds")
+                duration = transition if isinstance(transition, (int, float)) and not isinstance(transition, bool) else end - start
+                if duration <= 0 or start + duration > plan.duration_seconds + 1e-6:
+                    findings.append({
+                        "code": "celstudio.gaze_event_transition_invalid",
+                        "severity": "requires_director_review",
+                        "path": path,
+                        "message": "Gaze transition must be positive and remain inside the shot.",
+                    })
+                    continue
+                shot["actions"].append({
+                    "on": actor_id,
+                    "do": "look_at",
+                    "t": float(start),
+                    "target": [target_spec["x"], target_spec["y"]],
+                    "x": source["x"],
+                    "facing": source.get("facing", 1.0),
+                    "dur": float(duration),
+                })
+
         # When the pinned runtime is available, verify generated verbs against its
         # authoritative catalogue and validate the complete proposed Script.
         validated = False
