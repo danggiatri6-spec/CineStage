@@ -1,0 +1,65 @@
+# LTX-2.5 Direct API Provider
+
+## Status and boundary
+
+`LtxVideoProvider` implements the existing Python `GenerationProvider` protocol. It does not create a second queue, worker, retry scheduler, or job database. `ExecutionService` remains the sole owner of durable task state, provider job ID persistence, poll scheduling, leases, retry decisions, authorization, and immutable input snapshots.
+
+The adapter uses the LTX V2 asynchronous API. The endpoint paths, bearer authentication, request fields, response lifecycle, and supported model identifiers were checked against the official API reference on 2026-12-10:
+- Text-to-video: https://docs.ltx.io/api-documentation/api-reference/async-video-generation/submit-text-to-video/
+- Image-to-video: https://docs.ltx.io/api-documentation/api-reference/async-video-generation/submit-image-to-video/
+- LTX-2.5 support matrix: https://docs.ltx.io/models/ltx-2-5
+- V1-to-V2 migration and polling: https://docs.ltx.io/migrate-v1-to-v2/
+
+## Configuration
+
+Construct the adapter during trusted server bootstrap; inject the API key through the deployment secret manager, never through a client request:
+
+```python
+client = UrllibLtxClient(api_key=settings.ltx_api_key)
+provider = LtxVideoProvider(
+    model_id="ltx-2-5-fast",
+    client=client,
+    output_persister=durable_media_output_persister,
+    resolution="1280x720",
+    fps=24,
+    duration_seconds=8,
+    generate_audio=True,
+)
+configure_generation_provider(app, provider, ltx_capabilities)
+```
+
+The `output_persister` must securely fetch the temporary HTTPS `video_url`, validate content, persist the bytes to the configured media store, register the generated asset, and return a durable `{"asset_uri":"..." }` descriptor. A temporary provider URL is never returned as a completed CineStage asset.
+
+## Prompt and reference contract
+
+The adapter accepts a compiled package with a non-empty `positive_prompt` and optional approved references in `asset_bindings[*].reference_images` or `task_parameters.reference_images`. Reference IDs are resolved by the existing ExecutionService into `resolved_media`; the adapter selects the first reference and passes its signed HTTPS URI as `image_uri`. No arbitrary client-supplied URI is accepted as an asset reference.
+
+The initial adapter deliberately supports one first-frame image reference only. It does not claim multi-reference, last-frame, audio-to-video, retake, extend, or cancellation support. The prompt must not exceed the documented 5,000-character limit.
+
+## Durable provider-job identity
+
+LTX has separate polling paths for text-to-video and image-to-video. The adapter stores the endpoint discriminator in the provider job ID returned to ExecutionService (`text-to-video:<upstream-id>` or `image-to-video:<upstream-id>`). ExecutionService persists that opaque string in its existing job/attempt records; polling therefore survives process restarts without an in-memory LTX job store.
+
+The vendor Idempotency-Key is passed through from CineStage's immutable job idempotency key. LTX documents this as a deduplication mechanism. CineStage still persists the returned provider job ID before the next poll.
+
+## Model constraints
+
+The constructor validates the LTX-2.5 Fast/Pro model identifiers, supported output resolutions, FPS, and duration combinations from the published support matrix. Fast supports longer durations at 720p/1080p for 24/25 FPS; high-resolution and 48/50 FPS jobs are limited to 6/8/10 seconds. Pro is limited to 6/8/10 seconds.
+
+## Known limitations
+
+- The current adapter supports only the `video` route.
+- One image reference is supported; multiple references are not silently collapsed into a multi-image API request.
+- Cancellation fails closed until LTX documents and we implement a verified job-scoped cancellation endpoint.
+- The adapter persists output synchronously inside the poll call after completion. If media persistence fails, ExecutionService schedules another poll; the persister must therefore be idempotent by provider/job ID to avoid duplicate assets.
+- The output persister is a deployment integration point and must be wired to the real Asset/Media store before production use.
+- Mock tests do not prove account-level API access, billing, or real model generation.
+
+## Verification checklist
+
+1. Register `provider_id="ltx"` and exact `model_id` capabilities in the authoritative `ProviderRegistry`.
+2. Configure the LTX API key only in the backend worker environment.
+3. Wire an idempotent output persister to the media store and asset repository.
+4. Run `pytest backend/tests/test_ltx_provider.py backend/tests/test_execution_*.py`.
+5. Run a controlled low-resolution real API smoke test with explicit user authorization and a bounded spend limit.
+6. Verify the final media asset is durable, retrievable, and associated with the originating shot/job.
