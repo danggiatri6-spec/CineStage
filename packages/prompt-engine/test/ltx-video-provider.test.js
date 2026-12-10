@@ -270,3 +270,17 @@ test("LTX staged poll and result persistence are independently callable", async 
   assert.equal(output.media_uri, "s3://cinestage/staged.mp4");
   assert.equal(stored.length, 1);
 });
+
+
+test("LTX staged polling rejects a provider job not bound to the supplied task", async () => {
+  let requests = 0;
+  const provider = new LtxVideoProvider({
+    apiKey: "test-key",
+    outputStore: { putFromUrl: async () => ({ uri: "unused" }) },
+    fetchImpl: async () => { requests += 1; return response({ status: "processing" }); }
+  });
+  await assert.rejects(provider.poll({ task: task(), providerJobId: "foreign-job" }), {
+    code: "LTX_PROVIDER_JOB_NOT_BOUND"
+  });
+  assert.equal(requests, 0);
+});
