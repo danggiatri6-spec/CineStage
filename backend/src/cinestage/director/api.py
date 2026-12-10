@@ -14,6 +14,7 @@ from cinestage.celstudio.http_api import router as celstudio_router, series_rout
 from cinestage.assets.http_api import router as assets_router
 from cinestage.assets.media import AssetMediaStore
 from cinestage.assets.repository import AssetBibleRepository
+from cinestage.scenes.http_api import router as scenes_router
 from cinestage.celstudio.manifest_repository import CelStudioAssetManifestRepository
 from cinestage.execution.providers import ProviderRegistry
 
@@ -111,12 +112,21 @@ def configure_generation_providers(app: FastAPI, registry: ProviderRegistry) -> 
     if execution_service is not None:
         execution_service.providers = registry
 
+def configure_scene_services(app: FastAPI, *, repository) -> None:
+    """Install the tenant/project-scoped scene registry and share it with execution."""
+    app.state.scene_repository = repository
+    execution_service = getattr(app.state, "execution_service", None)
+    if execution_service is not None:
+        execution_service.scene_repository = repository
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="CineStage Director Core API", version="0.3.0")
     app.state.celstudio_projects = {}
     app.state.celstudio_series = {}
     app.state.celstudio_adapter = None
     app.state.asset_bible_repository = None
+    app.state.scene_repository = None
     app.state.celstudio_asset_manifest_repository = None
     app.state.asset_media_service = None
     app.state.provider_media_resolver = None
@@ -144,6 +154,7 @@ def create_app() -> FastAPI:
     app.include_router(celstudio_router)
     app.include_router(celstudio_series_router)
     app.include_router(assets_router)
+    app.include_router(scenes_router)
     return app
 
 
