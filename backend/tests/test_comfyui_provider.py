@@ -193,3 +193,48 @@ def test_poll_does_not_persist_partial_outputs_before_completed_status():
     result = provider.poll("p-partial")
     assert result.state == "running"
     assert persisted == []
+
+
+def test_submit_accepts_approved_text_to_image_workflow_on_image_route():
+    client = FakeComfyClient()
+    client.responses[("POST", "/prompt")] = {"prompt_id": "image-prompt-1"}
+    graph = {
+        "1": {"class_type": "EmptyLatentImage", "inputs": {"width": 1024, "height": 1024}},
+        "2": {"class_type": "KSampler", "inputs": {"positive": "placeholder"}},
+        "3": {"class_type": "SaveImage", "inputs": {"images": ["2", 0]}},
+    }
+    template = import_comfyui_workflow(
+        __import__("json").dumps(graph), workflow_id="first-frame", name="First Frame",
+        task="text_to_image",
+        known_node_classes=frozenset({"EmptyLatentImage", "KSampler", "SaveImage"}),
+        inputs=(WorkflowPort(name="positive_prompt", data_type="text", required=True),),
+        input_bindings={"positive_prompt": "2.positive"},
+    )
+    provider = ComfyUIProvider(
+        model_id="image-model", workflows={"first-frame": template}, client=client,
+        output_persister=lambda result: {"asset_uri": "asset://sha256/" + "a" * 64, "sha256": "a" * 64},
+        known_node_classes=frozenset({"EmptyLatentImage", "KSampler", "SaveImage"}),
+    )
+    submitted = provider.submit(
+        route="image",
+        prompt_package={"comfyui_workflow": {
+            "workflow_id": "first-frame", "version": 1,
+            "bindings": {"positive_prompt": "A consistent cinematic first frame"},
+        }},
+        idempotency_key="first-frame-shot-01",
+    )
+    assert submitted.provider_job_id == "image-prompt-1"
+    assert client.calls[0][2]["prompt"]["2"]["inputs"]["positive"] == "A consistent cinematic first frame"
+
+
+def test_image_route_rejects_video_workflow():
+    provider = make_provider()
+    with pytest.raises(ProviderConfigurationError, match="incompatible with image route"):
+        provider.submit(
+            route="image",
+            prompt_package={"comfyui_workflow": {
+                "workflow_id": "ltx-i2v", "version": 1,
+                "bindings": {"reference_image": "x", "positive_prompt": "y"},
+            }},
+            idempotency_key="wrong-route",
+        )
