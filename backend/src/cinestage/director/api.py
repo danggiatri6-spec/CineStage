@@ -326,6 +326,10 @@ def create_app() -> FastAPI:
         director_plan = bound.get("plan") or {}
         if director_plan.get("shot_id") != approved["shot_id"]:
             raise HTTPException(status_code=409, detail="approved first frame belongs to a different Director shot")
+        service = getattr(app.state, "execution_service", None)
+        revisions = getattr(app.state, "revision_store", None)
+        if service is None or revisions is None:
+            raise HTTPException(status_code=503, detail="execution services are not configured")
         try:
             trusted_revision = revisions.get_revision(payload.revision_id)
         except KeyError as exc:
@@ -334,10 +338,6 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=409, detail="Director revision is not approved or its integrity check failed")
         if trusted_revision.content.get("shot_id") != approved["shot_id"]:
             raise HTTPException(status_code=409, detail="approved first frame does not belong to the trusted Director revision shot")
-        service = getattr(app.state, "execution_service", None)
-        revisions = getattr(app.state, "revision_store", None)
-        if service is None or revisions is None:
-            raise HTTPException(status_code=503, detail="execution services are not configured")
         if payload.asset_manifest_revision is not None:
             from cinestage.execution.http_api import _bind_asset_manifest
             bound = _bind_asset_manifest(request, bound, principal, payload.asset_manifest_revision)
