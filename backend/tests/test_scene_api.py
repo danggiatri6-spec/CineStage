@@ -41,3 +41,11 @@ def test_scene_master_reference_upload_and_human_approval(tmp_path):
     assert package["scene"]["reference_status"] == "approved"
     assert package["scene"]["active_version_id"] == "scene-new-v1"
     assert package["versions"][0]["approval"] == "approved"
+
+    version = client.post("/api/v1/scenes/scene-new/versions", json={
+        "expected_revision": 3, "change_reason": "night exterior",
+        "state": {"time_of_day": "night", "weather": "rain"},
+    })
+    assert version.status_code == 201, version.text
+    assert version.json()["version"]["state"] == {"time_of_day": "night", "weather": "rain"}
+    assert version.json()["version"]["approval"] == "draft"
