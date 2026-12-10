@@ -1228,7 +1228,15 @@ function App() {
                   {firstFrameBusy ? "處理中…" : firstFrameJob ? "任務已提交" : "提交 LTX 影片生成任務"}
                 </button>
                 {firstFrameJob && <>
-                  <div className="first-frame-meta"><span>JOB <strong>{String(firstFrameJob.job_id ?? "—")}</strong></span><span>STATUS <strong>{String(firstFrameJob.status ?? "—")}</strong></span></div>
+                  <div className="first-frame-meta">
+                    <span>JOB <strong>{String(firstFrameJob.job_id ?? "—")}</strong></span>
+                    <span>STATUS <strong>{String(firstFrameJob.status ?? "—")}</strong></span>
+                    <span>PROVIDER <strong>{String(firstFrameJob.provider_id ?? "—")}</strong></span>
+                    <span>MODEL <strong>{String(firstFrameJob.model_id ?? "—")}</strong></span>
+                    <span>ATTEMPTS <strong>{String(firstFrameJob.attempt_count ?? 0)}</strong></span>
+                  </div>
+                  {typeof firstFrameJob.error === "string" && firstFrameJob.error && <p className="first-frame-job-error">{firstFrameJob.error}</p>}
+                  {firstFrameJob.output && <pre className="first-frame-result">{JSON.stringify(firstFrameJob.output, null, 2)}</pre>}
                   <button className="small-button" onClick={() => void refreshFirstFrameVideoJob()} disabled={firstFrameBusy}>刷新任務狀態</button>
                 </>}
               </div>}
