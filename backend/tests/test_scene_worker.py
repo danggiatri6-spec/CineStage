@@ -82,3 +82,13 @@ def test_scene_review_worker_fails_oversized_video_without_vlm(tmp_path):
     assert "byte limits" in result["error"]
     assert repo.failed
     assert not repo.completed
+
+
+def test_scene_review_task_rejects_unscoped_or_invalid_snapshot():
+    import pytest
+
+    with pytest.raises(ValueError, match="lowercase SHA-256"):
+        SceneReviewTask(
+            task_id="t", tenant_id="tenant", project_id="project", video_path="/tmp/v.mp4",
+            shot_ids=("s1",), asset_snapshot_id="bible:r1", asset_snapshot_sha256="not-a-hash",
+        )
