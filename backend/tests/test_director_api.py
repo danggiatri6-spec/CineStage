@@ -404,7 +404,7 @@ def test_approved_first_frame_video_authorization_binds_server_record_to_directo
     app.state.execution_service = Service()
     class Revision:
         status = "approved"
-        content = {"shot_id": "shot-a"}
+        content = {"project_id": "project-a", "shot_id": "shot-a"}
     class RevisionStore:
         def get_revision(self, revision_id):
             return Revision()
