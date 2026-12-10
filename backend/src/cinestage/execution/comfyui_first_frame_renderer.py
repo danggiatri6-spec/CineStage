@@ -111,7 +111,7 @@ class ComfyUIFirstFrameRenderer:
             workflow_id=self.workflow.workflow_id, workflow_version=self.workflow.version,
             graph=graph,
             idempotency_key=f"first-frame:{request.project_id}:{request.episode_id}:{request.shot_id}:{fingerprint}",
-            expected_width=request.width, expected_height=request.height,
+            expected_width=request.width, expected_height=request.height,\n            source_reference_ids=tuple(item.reference_id for item in request.references),\n            source_reference_hashes=tuple(item.content_sha256 for item in request.references),
         )
         if not isinstance(result, dict):
             raise RuntimeError("ComfyUI executor must return a persisted artifact descriptor")
