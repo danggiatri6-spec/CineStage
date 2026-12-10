@@ -13,6 +13,7 @@ from .compiler_models import AssetSnapshot, CompilationRequest, DirectorExecutio
 from .models import DirectorIntent
 from .plan_compiler import DirectorPlanCompilationError, compile_director_plan
 from .validation import validate_director_intent
+from .revisions import RevisionStore
 from cinestage.execution.http_api import router as execution_router
 from cinestage.celstudio.http_api import router as celstudio_router, series_router as celstudio_series_router
 from cinestage.assets.http_api import router as assets_router
@@ -70,6 +71,13 @@ class CompileDirectorRequest(BaseModel):
     asset_snapshot: AssetSnapshot
     provider_capabilities: ProviderCapabilities
     compilation_request: CompilationRequest
+
+
+def configure_revision_store(app: FastAPI, store: RevisionStore) -> None:
+    """Install the durable tenant-scoped Director revision store."""
+    if not isinstance(store, RevisionStore):
+        raise TypeError("store must be a RevisionStore")
+    app.state.revision_store = store
 
 
 def configure_celstudio_projects(app: FastAPI, projects: Mapping[str, str | Path], adapter=None) -> None:
@@ -298,6 +306,7 @@ def create_app() -> FastAPI:
     app.state.first_frame_composer = None
     app.state.first_frame_reference_authorizer = None
     app.state.first_frame_reference_authorizer_is_default = False
+    app.state.revision_store = None
     app.state.execution_authenticator = None
     app.state.generation_provider_registry = ProviderRegistry()
 
