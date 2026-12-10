@@ -53,3 +53,27 @@ test("provider job identity is immutable and duplicate submit records are idempo
   assert.deepEqual(coordinator.recordSubmitted(input), first);
   assert.throws(() => coordinator.recordSubmitted({ ...input, providerJobId: "other" }), { code: "PROVIDER_JOB_CONFLICT" });
 });
+
+
+test("provider scheduler rejects task snapshot drift for an existing local job", () => {
+  const { coordinator } = setup();
+  const original = { jobId: "g6", taskId: "g6:attempt:1", provider: "ltx", providerJobId: "ltx-6", task: { shot_id: "s6", action: "turns left" } };
+  coordinator.recordSubmitted(original);
+  assert.throws(() => coordinator.recordSubmitted({ ...original, task: { shot_id: "s6", action: "turns right" } }), {
+    code: "PROVIDER_JOB_CONFLICT"
+  });
+});
+test("provider scheduler validates retry delay and rejects expired persistence leases", () => {
+  const { coordinator, advance } = setup();
+  coordinator.recordSubmitted({ jobId: "g7", taskId: "g7:attempt:1", provider: "ltx", providerJobId: "ltx-7", task: {} });
+  const poll = coordinator.claimDue({ workerId: "p" });
+  assert.throws(() => coordinator.failPhase({ jobId: "g7", workerId: "p", leaseToken: poll.lease.token, retryable: true, retryDelayMs: -1 }), {
+    code: "PROVIDER_RETRY_DELAY_INVALID"
+  });
+  coordinator.enqueuePersistence({ jobId: "g7", workerId: "p", leaseToken: poll.lease.token, result: { video_url: "https://signed.example/v.mp4" } });
+  const persist = coordinator.claimDue({ workerId: "r", phases: ["persist"] });
+  advance(101);
+  assert.throws(() => coordinator.completePersistence({ jobId: "g7", workerId: "r", leaseToken: persist.lease.token, output: { media_uri: "s3://x" } }), {
+    code: "PROVIDER_PHASE_LEASE_NOT_HELD"
+  });
+});
