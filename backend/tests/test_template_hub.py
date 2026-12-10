@@ -326,3 +326,36 @@ def test_compose_for_shot_reports_missing_required_template_roles(monkeypatch):
     assert plan["required_roles"] == ["continuity", "scene"]
     assert plan["missing_roles"] == ["continuity", "scene"]
     assert plan["selected_template_ids"] == []
+
+
+
+def test_compose_for_shot_with_assets_fails_closed_without_real_asset_bindings():
+    from cinestage.assets.bible import AssetBible
+
+    repository = TemplateRepository.from_directory(ROOT)
+    intent = StructuredShotIntent(
+        task="image_to_video",
+        input_mode="image",
+        duration_seconds=4,
+        source_shot_id="shot-asset-gated-01",
+        source_reference_ids=("keyframe-01",),
+        scene_context="approved kitchen interior",
+        subjects=("character A",),
+        action_beats=({
+            "start_seconds": 0,
+            "end_seconds": 2,
+            "subject": "character A",
+            "action": "turns toward the doorway",
+        },),
+        camera=CameraPlan(framing="medium close-up", movement="slow push in"),
+    )
+    plan = repository.compose_for_shot_with_assets(
+        intent,
+        bible=AssetBible(project_id="p1", bible_id="b1"),
+        media_uri_by_reference_id={},
+    )
+    assert plan["execution_performed"] is False
+    assert plan["review_required"] is True
+    assert plan["asset_binding"]["ready"] is False
+    assert plan["asset_binding"]["missing_inputs"]
+    assert plan["status"] == "needs_inputs"
