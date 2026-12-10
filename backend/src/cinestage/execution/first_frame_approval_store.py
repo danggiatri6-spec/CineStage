@@ -23,7 +23,8 @@ class FirstFrameApprovalStore:
         with closing(self._connect()) as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS first_frame_approvals (
-                    review_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    review_id TEXT NOT NULL,
                     project_id TEXT NOT NULL,
                     episode_id TEXT NOT NULL,
                     shot_id TEXT NOT NULL,
@@ -35,7 +36,8 @@ class FirstFrameApprovalStore:
                     reviewer_id TEXT NOT NULL,
                     approved_at TEXT NOT NULL,
                     source_reference_ids TEXT NOT NULL,
-                    source_reference_hashes TEXT NOT NULL
+                    source_reference_hashes TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, review_id)
                 )
             """)
 
@@ -44,8 +46,10 @@ class FirstFrameApprovalStore:
         db.row_factory = sqlite3.Row
         return db
 
-    def approve(self, review: FirstFrameReview, *, reviewer_id: str,
+    def approve(self, review: FirstFrameReview, *, tenant_id: str, reviewer_id: str,
                 approved_at: str) -> dict[str, Any]:
+        if not tenant_id or not tenant_id.strip():
+            raise ValueError("tenant_id is required")
         approved = MultiReferenceFirstFrameComposer.approve(
             review, reviewer_id=reviewer_id, approved_at=approved_at
         )
@@ -55,14 +59,15 @@ class FirstFrameApprovalStore:
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
-                "SELECT 1 FROM first_frame_approvals WHERE review_id=?", (review.review_id,)
+                "SELECT 1 FROM first_frame_approvals WHERE tenant_id=? AND review_id=?",
+                (tenant_id, review.review_id)
             ).fetchone()
             if existing:
                 raise ValueError("review already has an immutable approval record")
             db.execute("""
-                INSERT INTO first_frame_approvals VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO first_frame_approvals VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """, (
-                approved.review_id, approved.project_id, approved.episode_id,
+                tenant_id, approved.review_id, approved.project_id, approved.episode_id,
                 approved.shot_id, approved.artifact.content_sha256,
                 approved.artifact.uri, approved.artifact.mime_type,
                 descriptor["reference_id"], token_hash, approved.reviewer_id,
@@ -73,6 +78,7 @@ class FirstFrameApprovalStore:
             db.commit()
         descriptor.update({
             "approval_token": token,
+            "tenant_id": tenant_id,
             "project_id": approved.project_id,
             "episode_id": approved.episode_id,
             "shot_id": approved.shot_id,
@@ -88,12 +94,13 @@ class FirstFrameApprovalStore:
         token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         with closing(self._connect()) as db:
             row = db.execute(
-                "SELECT * FROM first_frame_approvals WHERE review_id=?",
-                (descriptor.get("review_id"),),
+                "SELECT * FROM first_frame_approvals WHERE tenant_id=? AND review_id=?",
+                (descriptor.get("tenant_id"), descriptor.get("review_id")),
             ).fetchone()
         if row is None or not secrets.compare_digest(row["approval_token_sha256"], token_hash):
             return False
         expected = {
+            "tenant_id": row["tenant_id"],
             "project_id": row["project_id"],
             "episode_id": row["episode_id"],
             "shot_id": row["shot_id"],
