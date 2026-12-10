@@ -19,6 +19,7 @@ class TemplateAssetInput:
     entity_id: str
     reference_id: str
     expected_kind: AssetKind
+    allow_multiple: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,13 +67,17 @@ def bind_template_inputs(
     if not isinstance(media_uri_by_reference_id, Mapping):
         raise TypeError("media_uri_by_reference_id must be a mapping")
 
-    bindings_by_name: dict[str, TemplateAssetInput] = {}
+    bindings_by_name: dict[str, list[TemplateAssetInput]] = {}
     for binding in asset_bindings:
-        if binding.input_name in bindings_by_name:
-            raise ValueError(f"duplicate asset binding for input {binding.input_name!r}")
         if binding.input_name not in required:
             raise ValueError(f"asset binding references undeclared input {binding.input_name!r}")
-        bindings_by_name[binding.input_name] = binding
+        bindings_by_name.setdefault(binding.input_name, []).append(binding)
+    for input_name, values in bindings_by_name.items():
+        if len(values) > 1 and not all(item.allow_multiple for item in values):
+            raise ValueError(f"input {input_name!r} does not permit multiple asset references")
+        identities = [(item.entity_id, item.reference_id) for item in values]
+        if len(identities) != len(set(identities)):
+            raise ValueError(f"input {input_name!r} repeats the same asset reference")
 
     decisions = dict(creator_decisions or {})
     if set(decisions) - set(required):
@@ -84,12 +89,11 @@ def bind_template_inputs(
     resolved: list[BoundTemplateAsset] = []
     available: list[str] = []
     missing: list[str] = []
-    used_asset_ids: set[str] = set()
-    used_reference_ids: set[str] = set()
+    used_bindings: set[tuple[str, str, str]] = set()
 
     for input_name in required:
-        binding = bindings_by_name.get(input_name)
-        if binding is None:
+        input_bindings = bindings_by_name.get(input_name, [])
+        if not input_bindings:
             decision = decisions.get(input_name)
             if isinstance(decision, str) and decision.strip():
                 available.append(input_name)
@@ -97,25 +101,26 @@ def bind_template_inputs(
                 missing.append(input_name)
             continue
 
-        asset = assets_by_entity.get(binding.entity_id)
-        if asset is None:
-            raise ValueError(f"asset entity {binding.entity_id!r} does not exist in Asset Bible")
-        if asset.kind != binding.expected_kind:
-            raise ValueError(f"asset {binding.entity_id!r} has kind {asset.kind.value}, not {binding.expected_kind.value}")
-        version = asset.active_version
-        if version is None or not version.approved:
-            raise ValueError(f"asset {binding.entity_id!r} has no approved active version")
-        if asset.locks.continuity and not version.locked:
-            raise ValueError(f"asset {binding.entity_id!r} is continuity-locked but active version is not locked")
-        matches = [
-            ref for ref in version.reference_images
-            if ref.reference_id == binding.reference_id
-            and ref.asset_version_id == version.version_id
-            and ref.approved
-        ]
-        if len(matches) != 1:
-            raise ValueError(f"reference {binding.reference_id!r} is not approved on active version {version.version_id!r}")
-        reference = matches[0]
+        for binding in input_bindings:
+            asset = assets_by_entity.get(binding.entity_id)
+            if asset is None:
+                raise ValueError(f"asset entity {binding.entity_id!r} does not exist in Asset Bible")
+            if asset.kind != binding.expected_kind:
+                raise ValueError(f"asset {binding.entity_id!r} has kind {asset.kind.value}, not {binding.expected_kind.value}")
+            version = asset.active_version
+            if version is None or not version.approved:
+                raise ValueError(f"asset {binding.entity_id!r} has no approved active version")
+            if asset.locks.continuity and not version.locked:
+                raise ValueError(f"asset {binding.entity_id!r} is continuity-locked but active version is not locked")
+            matches = [
+                ref for ref in version.reference_images
+                if ref.reference_id == binding.reference_id
+                and ref.asset_version_id == version.version_id
+                and ref.approved
+            ]
+            if len(matches) != 1:
+                raise ValueError(f"reference {binding.reference_id!r} is not approved on active version {version.version_id!r}")
+            reference = matches[0]
         # reference_id is an opaque stable identifier; the digest is a separate
         # integrity field and must not be assumed to equal that identifier.
         import re
@@ -127,18 +132,16 @@ def bind_template_inputs(
         parsed = urlparse(uri)
         if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
             raise ValueError("provider media URIs must be HTTPS URLs without embedded credentials")
-        if asset.asset_id in used_asset_ids:
-            raise ValueError(f"asset {asset.asset_id!r} is bound to more than one template input")
-        if reference.reference_id in used_reference_ids:
-            raise ValueError(f"reference {reference.reference_id!r} is bound more than once")
-        used_asset_ids.add(asset.asset_id)
-        used_reference_ids.add(reference.reference_id)
-        resolved.append(BoundTemplateAsset(
-            input_name=input_name, asset_id=asset.asset_id, entity_id=asset.entity_id,
-            asset_version_id=version.version_id, reference_id=reference.reference_id,
-            content_sha256=reference.content_sha256, provider_uri=uri,
-            asset_kind=asset.kind.value,
-        ))
+            identity = (input_name, asset.entity_id, reference.reference_id)
+            if identity in used_bindings:
+                raise ValueError(f"asset reference {reference.reference_id!r} is bound more than once to {input_name!r}")
+            used_bindings.add(identity)
+            resolved.append(BoundTemplateAsset(
+                input_name=input_name, asset_id=asset.asset_id, entity_id=asset.entity_id,
+                asset_version_id=version.version_id, reference_id=reference.reference_id,
+                content_sha256=reference.content_sha256, provider_uri=uri,
+                asset_kind=asset.kind.value,
+            ))
         available.append(input_name)
 
     return TemplateInputBindingResult(
