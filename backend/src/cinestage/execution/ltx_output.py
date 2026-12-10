@@ -161,10 +161,11 @@ class LtxOutputPersister:
             length = response.headers.get("Content-Length")
             if length is not None:
                 try:
-                    if int(length) < 1 or int(length) > self.max_bytes:
-                        raise ValueError("LTX output exceeds configured download limit")
-                except ValueError as exc:
-                    raise ValueError("invalid or oversized LTX output Content-Length") from exc
+                    declared_length = int(length)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("invalid LTX output Content-Length") from exc
+                if declared_length < 1 or declared_length > self.max_bytes:
+                    raise ValueError("LTX output exceeds configured download limit")
             chunks, total = [], 0
             while True:
                 chunk = response.read(min(1024 * 1024, self.max_bytes + 1 - total))
