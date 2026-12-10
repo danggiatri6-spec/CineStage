@@ -34,11 +34,15 @@ project or a different scene ID remains a separate entity.
 The execution service loads each bound scene from the authoritative tenant/project
 registry and runs preflight when issuing an authorization receipt and creating a job.
 The worker repeats the check immediately before provider submission. The durable job
-pins scene package/revision snapshots. The signed provider-media resolver supports scene
+pins scene package/revision snapshots. The one-time authorization receipt also binds a
+hash of those exact scene snapshots, so a scene change between user approval and job
+creation invalidates the receipt. The signed provider-media resolver supports scene
 references, rechecks approval/revision/hash when the provider fetches the URL, and the
 worker attaches the approved master plus selected viewpoints as `resolved_scene_references`.
 The master reference is included automatically even when a shot selects a more specific
-viewpoint, so the video model always receives a stable spatial anchor.
+viewpoint, so the video model always receives a stable spatial anchor. A requested
+viewpoint must be explicitly present among the selected approved references, and an
+optional `scene_state_id` must match the bound version's state ID.
 
 Scene-bound generation requires `configure_scene_services` and `configure_asset_services`
 to share the same content-addressed media store and signed HTTPS media gateway. A worker
