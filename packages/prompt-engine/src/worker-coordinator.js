@@ -93,3 +93,27 @@ export class InMemoryWorkerLeaseStore {
     return task;
   }
 }
+
+/**
+ * GenerationOrchestrator transport adapter that dispatches accepted jobs to
+ * the worker queue. Provider execution/reporting remains a separate concern.
+ */
+export class WorkerQueueTransport {
+  #coordinator;
+  #maxAttempts;
+  constructor({ coordinator, maxAttempts = 3 } = {}) {
+    if (!coordinator || typeof coordinator.enqueue !== "function") fail("INVALID_WORKER_COORDINATOR", "A WorkerCoordinator is required.");
+    if (!Number.isInteger(maxAttempts) || maxAttempts < 1) fail("INVALID_MAX_ATTEMPTS", "maxAttempts must be a positive integer.");
+    this.#coordinator = coordinator;
+    this.#maxAttempts = maxAttempts;
+  }
+  async submit({ job_id, idempotency_key, target, model_profile, model_version, payload, asset_version_pins }) {
+    const task = this.#coordinator.enqueue({
+      taskId: job_id,
+      target,
+      maxAttempts: this.#maxAttempts,
+      payload: { generation_job_id: job_id, idempotency_key, target, model_profile, model_version, payload: clone(payload), asset_version_pins: clone(asset_version_pins) }
+    });
+    return { providerJobId: "worker:" + task.task_id };
+  }
+}
