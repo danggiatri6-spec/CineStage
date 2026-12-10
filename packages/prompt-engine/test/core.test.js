@@ -71,7 +71,7 @@ test("compileShot blocks unresolved overlapping direction conflicts", () => {
     { start_seconds:0, end_seconds:2, action:"facing camera" },
     { start_seconds:1, end_seconds:3, action:"back to camera" }
   ] } };
-  assert.throws(() => compileShot({ shot: conflicting, assetStore: store, target: "video" }), e => e.code === "SHOT_CONFLICT");
+  assert.throws(() => compileShot({ shot: conflicting, assetStore: store, target: "video" }), e => e.code === "VALIDATION_BLOCKED");
 });
 
 
