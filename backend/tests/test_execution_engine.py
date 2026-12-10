@@ -722,6 +722,10 @@ def test_asset_reference_media_is_resolved_only_at_provider_submission(tmp_path)
 
     done = service.run_one("media-worker")
     assert done.status == JobStatus.SUCCEEDED
+    assert done.output["provenance"]["job_id"] == done.job_id
+    assert done.output["provenance"]["attempt_number"] == 1
+    assert done.output["provenance"]["director_revision_id"] == "test-approved-revision"
+    assert done.output["provenance"]["review_status"] == "pending_review"
     submitted = provider.submissions["asset-media-job"]["prompt_package"]
     assert submitted["resolved_media"][0]["reference_id"] == "ref-123"
     assert submitted["resolved_media"][0]["uri"].startswith("https://")
