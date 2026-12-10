@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from cinestage.director.api import create_app
 from cinestage.execution.principal import ExecutionPrincipal
 from cinestage.editorial.speech_review_store import SQLiteSpeechReviewStore
+from cinestage.editorial.dialogue_store import SQLiteDialogueLineStore
 from cinestage.editorial.dialogue import AlignmentStatus, DialogueLine, SpeechAlignment, SpeechTake, TakeReviewStatus
 
 
@@ -83,6 +84,7 @@ def configured_client(tmp_path):
     app.state.celstudio_adapter = adapter
     app.state.celstudio_workspace_provider = Workspace()
     app.state.speech_review_store = SQLiteSpeechReviewStore(tmp_path / "review.sqlite3")
+    app.state.dialogue_line_store = SQLiteDialogueLineStore(tmp_path / "dialogue.sqlite3")
     return TestClient(app), auth, adapter
 
 
@@ -120,9 +122,14 @@ def test_lipsync_import_uses_server_review_state_not_client_take_status(tmp_path
         "/api/v1/celstudio/series/project-1/speech-takes",
         json={"take": make_take(TakeReviewStatus.APPROVED).model_dump(mode="json")},
     )
+    line_response = client.post(
+        "/api/v1/celstudio/series/project-1/dialogue-lines",
+        json={"line": make_line().model_dump(mode="json")},
+    )
+    assert line_response.status_code == 201
     payload = {
-        "line": make_line().model_dump(mode="json"),
-        "take": make_take(TakeReviewStatus.APPROVED).model_dump(mode="json"),
+        "line_id": "line-1", "take_id": "take-1",
+        "take_content_sha256": "a" * 64,
         "shot_id": "shot-1", "actor_id": "actor-1",
         "expected_revision": 1, "replace_existing_mouth_keys": False,
     }
@@ -140,7 +147,7 @@ def test_lipsync_import_uses_server_review_state_not_client_take_status(tmp_path
     )
     assert approved.status_code == 200
 
-    auth.scopes = frozenset({"scripts:write", "speech:read"})
+    auth.scopes = frozenset({"scripts:write", "speech:read", "dialogue:read"})
     imported = client.post(
         "/api/v1/celstudio/series/project-1/episodes/ep-1/speech-lipsync-import",
         json=payload,
@@ -152,7 +159,7 @@ def test_lipsync_import_uses_server_review_state_not_client_take_status(tmp_path
 
 def test_lipsync_import_rejects_client_take_hash_mismatch(tmp_path):
     client, auth, adapter = configured_client(tmp_path)
-    auth.scopes = frozenset({"scripts:write", "speech:write", "speech:review", "speech:read"})
+    auth.scopes = frozenset({"scripts:write", "speech:write", "speech:review", "speech:read", "dialogue:write", "dialogue:read"})
     client.post(
         "/api/v1/celstudio/series/project-1/speech-takes",
         json={"take": make_take().model_dump(mode="json")},
@@ -161,9 +168,13 @@ def test_lipsync_import_rejects_client_take_hash_mismatch(tmp_path):
         "/api/v1/celstudio/series/project-1/speech-takes/take-1/review",
         json={"decision": "approved", "expected_revision": 1},
     )
+    client.post(
+        "/api/v1/celstudio/series/project-1/dialogue-lines",
+        json={"line": make_line().model_dump(mode="json")},
+    )
     payload = {
-        "line": make_line().model_dump(mode="json"),
-        "take": make_take().model_copy(update={"content_sha256": "b" * 64}).model_dump(mode="json"),
+        "line_id": "line-1", "take_id": "take-1",
+        "take_content_sha256": "b" * 64,
         "shot_id": "shot-1", "actor_id": "actor-1",
         "expected_revision": 1, "replace_existing_mouth_keys": False,
     }
