@@ -94,7 +94,7 @@ The raw graphs are UI-format ComfyUI workflows, not the API prompt graph format.
 
 Preset application fills only empty camera fields. It never overwrites a camera instruction already supplied by the creator. It adds a review note so an inferred template choice remains visible.
 
-## 5. Not yet done
+## 6. Not yet done
 
 - No imported template is marked runtime-tested.
 - No Blender binary has been converted to CelStudio format.
