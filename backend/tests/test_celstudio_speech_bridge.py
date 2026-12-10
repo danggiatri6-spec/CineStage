@@ -1,0 +1,142 @@
+from copy import deepcopy
+from types import SimpleNamespace
+
+import pytest
+
+from cinestage.editorial.dialogue import AlignmentStatus, DialogueLine, SpeechAlignment, SpeechTake
+from cinestage.celstudio.speech_bridge import (
+    SpeechLipSyncImportRejected,
+    import_speech_take_lipsync_into_episode,
+)
+
+
+def line():
+    return DialogueLine(
+        line_id="line-api", character_id="hero", text="你好",
+        locale="zh-CN", voice_profile_id="voice-1",
+        start_frame=0, end_frame=48,
+    )
+
+
+def take():
+    return SpeechTake(
+        take_id="take-api", line_id="line-api",
+        media_uri="asset://speech/take-api.wav", content_sha256="d" * 64,
+        duration_samples=48000, sample_rate=48000, channels=1,
+        voice_profile_revision=1, alignment_status=AlignmentStatus.MANUAL,
+        alignment=(
+            SpeechAlignment(start_sample=0, end_sample=12000, label="AA",
+                            phoneme="a", viseme="AA"),
+            SpeechAlignment(start_sample=12000, end_sample=24000, label="MBP",
+                            phoneme="m", viseme="MBP"),
+        ),
+    )
+
+
+class FakeAdapter:
+    def __init__(self, *, revision=3, actions=None):
+        self.revision = revision
+        self.script = {
+            "fps": 24,
+            "shots": [{
+                "id": "shot-1", "duration": 4.0,
+                "actors": [{"id": "actor-1", "character": "hero"}],
+                "actions": deepcopy(actions or []),
+            }],
+        }
+        self.saved = None
+
+    def load_episode(self, root, episode_id):
+        return {"revision": self.revision, "script": deepcopy(self.script)}
+
+    def patch_episode_timeline(self, root, episode_id, operations, *, expected_revision):
+        assert expected_revision == self.revision
+        script = deepcopy(self.script)
+        shot = script["shots"][0]
+        for operation in operations:
+            if operation["type"] == "remove_action":
+                shot["actions"].pop(operation["index"])
+            else:
+                shot["actions"].append(operation["action"])
+        self.saved = script
+        self.revision += 1
+        return {"revision": self.revision, "shots": script["shots"]}
+
+
+def test_episode_import_commits_native_lip_sync_actions_once():
+    adapter = FakeAdapter()
+    result = import_speech_take_lipsync_into_episode(
+        line(), take(), adapter, "series-root", "ep1",
+        shot_id="shot-1", actor_id="actor-1", expected_revision=3,
+    )
+    assert result == {
+        "saved": True, "episode_id": "ep1", "shot_id": "shot-1",
+        "actor_id": "actor-1", "action_count": 9,
+        "replaced_action_count": 0, "revision": 4,
+    }
+    assert len(adapter.saved["shots"][0]["actions"]) == 9
+    assert {item["channel"] for item in adapter.saved["shots"][0]["actions"]} == {
+        "mouth_open", "mouth_w", "mouth_round",
+    }
+
+
+def test_episode_import_requires_explicit_replace_for_existing_mouth_keys():
+    old = [{"on": "actor-1", "do": "key", "t": 0.0,
+            "channel": "mouth_open", "value": 0.2, "ease": "linear"}]
+    adapter = FakeAdapter(actions=old)
+    with pytest.raises(SpeechLipSyncImportRejected, match="explicit replacement"):
+        import_speech_take_lipsync_into_episode(
+            line(), take(), adapter, "series-root", "ep1",
+            shot_id="shot-1", actor_id="actor-1", expected_revision=3,
+        )
+    assert adapter.saved is None
+
+
+def test_episode_import_replaces_only_target_actor_mouth_keys_when_approved():
+    old = [
+        {"on": "actor-1", "do": "key", "t": 0.0,
+         "channel": "mouth_open", "value": 0.2, "ease": "linear"},
+        {"on": "actor-2", "do": "key", "t": 0.0,
+         "channel": "mouth_open", "value": 0.4, "ease": "linear"},
+    ]
+    adapter = FakeAdapter(actions=old)
+    result = import_speech_take_lipsync_into_episode(
+        line(), take(), adapter, "series-root", "ep1",
+        shot_id="shot-1", actor_id="actor-1", expected_revision=3,
+        replace_existing_mouth_keys=True,
+    )
+    remaining = adapter.saved["shots"][0]["actions"]
+    assert result["replaced_action_count"] == 1
+    assert len(remaining) == 10
+    assert any(item["on"] == "actor-2" for item in remaining)
+
+
+def test_episode_import_rejects_wrong_actor_character_and_stale_revision():
+    adapter = FakeAdapter()
+    with pytest.raises(SpeechLipSyncImportRejected, match="character_id"):
+        import_speech_take_lipsync_into_episode(
+            line().model_copy(update={"character_id": "villain"}), take(),
+            adapter, "series-root", "ep1", shot_id="shot-1",
+            actor_id="actor-1", expected_revision=3,
+        )
+    with pytest.raises(SpeechLipSyncImportRejected, match="revision conflict"):
+        import_speech_take_lipsync_into_episode(
+            line(), take(), adapter, "series-root", "ep1",
+            shot_id="shot-1", actor_id="actor-1", expected_revision=2,
+        )
+    assert adapter.saved is None
+
+
+def test_episode_import_refuses_non_native_fps_and_invalid_shot():
+    adapter = FakeAdapter()
+    adapter.script["fps"] = 23.976
+    with pytest.raises(SpeechLipSyncImportRejected, match="integer FPS"):
+        import_speech_take_lipsync_into_episode(
+            line(), take(), adapter, "series-root", "ep1",
+            shot_id="shot-1", actor_id="actor-1", expected_revision=3,
+        )
+    with pytest.raises(SpeechLipSyncImportRejected, match="exactly one"):
+        import_speech_take_lipsync_into_episode(
+            line(), take(), adapter, "series-root", "ep1",
+            shot_id="missing", actor_id="actor-1", expected_revision=3,
+        )
