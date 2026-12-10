@@ -7,6 +7,7 @@ from cinestage.execution.principal import ExecutionPrincipal
 from cinestage.editorial.speech_review_store import SQLiteSpeechReviewStore
 from cinestage.editorial.dialogue_store import SQLiteDialogueLineStore
 from cinestage.editorial.dialogue import AlignmentStatus, DialogueLine, SpeechAlignment, SpeechTake, TakeReviewStatus
+from cinestage.editorial.speech_media_store import FileSystemSpeechMediaStore
 
 
 class Authenticator:
@@ -85,7 +86,22 @@ def configured_client(tmp_path):
     app.state.celstudio_workspace_provider = Workspace()
     app.state.speech_review_store = SQLiteSpeechReviewStore(tmp_path / "review.sqlite3")
     app.state.dialogue_line_store = SQLiteDialogueLineStore(tmp_path / "dialogue.sqlite3")
+    app.state.speech_media_store = FileSystemSpeechMediaStore(tmp_path / "speech-media")
     return TestClient(app), auth, adapter
+
+
+def upload_take_media(client, take):
+    response = client.post(
+        "/api/v1/celstudio/series/project-1/speech-media",
+        content=b"trusted-audio-content",
+        headers={"content-type": "application/octet-stream"},
+    )
+    assert response.status_code == 201, response.text
+    stored = response.json()
+    return take.model_copy(update={
+        "media_uri": stored["uri"],
+        "content_sha256": stored["sha256"],
+    })
 
 
 def test_http_registration_resets_spoofed_approval_and_review_requires_scope(tmp_path):
@@ -97,7 +113,7 @@ def test_http_registration_resets_spoofed_approval_and_review_requires_scope(tmp
     )
     response = client.post(
         "/api/v1/celstudio/series/project-1/speech-takes",
-        json={"take": make_take().model_dump(mode="json")},
+        json={"take": upload_take_media(client, make_take()).model_dump(mode="json")},
     )
     assert response.status_code == 201
     assert response.json()["status"] == "needs_review"
@@ -129,7 +145,7 @@ def test_lipsync_import_uses_server_review_state_not_client_take_status(tmp_path
     assert line_response.status_code == 201
     client.post(
         "/api/v1/celstudio/series/project-1/speech-takes",
-        json={"take": make_take(TakeReviewStatus.APPROVED).model_dump(mode="json")},
+        json={"take": upload_take_media(client, make_take(TakeReviewStatus.APPROVED)).model_dump(mode="json")},
     )
     payload = {
         "line_id": "line-1", "take_id": "take-1",
