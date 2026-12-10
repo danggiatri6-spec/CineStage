@@ -151,3 +151,14 @@ def test_template_asset_binding_supports_multi_view_image_sets_and_opaque_refere
     assert len(result.bound_assets) == 2
     assert {item.reference_id for item in result.bound_assets} == {"scene-front", "scene-side"}
     assert {item.content_sha256 for item in result.bound_assets} == {"a" * 64, "b" * 64}
+
+
+
+def test_template_asset_binding_rejects_text_decision_for_media_input():
+    with pytest.raises(ValueError, match="media inputs must be satisfied"):
+        bind_template_inputs(
+            sample_bible(), required_input_names=("scene_reference",),
+            media_input_names=("scene_reference",),
+            media_uri_by_reference_id={},
+            creator_decisions={"scene_reference": "a kitchen"},
+        )
