@@ -36,7 +36,7 @@ def test_seed_jsonl_records_validate_against_canonical_schema():
     schema = json.loads((ROOT / "schemas/cinematic-template.schema.json").read_text())
     records = load_jsonl_records((ROOT / "data/template-catalog.seed.jsonl").read_text())
     validated = validate_template_records(records, schema)
-    assert len(validated) == 14
+    assert len(validated) == 17
 
 
 def test_shot_preset_catalog_contains_ten_extracted_presets():
@@ -125,7 +125,7 @@ def test_storyboard_asset_and_review_templates_are_discoverable():
 def test_template_repository_loads_all_catalog_layers():
     repository = TemplateRepository.from_directory(ROOT)
     assert repository.summary() == {
-        "structured_templates": 14,
+        "structured_templates": 17,
         "shot_presets": 10,
         "imported_workflows": 5,
         "workflow_execution_tested": 0,
@@ -149,3 +149,26 @@ def test_repository_search_all_returns_typed_results_across_catalog_layers():
     assert all("record_type" in item for item in results)
     workflows = repository.search_workflows(task="image_to_video")
     assert len(workflows) >= 2
+
+
+def test_character_scene_and_state_ledger_templates_are_discoverable():
+    repository = TemplateRepository.from_directory(ROOT)
+    character = repository.search(category="film.preproduction", tags=("identity-lock",))
+    scene = repository.search(category="film.preproduction", tags=("scene", "lighting-lock"))
+    ledger = repository.search(category="film.shot", tags=("state-ledger",))
+    assert character[0]["template_id"] == "film.character.identity_turnaround_sheet"
+    assert scene[0]["template_id"] == "film.scene.visual_bible_lock"
+    assert ledger[0]["template_id"] == "film.continuity.generation_state_ledger"
+    assert "not a cross-model consistency guarantee" in ledger[0]["evidence"]["model_analysis"]["summary"]
+
+
+def test_character_and_scene_templates_preserve_creator_approved_asset_roles():
+    repository = TemplateRepository.from_directory(ROOT)
+    character = repository.get_template("film.character.identity_turnaround_sheet")
+    scene = repository.get_template("film.scene.visual_bible_lock")
+    assert {item["name"] for item in character["inputs"]} >= {
+        "character_id", "canonical_physical_description", "reference_views"
+    }
+    assert {item["name"] for item in scene["inputs"]} >= {
+        "scene_id", "master_scene_reference", "palette_and_lighting_contract"
+    }
