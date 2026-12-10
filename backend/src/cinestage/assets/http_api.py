@@ -288,6 +288,20 @@ def import_generated_video_keyframe(
     if duration is not None and payload.timestamp_seconds > float(duration):
         raise HTTPException(status_code=422, detail="keyframe timestamp exceeds generated video duration")
     try:
+        # Reject oversized objects before read_video() allocates the complete MP4.
+        # Production stores should implement video_size(); adapters without it
+        # retain the extractor's post-read byte limit as a compatibility fallback.
+        size_reader = getattr(video_store, "video_size", None)
+        max_input_bytes = getattr(extractor, "max_input_bytes", None)
+        if callable(size_reader) and isinstance(max_input_bytes, int):
+            stored_size = size_reader(digest)
+            if not isinstance(stored_size, int) or stored_size < 1:
+                raise ValueError("generated video store returned an invalid object size")
+            if stored_size > max_input_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail="generated video exceeds the configured keyframe extraction input limit",
+                )
         video = video_store.read_video(digest)
         if not isinstance(video, bytes) or not video:
             raise ValueError("generated video store returned an empty or invalid payload")
