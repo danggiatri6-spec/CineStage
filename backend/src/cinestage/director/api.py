@@ -278,9 +278,9 @@ def create_app() -> FastAPI:
         store = app.state.first_frame_approval_store
         if store is None:
             raise HTTPException(status_code=503, detail="first-frame approval store is not configured")
-        review = store.get_pending_review(tenant_id=principal.tenant_id, review_id=review_id)
+        review = store.get_review(tenant_id=principal.tenant_id, review_id=review_id)
         if review is None or review.project_id != principal.project_id:
-            raise HTTPException(status_code=404, detail="pending first-frame review not found")
+            raise HTTPException(status_code=404, detail="first-frame review not found")
         return review.model_dump(mode="json")
 
     @app.post("/api/v1/first-frames/reviews/{review_id}/approve")
