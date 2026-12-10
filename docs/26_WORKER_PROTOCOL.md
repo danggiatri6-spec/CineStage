@@ -1,0 +1,28 @@
+# Worker Protocol and Lease Semantics
+
+## Purpose
+The Worker Protocol separates generation scheduling from execution capacity. A worker advertises supported targets (image, video, native_animation), claims compatible work, renews its lease, and reports a result only while it owns the current lease. This is provider-neutral and does not implement model APIs, rendering, GPU scheduling, or UI.
+
+## Lifecycle
+1. Register a stable worker ID and one or more target capabilities.
+2. Send worker heartbeats while the process is alive.
+3. Enqueue a task with a unique ID, target, immutable payload snapshot, and maximum attempt count.
+4. Atomically claim the oldest compatible queued task; increment attempts and assign a lease token and expiry.
+5. Renew the lease before expiry while work is active.
+6. Complete or fail only with the matching worker ID and lease token.
+7. Periodically reap expired leases. Requeue below the attempt limit; otherwise mark failed.
+
+## Delivery guarantee and fencing
+Execution is at-least-once, not exactly-once. A worker may finish after its lease expires and another worker has reclaimed the task. The stale worker cannot commit because its lease token no longer matches. External side effects, especially provider submission, also require a stable provider idempotency key. Never expose lease tokens in user-facing UI or ordinary telemetry.
+
+## Store contract
+The coordinator requires enqueue, claimNext, heartbeatLease, finish, and reapExpired. Every mutation must verify task state, worker ID, lease token, and expiry in the same transaction as the write. claimNext must select and lease atomically across competing workers.
+
+## Desktop versus cloud
+- InMemoryWorkerLeaseStore is for tests and a single-process desktop prototype only; it loses state on restart and is not safe across processes.
+- A desktop persistent adapter can use SQLite transactions and conditional updates.
+- Cloud deployments need a transactional shared database (for example PostgreSQL), atomic claim semantics (commonly row locking such as FOR UPDATE SKIP LOCKED), and indexed lease-expiry scans.
+- The existing JSON job store is not a worker queue and must not be shared by multiple workers.
+
+## Production gaps
+Persist worker heartbeats if discovery must survive restarts; use database time or bounded clock-skew handling; add fairness, quotas, cancellation propagation, progress events, dead-letter inspection, metrics, worker draining, payload encryption, and retention policies. Link generation jobs and execution leases by stable IDs without collapsing their state machines. Implement provider transports only against verified official API contracts.
