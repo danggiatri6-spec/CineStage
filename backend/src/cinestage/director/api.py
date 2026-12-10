@@ -315,10 +315,8 @@ def create_app() -> FastAPI:
         if "first_frame:use" not in principal.scopes or "execution:create" not in principal.scopes:
             raise HTTPException(status_code=403, detail="first_frame:use and execution:create scopes are required")
         store = app.state.first_frame_approval_store
-        service = getattr(app.state, "execution_service", None)
-        revisions = getattr(app.state, "revision_store", None)
-        if store is None or service is None or revisions is None:
-            raise HTTPException(status_code=503, detail="approval and execution services are not configured")
+        if store is None:
+            raise HTTPException(status_code=503, detail="first-frame approval store is not configured")
         approved = store.get_approved_reference(
             tenant_id=principal.tenant_id, project_id=principal.project_id, review_id=review_id,
         )
@@ -328,6 +326,10 @@ def create_app() -> FastAPI:
         director_plan = bound.get("plan") or {}
         if director_plan.get("shot_id") != approved["shot_id"]:
             raise HTTPException(status_code=409, detail="approved first frame belongs to a different Director shot")
+        service = getattr(app.state, "execution_service", None)
+        revisions = getattr(app.state, "revision_store", None)
+        if service is None or revisions is None:
+            raise HTTPException(status_code=503, detail="execution services are not configured")
         if payload.asset_manifest_revision is not None:
             from cinestage.execution.http_api import _bind_asset_manifest
             bound = _bind_asset_manifest(request, bound, principal, payload.asset_manifest_revision)
