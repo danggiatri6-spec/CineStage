@@ -27,4 +27,4 @@ Provider polling/webhooks should call `recordProviderStatus` after authenticatin
 Image, video, and native animation are separate targets. Video jobs do not require a keyframe job; keyframes remain an optional planning/asset workflow. A future application adapter may link jobs explicitly without coupling their lifecycles.
 
 ## Current limitations
-The initial implementation is in-memory. Durable database storage, distributed locks, queue workers, webhook authentication, provider-specific transports, media storage, and UI integration remain separate production tasks.
+The orchestrator supports an injected synchronous job store. The included JSON file adapter persists local desktop/MVP state but is single-process only. Durable cloud database storage, distributed locks, queue workers, webhook authentication, provider-specific transports, media storage, and UI integration remain separate production tasks.
