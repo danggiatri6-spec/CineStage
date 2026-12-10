@@ -117,7 +117,7 @@ def test_http_registration_resets_spoofed_approval_and_review_requires_scope(tmp
 
 def test_lipsync_import_uses_server_review_state_not_client_take_status(tmp_path):
     client, auth, adapter = configured_client(tmp_path)
-    auth.scopes = frozenset({"scripts:write", "speech:write", "speech:read", "dialogue:write"})
+    auth.scopes = frozenset({"scripts:write", "speech:write", "speech:read", "dialogue:write", "dialogue:read"})
     client.post(
         "/api/v1/celstudio/series/project-1/speech-takes",
         json={"take": make_take(TakeReviewStatus.APPROVED).model_dump(mode="json")},
