@@ -6,8 +6,6 @@ to needs_review; only an authenticated reviewer can advance its stored state.
 from __future__ import annotations
 
 from contextlib import closing
-import hashlib
-import json
 import sqlite3
 from pathlib import Path
 from typing import Literal
@@ -138,10 +136,15 @@ class SQLiteSpeechReviewStore:
 
     @staticmethod
     def _record(row) -> dict:
+        status = row["status"]
+        review_status = TakeReviewStatus(status)
+        take = SpeechTake.model_validate_json(row["take_json"]).model_copy(
+            update={"review_status": review_status}
+        )
         return {
             "take_id": row["take_id"], "content_sha256": row["content_sha256"],
-            "status": row["status"], "revision": row["revision"],
+            "status": status, "revision": row["revision"],
             "reviewer_user_id": row["reviewer_user_id"],
             "review_note": row["review_note"],
-            "take": SpeechTake.model_validate_json(row["take_json"]),
+            "take": take,
         }
