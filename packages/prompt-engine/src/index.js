@@ -39,3 +39,6 @@ export function compileShot({ shot, assetStore, target, requireApprovedAssets = 
     }
   });
 }
+
+export { importResearchText, attachExtraction } from "./research-importer.js";
+export { composePrompt } from "./prompt-composer.js";
