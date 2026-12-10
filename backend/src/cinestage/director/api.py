@@ -20,6 +20,7 @@ from cinestage.celstudio.manifest_repository import CelStudioAssetManifestReposi
 from cinestage.execution.providers import ProviderRegistry, GenerationProvider
 from cinestage.execution.comfyui_provider import ComfyUIProvider
 from cinestage.execution.ltx_provider import LtxVideoProvider
+from cinestage.execution.first_frame_approval_store import FirstFrameApprovalStore
 from cinestage.execution.generated_video_api import GeneratedVideoReader, router as generated_video_router
 from cinestage.execution.principal import ExecutionPrincipal, require_execution_principal
 
@@ -146,6 +147,13 @@ def configure_comfyui_provider(
     configure_generation_provider(app, provider, capabilities)
 
 
+def configure_first_frame_approval_store(app: FastAPI, store: FirstFrameApprovalStore) -> None:
+    """Install the durable approval ledger used by composite-first-frame providers."""
+    if not callable(getattr(store, "verify_descriptor", None)) or not callable(getattr(store, "approve", None)):
+        raise TypeError("store must implement approve and verify_descriptor")
+    app.state.first_frame_approval_store = store
+
+
 def configure_ltx_provider(
     app: FastAPI, provider: LtxVideoProvider, capabilities: ProviderCapabilities,
 ) -> None:
@@ -156,6 +164,10 @@ def configure_ltx_provider(
         raise ValueError("LTX provider and capability declaration must identify the same model")
     if "video" not in capabilities.supported_modes:
         raise ValueError("LTX capability declaration must include video mode")
+    approval_store = getattr(app.state, "first_frame_approval_store", None)
+    provider.first_frame_approval_verifier = (
+        approval_store.verify_descriptor if approval_store is not None else None
+    )
     configure_generation_provider(app, provider, capabilities)
 
 
@@ -178,6 +190,7 @@ def create_app() -> FastAPI:
     app.state.asset_media_service = None
     app.state.provider_media_resolver = None
     app.state.generated_video_store = None
+    app.state.first_frame_approval_store = None
     app.state.execution_authenticator = None
     app.state.generation_provider_registry = ProviderRegistry()
 
