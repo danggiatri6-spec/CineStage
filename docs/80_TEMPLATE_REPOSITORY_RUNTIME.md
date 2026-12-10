@@ -124,7 +124,14 @@ The first composition pass builds a role-based recommendation plan from one vali
 - Each role selects the highest-ranked eligible template from the deterministic candidate list; a template is not selected twice.
 - The result records template ID/version, matched tags, source URL/commit and missing required inputs.
 - Creator-locked visual facts, creator constraints, forbidden changes and source reference IDs are copied into a separate lock manifest.
-- Overall status is `needs_inputs` if any selected template has missing required inputs; otherwise `ready_for_review`. The result always requires creator review.
+- Required roles are derived only from explicit intent fields; optional domains such as sound do not become blockers on silent shots. Missing required roles produce `needs_templates`; unresolved required input names produce `needs_inputs`; only a complete selected stack becomes `ready_for_review`. The result always requires creator review.
 - No prompt compilation, asset creation, graph execution or media generation occurs in this stage.
 
 This is a composition proposal, not yet an executable production graph. The next integration stage must bind each required input to a real approved asset or creator decision, then pass the reviewed shot intent to the provider-neutral prompt compiler and the CelStudio native-animation compiler.
+
+
+### Batch 08 — required-role readiness gate
+
+`compose_for_shot()` now reports `required_roles` and `missing_roles`. Scene, character, performance, camera, sound, continuity and shot-structure roles become required only when the corresponding intent fields explicitly call for them. A composition with a missing required role is marked `needs_templates`, preventing an incomplete stack from appearing review-ready. Missing required inputs retain higher priority as `needs_inputs`.
+
+This is still an intermediate guard: `available_inputs` is a caller-supplied set of names, not proof that real approved media exists. The next stage is a content-addressed asset manifest resolver that validates asset identity, hash, approval, role and version before it supplies available inputs.
