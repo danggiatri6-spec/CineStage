@@ -18,7 +18,6 @@ from cinestage.celstudio.manifest_repository import CelStudioAssetManifestReposi
 from cinestage.execution.providers import ProviderRegistry, GenerationProvider
 from cinestage.execution.comfyui_provider import ComfyUIProvider
 from cinestage.execution.ltx_provider import LtxVideoProvider
-from cinestage.execution.ltx_output import LocalGeneratedVideoStore
 from cinestage.execution.generated_video_api import GeneratedVideoReader, router as generated_video_router
 
 
