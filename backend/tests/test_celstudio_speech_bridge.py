@@ -59,6 +59,7 @@ class FakeAdapter:
             else:
                 shot["actions"].append(operation["action"])
         self.saved = script
+        self.script = deepcopy(script)
         self.revision += 1
         return {"revision": self.revision, "shots": script["shots"]}
 
@@ -162,3 +163,46 @@ def test_episode_import_rejects_line_bound_to_another_shot():
             shot_id="shot-1", actor_id="actor-1", expected_revision=3,
         )
     assert adapter.saved is None
+
+
+def test_episode_import_preserves_other_dialogue_lines_in_the_same_shot():
+    adapter = FakeAdapter()
+    first_result = import_speech_take_lipsync_into_episode(
+        line(), take(), adapter, "series-root", "ep1",
+        shot_id="shot-1", actor_id="actor-1", expected_revision=3,
+    )
+    first_line_actions = deepcopy(adapter.saved["shots"][0]["actions"])
+    second_line = DialogueLine(
+        line_id="line-api-2", character_id="hero", text="再见",
+        locale="zh-CN", voice_profile_id="voice-1",
+        start_frame=48, end_frame=96, shot_id="shot-1",
+    )
+    second_take = take().model_copy(update={"take_id": "take-api-2", "line_id": "line-api-2"})
+    second_result = import_speech_take_lipsync_into_episode(
+        second_line, second_take, adapter, "series-root", "ep1",
+        shot_id="shot-1", actor_id="actor-1", expected_revision=first_result["revision"],
+    )
+    final_actions = adapter.saved["shots"][0]["actions"]
+    first_interval = [a for a in final_actions if a["t"] < 2.0]
+    second_interval = [a for a in final_actions if 2.0 <= a["t"] <= 4.0]
+    assert first_interval == [a for a in first_line_actions if a["t"] < 2.0]
+    assert second_interval
+    assert second_result["replaced_action_count"] == 0
+
+
+def test_replacing_one_line_does_not_remove_other_line_mouth_keys():
+    old = [
+        {"on": "actor-1", "do": "key", "t": 0.5,
+         "channel": "mouth_open", "value": 0.4, "ease": "linear"},
+        {"on": "actor-1", "do": "key", "t": 3.0,
+         "channel": "mouth_open", "value": 0.7, "ease": "linear"},
+    ]
+    adapter = FakeAdapter(actions=old)
+    import_speech_take_lipsync_into_episode(
+        line(), take(), adapter, "series-root", "ep1",
+        shot_id="shot-1", actor_id="actor-1", expected_revision=3,
+        replace_existing_mouth_keys=True,
+    )
+    retained = adapter.saved["shots"][0]["actions"]
+    assert any(item["t"] == 3.0 and item["value"] == 0.7 for item in retained)
+    assert not any(item["t"] == 0.5 and item["value"] == 0.4 for item in retained)
