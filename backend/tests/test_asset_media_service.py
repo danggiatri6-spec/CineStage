@@ -72,6 +72,27 @@ def test_upload_retry_is_idempotent_and_does_not_increment_revision(tmp_path):
     assert len(second.bible.assets[0].versions[0].reference_images) == 1
 
 
+
+def test_upload_retry_rejects_same_bytes_with_conflicting_role_or_view(tmp_path):
+    service = AssetMediaService(LocalAssetMediaStore(tmp_path))
+    first = service.add_reference_image(
+        make_bible(), asset_id="asset-1", version_id="character-v1",
+        data=PNG, mime_type="image/png", role=ReferenceRole.IDENTITY, view="front",
+    )
+
+    with pytest.raises(ValueError, match="different role or view"):
+        service.add_reference_image(
+            first.bible, asset_id="asset-1", version_id="character-v1",
+            data=PNG, mime_type="image/png", role=ReferenceRole.FRONT, view="front",
+        )
+
+    with pytest.raises(ValueError, match="different role or view"):
+        service.add_reference_image(
+            first.bible, asset_id="asset-1", version_id="character-v1",
+            data=PNG, mime_type="image/png", role=ReferenceRole.IDENTITY, view="profile",
+        )
+
+
 def test_upload_rejects_unknown_asset_or_version(tmp_path):
     service = AssetMediaService(LocalAssetMediaStore(tmp_path))
     bible = make_bible()
