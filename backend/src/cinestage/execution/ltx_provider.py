@@ -70,6 +70,7 @@ class LtxVideoProvider:
     def __init__(self, *, model_id: str, client: LtxHTTPClient,
                  output_persister: Callable[[dict[str, Any]], dict[str, Any]],
                  media_uri_resolver: Callable[[dict[str, Any]], str] | None = None,
+                 first_frame_approval_verifier: Callable[[dict[str, Any]], bool] | None = None,
                  resolution: str = "1280x720", fps: int = 24,
                  duration_seconds: int = 8, generate_audio: bool = True):
         if model_id not in {"ltx-2-5-fast", "ltx-2-5-pro"}:
@@ -87,6 +88,7 @@ class LtxVideoProvider:
             raise ValueError("unsupported LTX duration for selected model/resolution/FPS")
         self.model_id, self.client, self.output_persister = model_id, client, output_persister
         self.media_uri_resolver = media_uri_resolver
+        self.first_frame_approval_verifier = first_frame_approval_verifier
         self.resolution, self.fps = resolution, fps
         self.duration_seconds, self.generate_audio = duration_seconds, bool(generate_audio)
 
@@ -123,6 +125,9 @@ class LtxVideoProvider:
         media = resolved.get(references[0])
         if media is None:
             raise ProviderConfigurationError("LTX reference image is not present in resolved_media")
+        if media.get("role") == "composite_first_frame":
+            if self.first_frame_approval_verifier is None or not self.first_frame_approval_verifier(media):
+                raise ProviderConfigurationError("composite first frame lacks a valid server-side approval record")
         uri = media.get("uri")
         if not isinstance(uri, str) or not uri.startswith("https://"):
             if self.media_uri_resolver is None:
