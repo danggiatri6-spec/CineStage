@@ -11,8 +11,9 @@ export class GenerationWorkerRuntime {
   #coordinator;
   #bridge;
   #providers;
+  #heartbeatIntervalMs;
 
-  constructor({ coordinator, resultBridge, providers = {} } = {}) {
+  constructor({ coordinator, resultBridge, providers = {}, heartbeatIntervalMs = 10_000 } = {}) {
     if (!coordinator || typeof coordinator.claimNext !== "function" || typeof coordinator.heartbeatWorker !== "function") {
       fail("INVALID_WORKER_COORDINATOR", "GenerationWorkerRuntime requires a WorkerCoordinator.");
     }
@@ -24,9 +25,13 @@ export class GenerationWorkerRuntime {
         fail("INVALID_PROVIDER_ADAPTER", "Provider adapter must implement generate().", { target });
       }
     }
+    if (!Number.isFinite(heartbeatIntervalMs) || heartbeatIntervalMs < 1) {
+      fail("INVALID_HEARTBEAT_INTERVAL", "heartbeatIntervalMs must be a positive finite number.");
+    }
     this.#coordinator = coordinator;
     this.#bridge = resultBridge;
     this.#providers = { ...providers };
+    this.#heartbeatIntervalMs = heartbeatIntervalMs;
   }
 
   async executeNext(workerId) {
@@ -42,15 +47,29 @@ export class GenerationWorkerRuntime {
       return { status: "failed", ...result };
     }
     let output;
+    let heartbeatError = null;
+    const heartbeat = () => {
+      try {
+        this.#coordinator.heartbeatWorker(workerId);
+        this.#coordinator.heartbeatLease({
+          taskId: task.task_id, workerId, leaseToken: task.lease.lease_token
+        });
+      } catch (error) {
+        heartbeatError = error;
+      }
+    };
+    const timer = setInterval(heartbeat, this.#heartbeatIntervalMs);
     try {
       output = await provider.generate({
         task: structuredClone(task),
         idempotencyKey: task.payload?.idempotency_key
       });
+      if (heartbeatError) throw heartbeatError;
       if (!output || typeof output !== "object") {
         fail("INVALID_PROVIDER_OUTPUT", "Provider generate() must return an output descriptor object.", { target: task.target });
       }
     } catch (cause) {
+      if (heartbeatError) throw heartbeatError;
       const error = {
         code: cause?.code ?? "PROVIDER_EXECUTION_FAILED",
         message: cause?.message ?? String(cause),
@@ -60,6 +79,8 @@ export class GenerationWorkerRuntime {
         taskId: task.task_id, workerId, leaseToken: task.lease.lease_token, error
       });
       return { status: "failed", ...result };
+    } finally {
+      clearInterval(timer);
     }
     const result = this.#bridge.complete({
       taskId: task.task_id, workerId, leaseToken: task.lease.lease_token, output
