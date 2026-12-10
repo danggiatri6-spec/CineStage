@@ -16,7 +16,7 @@ The Worker Protocol separates generation scheduling from execution capacity. A w
 Execution is at-least-once, not exactly-once. A worker may finish after its lease expires and another worker has reclaimed the task. The stale worker cannot commit because its lease token no longer matches. External side effects, especially provider submission, also require a stable provider idempotency key. Never expose lease tokens in user-facing UI or ordinary telemetry.
 
 ## Store contract
-The coordinator requires enqueue, claimNext, heartbeatLease, finish, and reapExpired. Every mutation must verify task state, worker ID, lease token, and expiry in the same transaction as the write. claimNext must select and lease atomically across competing workers.
+The coordinator store contract requires enqueue, claimNext, heartbeatLease, finish, reapExpired, get, and cancelTask. Enqueue must be idempotent for an identical immutable task snapshot and reject changed content under an existing task ID. Every mutation must verify task state, worker ID, lease token, and expiry in the same transaction as the write. claimNext must select and lease atomically across competing workers.
 
 ## Desktop versus cloud
 - InMemoryWorkerLeaseStore is for tests and a single-process desktop prototype only; it loses state on restart and is not safe across processes.
