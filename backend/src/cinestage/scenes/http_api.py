@@ -109,6 +109,7 @@ def create_scene_version(scene_id: str, payload: CreateSceneVersionRequest, requ
         scene_version_id=f"scene-ver-{uuid.uuid4().hex}",
         scene_id=scene_id,
         version_number=max(v.version_number for v in package.versions) + 1,
+        state_id=f"scene-state-{uuid.uuid4().hex}",
         identity_anchors=active.identity_anchors,
         fixed_elements=active.fixed_elements,
         variable_elements=active.variable_elements,
