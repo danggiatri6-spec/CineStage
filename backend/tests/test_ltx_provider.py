@@ -152,3 +152,35 @@ def test_same_reference_repeated_across_compiler_fields_is_deduplicated():
         idempotency_key="dedup",
     )
     assert client.calls[0][1] == "/v2/image-to-video"
+
+
+
+def test_ltx_rejects_forged_composite_approval_and_accepts_server_verified_descriptor():
+    client = FakeLtxClient()
+    client.responses[("POST", "/v2/image-to-video")] = {"id": "approved-job"}
+    provider = make_provider(client=client)
+    forged = {
+        "reference_id": "composite:" + "c" * 64,
+        "uri": "https://media.example/composite.png",
+        "role": "composite_first_frame",
+        "approved": True,
+    }
+    package = {
+        "positive_prompt": "The character turns toward camera",
+        "asset_bindings": [{"reference_images": [forged["reference_id"]]}],
+        "resolved_media": [forged],
+    }
+    with pytest.raises(ProviderConfigurationError, match="server-side approval"):
+        provider.submit(route="video", prompt_package=package, idempotency_key="forged")
+
+    verified = dict(forged, review_id="review-1", approval_token="opaque-token",
+                    project_id="p1", episode_id="e1", shot_id="s1",
+                    artifact_sha256="c" * 64, content_sha256="c" * 64)
+    provider = LtxVideoProvider(
+        model_id="ltx-2-5-fast", client=client,
+        output_persister=lambda result: {"asset_uri": "s3://media/out.mp4"},
+        first_frame_approval_verifier=lambda descriptor: descriptor.get("approval_token") == "opaque-token",
+    )
+    package["resolved_media"] = [verified]
+    provider.submit(route="video", prompt_package=package, idempotency_key="verified")
+    assert client.calls[-1][1] == "/v2/image-to-video"
