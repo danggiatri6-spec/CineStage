@@ -191,8 +191,17 @@ export class LtxVideoProvider {
     throwIfAborted(signal);
     const payload = task.payload?.payload;
     if (payload?.target !== "video") fail("LTX_VIDEO_TASK_REQUIRED", "LTX poll requires a compiled video payload.");
+    const identity = String(task.task_id ?? providerJobId);
+    const taskKey = "ltx:" + createHash("sha256").update(identity).digest("hex");
+    const persisted = await this.#jobStore.get(taskKey);
+    if (!persisted || persisted.provider_job_id !== providerJobId) {
+      fail("LTX_PROVIDER_JOB_NOT_BOUND", "Provider job ID is not bound to this immutable CineStage task.", { task_id: task.task_id, provider_job_id: providerJobId });
+    }
     const imageReference = findApprovedImageReference(payload);
-    const endpoint = imageReference ? "image-to-video" : "text-to-video";
+    const endpoint = persisted.endpoint;
+    if (endpoint !== (imageReference ? "image-to-video" : "text-to-video")) {
+      fail("LTX_JOB_ENDPOINT_CONFLICT", "Persisted provider endpoint does not match the task's image-reference mode.", { task_id: task.task_id });
+    }
     const status = await this.#request("/v2/" + endpoint + "/" + encodeURIComponent(providerJobId), { method: "GET", signal });
     if (status.status === "completed") {
       const videoUrl = status.result?.video_url;
