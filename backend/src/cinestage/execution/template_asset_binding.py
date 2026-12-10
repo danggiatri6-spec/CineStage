@@ -46,6 +46,7 @@ def bind_template_inputs(
     asset_bindings: tuple[TemplateAssetInput, ...] = (),
     media_uri_by_reference_id: Mapping[str, str],
     creator_decisions: Mapping[str, str] | None = None,
+    media_input_names: tuple[str, ...] = (),
 ) -> TemplateInputBindingResult:
     """Resolve inputs from approved active assets or explicit creator decisions.
 
@@ -75,7 +76,12 @@ def bind_template_inputs(
         if len(identities) != len(set(identities)):
             raise ValueError(f"input {input_name!r} repeats the same asset reference")
 
+    media_names = set(media_input_names)
+    if media_names - set(required):
+        raise ValueError("media input names must be declared required inputs")
     decisions = dict(creator_decisions or {})
+    if set(decisions) & media_names:
+        raise ValueError("media inputs must be satisfied by approved Asset Bible references")
     if set(decisions) - set(required):
         raise ValueError("creator decisions contain undeclared input names")
     if set(decisions) & set(bindings_by_name):
