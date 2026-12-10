@@ -134,3 +134,21 @@ def test_submit_rejects_multiple_references_instead_of_silently_dropping_them():
             },
             idempotency_key="k",
         )
+
+
+
+def test_same_reference_repeated_across_compiler_fields_is_deduplicated():
+    client = FakeLtxClient()
+    client.responses[("POST", "/v2/image-to-video")] = {"id": "job-dedup"}
+    provider = make_provider(client=client)
+    provider.submit(
+        route="video",
+        prompt_package={
+            "positive_prompt": "shot",
+            "asset_bindings": [{"reference_images": ["same-ref"]}],
+            "task_parameters": {"reference_images": ["same-ref"]},
+            "resolved_media": [{"reference_id": "same-ref", "uri": "https://media.example/ref.png"}],
+        },
+        idempotency_key="dedup",
+    )
+    assert client.calls[0][1] == "/v2/image-to-video"
