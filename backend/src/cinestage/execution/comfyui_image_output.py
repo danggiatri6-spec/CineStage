@@ -10,17 +10,18 @@ from threading import RLock
 from typing import Any, Protocol
 
 
-class ComfyUIImageDownloader(Protocol):
-    def download_image(self, *, filename: str, subfolder: str = "", image_type: str = "output") -> bytes: ...
-
-
 class StoredImageStore:
     """Local immutable image store with provider-job idempotency records."""
 
-    def __init__(self, root: str | Path, *, max_bytes: int = 64 * 1024 * 1024):
+    def __init__(self, root: str | Path, *, public_uri_base: str, max_bytes: int = 64 * 1024 * 1024):
         if max_bytes < 1:
             raise ValueError("max_bytes must be positive")
+        from urllib.parse import urlparse
+        parsed = urlparse(public_uri_base)
+        if parsed.scheme != 'https' or not parsed.netloc or parsed.query or parsed.fragment:
+            raise ValueError('public_uri_base must be an HTTPS base URL')
         self.root = Path(root).expanduser().resolve()
+        self.public_uri_base = public_uri_base.rstrip('/')
         self.max_bytes = max_bytes
         self._lock = RLock()
 
@@ -48,6 +49,7 @@ class StoredImageStore:
         if self.root not in image_path.resolve().parents or self.root not in index_path.resolve().parents:
             raise ValueError("image storage path escapes configured root")
         record = {
+            "uri": f"{self.public_uri_base}/{digest}.{extension}",
             "asset_uri": f"asset://image/{digest}",
             "content_sha256": digest,
             "size_bytes": len(data),
@@ -100,38 +102,23 @@ class StoredImageStore:
 
 
 class ComfyUIImageOutputPersister:
-    """Download exactly one completed ComfyUI image and persist it durably."""
+    """Persist image bytes already downloaded by ComfyUIFirstFrameRuntime."""
 
-    def __init__(self, *, client: ComfyUIImageDownloader, store: StoredImageStore):
-        self.client = client
+    def __init__(self, *, store: StoredImageStore):
         self.store = store
 
-    def __call__(self, descriptor: dict[str, Any]) -> dict[str, Any]:
-        outputs = descriptor.get("outputs")
-        if not isinstance(outputs, dict):
-            raise ValueError("ComfyUI image output descriptor must contain outputs")
-        candidates = []
-        for node_id, output in outputs.items():
-            if not isinstance(output, dict):
-                continue
-            images = output.get("images", [])
-            if isinstance(images, list):
-                for item in images:
-                    if isinstance(item, dict):
-                        candidates.append((str(node_id), item))
-        if len(candidates) != 1:
-            raise RuntimeError("first-frame persistence requires exactly one ComfyUI image output")
-        _, image = candidates[0]
-        filename = image.get("filename")
-        subfolder = image.get("subfolder", "")
-        image_type = image.get("type", "output")
-        if not isinstance(filename, str) or not filename:
-            raise ValueError("ComfyUI image output omitted filename")
-        if not isinstance(subfolder, str) or not isinstance(image_type, str):
-            raise ValueError("ComfyUI image output contains invalid location metadata")
-        data = self.client.download_image(filename=filename, subfolder=subfolder, image_type=image_type)
+    def __call__(self, content: bytes, metadata: dict[str, Any]) -> dict[str, Any]:
         stored = self.store.put_image(
-            data, provider_id=str(descriptor["provider_id"]),
-            provider_job_id=str(descriptor["provider_job_id"]),
+            content,
+            provider_id=str(metadata["provider_id"]),
+            provider_job_id=str(metadata["provider_job_id"]),
         )
-        return stored
+        if stored["content_sha256"] != metadata.get("content_sha256"):
+            raise RuntimeError("persisted image hash does not match runtime output hash")
+        return {
+            "uri": stored["uri"],
+            "asset_uri": stored["asset_uri"],
+            "content_sha256": stored["content_sha256"],
+            "size_bytes": stored["size_bytes"],
+            "content_type": stored["content_type"],
+        }
