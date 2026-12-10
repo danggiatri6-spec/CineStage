@@ -143,7 +143,7 @@ test("LTX provider retries transient polling errors without resubmitting the pai
   const output = await provider.generate({ task: task() });
   assert.equal(output.provider_job_id, "single-job");
   assert.equal(submits, 1);
-  assert.equal(polls, 2);
+  assert.equal(polls, firstPolls + 1);
 });
 
 test("LTX provider rejects invalid caller idempotency keys", async () => {
@@ -180,6 +180,7 @@ test("LTX provider resumes a persisted provider job without submitting twice", a
   const jobStore = new InMemoryLtxJobStore();
   let submissions = 0;
   let polls = 0;
+  let firstPolls = 0;
   const makeProvider = fetchImpl => new LtxVideoProvider({
     apiKey: "test-key", pollIntervalMs: 1, timeoutMs: 8, jobStore,
     outputStore: { putFromUrl: async () => ({ uri: "s3://cinestage/resumed.mp4" }) },
@@ -188,6 +189,7 @@ test("LTX provider resumes a persisted provider job without submitting twice", a
   const first = makeProvider(async (_url, init) => {
     if (init.method === "POST") { submissions += 1; return response({ id: "persisted-ltx-job" }, 202); }
     polls += 1;
+    firstPolls += 1;
     return response({ status: "processing" });
   });
   await assert.rejects(first.generate({ task: task() }), { code: "LTX_POLL_TIMEOUT" });
