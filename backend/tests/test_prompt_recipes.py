@@ -49,6 +49,22 @@ def test_model_specific_recipe_wins_over_provider_wide_recipe():
     assert selected.recipe_id == "kling-v3"
 
 
+def test_global_model_recipe_does_not_outrank_exact_provider_recipe():
+    provider = PromptRecipe(
+        recipe_id="provider", version=1, provider_id="kling",
+        task="text_to_video", input_mode="text",
+    )
+    global_model = PromptRecipe(
+        recipe_id="global-model", version=1, model_id="video-3",
+        task="text_to_video", input_mode="text",
+    )
+    selected = PromptRecipeRegistry((global_model, provider)).select(
+        provider_id="kling", model_id="video-3",
+        task="text_to_video", input_mode="text",
+    )
+    assert selected.recipe_id == "provider"
+
+
 def test_ambiguous_equal_specificity_recipes_fail_closed():
     first = PromptRecipe(
         recipe_id="one", version=1, provider_id="vendor",
@@ -62,6 +78,71 @@ def test_ambiguous_equal_specificity_recipes_fail_closed():
         PromptRecipeRegistry((first, second)).select(
             provider_id="vendor", model_id="unknown",
             task="text_to_video", input_mode="text",
+        )
+
+
+def test_negative_prompt_is_preserved_as_separate_provider_field():
+    recipe = PromptRecipe(
+        recipe_id="separate-negative", version=1,
+        provider_id="vendor", model_id="model-x",
+        task="text_to_video", input_mode="text",
+        negative_prompt_mode="separate",
+    )
+    context = PromptContext(
+        task="text_to_video", input_mode="text",
+        scene="A quiet train station at night",
+        negative_prompt="blurry, distorted faces",
+    )
+    compiled = PromptRecipeRegistry((recipe,)).compile(
+        provider_id="vendor", model_id="model-x", context=context,
+    )
+    assert compiled.negative_prompt == "blurry, distorted faces"
+    assert "Avoid:" not in compiled.prompt
+
+
+def test_inline_negative_prompt_is_compiled_only_when_model_recipe_requires_it():
+    recipe = PromptRecipe(
+        recipe_id="inline-negative", version=1,
+        provider_id="vendor", model_id="model-y",
+        task="text_to_video", input_mode="text",
+        negative_prompt_mode="inline",
+    )
+    context = PromptContext(
+        task="text_to_video", input_mode="text",
+        scene="A quiet train station at night",
+        negative_prompt="blurry, distorted faces",
+    )
+    compiled = PromptRecipeRegistry((recipe,)).compile(
+        provider_id="vendor", model_id="model-y", context=context,
+    )
+    assert "Avoid: blurry, distorted faces" in compiled.prompt
+    assert compiled.negative_prompt is None
+
+
+def test_unsupported_negative_prompt_is_explicitly_omitted():
+    recipe = PromptRecipe(
+        recipe_id="no-negative", version=1,
+        provider_id="vendor", model_id="model-z",
+        task="text_to_video", input_mode="text",
+    )
+    context = PromptContext(
+        task="text_to_video", input_mode="text",
+        scene="A quiet train station at night",
+        negative_prompt="blurry, distorted faces",
+    )
+    compiled = PromptRecipeRegistry((recipe,)).compile(
+        provider_id="vendor", model_id="model-z", context=context,
+    )
+    assert compiled.negative_prompt is None
+    assert "negative_prompt" in compiled.omitted_sections
+
+
+def test_unsupported_recipe_cannot_declare_negative_instructions():
+    with pytest.raises(ValidationError, match="negative instructions"):
+        PromptRecipe(
+            recipe_id="invalid-negative", version=1,
+            task="text_to_video", input_mode="text",
+            negative_instructions=("no blur",),
         )
 
 
