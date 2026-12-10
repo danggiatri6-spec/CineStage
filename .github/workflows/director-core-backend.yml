@@ -5,6 +5,7 @@ on:
     branches:
       - feature/director-core-v1
       - work/ai-video-control-pipeline
+      - work/structured-prompt-compiler
   pull_request:
     paths:
       - "backend/**"
