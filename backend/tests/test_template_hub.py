@@ -19,10 +19,10 @@ from cinestage.execution.template_hub import (
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def sample_intent(**camera_updates):
-    camera = CameraPlan(**camera_updates)
+def sample_intent(camera=None, **camera_updates):
+    camera = camera or CameraPlan(**camera_updates)
     return StructuredShotIntent(
-        task="video",
+        task="image_to_video",
         input_mode="image",
         duration_seconds=3,
         source_shot_id="shot-01",
