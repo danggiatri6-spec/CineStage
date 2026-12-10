@@ -116,3 +116,21 @@ def test_ltx_provider_rejects_wrong_route_and_unknown_endpoint_identity():
         provider.submit(route="keyframe", prompt_package={"positive_prompt": "x"}, idempotency_key="k")
     with pytest.raises(ValueError, match="endpoint prefix"):
         provider.poll("job-without-endpoint")
+
+
+
+def test_submit_rejects_multiple_references_instead_of_silently_dropping_them():
+    provider = make_provider()
+    with pytest.raises(ProviderConfigurationError, match="exactly one"):
+        provider.submit(
+            route="video",
+            prompt_package={
+                "positive_prompt": "shot",
+                "asset_bindings": [{"reference_images": ["ref1", "ref2"]}],
+                "resolved_media": [
+                    {"reference_id": "ref1", "uri": "https://media.example/1.png"},
+                    {"reference_id": "ref2", "uri": "https://media.example/2.png"},
+                ],
+            },
+            idempotency_key="k",
+        )
