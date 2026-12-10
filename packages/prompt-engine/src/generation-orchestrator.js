@@ -131,7 +131,7 @@ export class GenerationOrchestrator {
     if (job.validation.status === "review_required" && !job.validation.review_approved) fail("REVIEW_REQUIRED", "Human review approval is required before submission.");
     if (!this.#transport || typeof this.#transport.submit !== "function") fail("TRANSPORT_NOT_CONFIGURED", "No generation transport adapter is configured.");
     const result = await this.#transport.submit({
-      job_id: job.job_id, idempotency_key: job.idempotency_key, target: job.target,
+      job_id: job.job_id, attempt_count: job.attempt_count + 1, idempotency_key: job.idempotency_key, target: job.target,
       model_profile: job.model_profile, model_version: job.model_version,
       payload: clone(job.payload), asset_version_pins: clone(job.asset_version_pins)
     });
