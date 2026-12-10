@@ -460,6 +460,65 @@ def create_app() -> FastAPI:
             raise
         return {"execution_plan": bound, **authorization}
 
+    @app.get("/api/v1/director/revisions")
+    def list_director_revisions(
+        shot_id: str | None = None,
+        principal: ExecutionPrincipal = Depends(require_execution_principal),
+    ):
+        if "first_frame:use" not in principal.scopes:
+            raise HTTPException(status_code=403, detail="missing required scope: first_frame:use")
+        revisions = getattr(app.state, "revision_store", None)
+        if revisions is None:
+            raise HTTPException(status_code=503, detail="Director revision store is not configured")
+        records = revisions.list_approved_revisions(
+            tenant_id=principal.tenant_id, project_id=principal.project_id, shot_id=shot_id,
+        )
+        return {"revisions": [{
+            "revision_id": item.revision_id,
+            "intent_id": item.intent_id,
+            "parent_revision_id": item.parent_revision_id,
+            "status": item.status,
+            "project_id": item.project_id,
+            "shot_id": item.content.get("shot_id"),
+            "scene_id": item.content.get("scene_id"),
+            "created_at": item.created_at,
+            "approved_at": item.approved_at,
+            "locked_at": item.locked_at,
+            "content_sha256": item.content_sha256,
+        } for item in records]}
+
+    @app.post("/api/v1/director/revisions")
+    def create_director_revision(
+        intent: DirectorIntent,
+        principal: ExecutionPrincipal = Depends(require_execution_principal),
+    ):
+        if "director:write" not in principal.scopes:
+            raise HTTPException(status_code=403, detail="missing required scope: director:write")
+        if intent.project_id != principal.project_id:
+            raise HTTPException(status_code=404, detail="project not found")
+        revisions = getattr(app.state, "revision_store", None)
+        if revisions is None:
+            raise HTTPException(status_code=503, detail="Director revision store is not configured")
+        try:
+            record = revisions.create_revision(
+                intent.model_dump(mode="json", exclude_none=True),
+                created_by=principal.user_id,
+                tenant_id=principal.tenant_id,
+            )
+        except Exception as exc:
+            from .errors import DirectorIntentError
+            if isinstance(exc, DirectorIntentError):
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise
+        return {
+            "revision_id": record.revision_id,
+            "intent_id": record.intent_id,
+            "status": record.status,
+            "project_id": record.project_id,
+            "shot_id": record.content.get("shot_id"),
+            "content_sha256": record.content_sha256,
+        }
+
     @app.post("/api/v1/director/compile", response_model=DirectorExecutionPlan)
     def compile_endpoint(payload: CompileDirectorRequest, principal: ExecutionPrincipal = Depends(require_director_compile_principal)) -> DirectorExecutionPlan:
         findings = validate_director_intent(payload.intent.model_dump(mode="json", exclude_none=True))
