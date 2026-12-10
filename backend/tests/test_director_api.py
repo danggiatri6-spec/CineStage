@@ -144,8 +144,9 @@ def test_configure_generation_provider_rejects_mismatched_capability_identity():
 
 
 
-def test_configure_ltx_provider_registers_exact_model_and_rejects_wrong_identity():
-    from cinestage.director.api import create_app, configure_ltx_provider
+def test_configure_ltx_provider_registers_exact_model_and_rejects_wrong_identity(tmp_path):
+    from cinestage.director.api import create_app, configure_ltx_provider, configure_first_frame_approval_store
+    from cinestage.execution.first_frame_approval_store import FirstFrameApprovalStore
     from cinestage.director.compiler_models import ProviderCapabilities
     from cinestage.execution.ltx_provider import LtxVideoProvider
 
@@ -154,6 +155,8 @@ def test_configure_ltx_provider_registers_exact_model_and_rejects_wrong_identity
             return {}
 
     app = create_app()
+    approval_store = FirstFrameApprovalStore(tmp_path / "approvals.sqlite3")
+    configure_first_frame_approval_store(app, approval_store)
     provider = LtxVideoProvider(
         model_id="ltx-2-5-fast", client=Client(),
         output_persister=lambda result: {"asset_uri": "asset://generated/1"},
@@ -166,6 +169,7 @@ def test_configure_ltx_provider_registers_exact_model_and_rejects_wrong_identity
     )
     configure_ltx_provider(app, provider, capabilities)
     assert app.state.generation_provider_registry.provider_for("ltx", "ltx-2-5-fast") is provider
+    assert provider.first_frame_approval_verifier == approval_store.verify_descriptor
 
     wrong = ProviderCapabilities(
         provider_id="other", model_id="ltx-2-5-fast", capability_version="v1",
