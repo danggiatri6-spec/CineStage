@@ -122,24 +122,55 @@ def import_speech_take_lipsync_into_episode(
         raise SpeechLipSyncImportRejected("target shot actions must be a list")
     line_start_seconds = float(Fraction(line.start_frame, fps))
     line_end_seconds = float(Fraction(line.end_frame, fps))
-    existing_indices = [
-        index for index, action in enumerate(existing)
+    existing_at_end = {
+        action.get("channel")
+        for action in existing
         if isinstance(action, dict)
         and action.get("on") == actor_id
         and action.get("do") == "key"
         and action.get("channel") in _MOUTH_CHANNELS
         and isinstance(action.get("t"), (int, float))
         and not isinstance(action.get("t"), bool)
-        and line_start_seconds <= action["t"] <= line_end_seconds
+        and action["t"] == line_end_seconds
+    }
+    # If another dialogue line already begins at this exclusive end boundary,
+    # preserve its key rather than inserting a duplicate neutral key over it.
+    actions = [
+        action for action in actions
+        if not (action["t"] == line_end_seconds and action["channel"] in existing_at_end)
     ]
-    if existing_indices and not replace_existing_mouth_keys:
+
+    existing_indices = []
+    conflicts = []
+    for index, action in enumerate(existing):
+        if not (
+            isinstance(action, dict)
+            and action.get("on") == actor_id
+            and action.get("do") == "key"
+            and action.get("channel") in _MOUTH_CHANNELS
+            and isinstance(action.get("t"), (int, float))
+            and not isinstance(action.get("t"), bool)
+            and line_start_seconds <= action["t"] < line_end_seconds
+        ):
+            continue
+        existing_indices.append(index)
+        is_neutral = action.get("value") == _MOUTH_DEFAULTS[action["channel"]]
+        if action["t"] != line_start_seconds or not is_neutral:
+            conflicts.append(index)
+
+    if conflicts and not replace_existing_mouth_keys:
         raise SpeechLipSyncImportRejected(
-            "target actor already has mouth keyframes; explicit replacement approval is required"
+            "target actor already has mouth keyframes in this dialogue interval; explicit replacement approval is required"
         )
 
     operations = [
         {"type": "remove_action", "shot_id": shot_id, "index": index}
         for index in reversed(existing_indices)
+        if index in conflicts or (
+            isinstance(existing[index], dict)
+            and existing[index].get("t") == line_start_seconds
+            and existing[index].get("value") == _MOUTH_DEFAULTS.get(existing[index].get("channel"))
+        )
     ]
     operations.extend(
         {"type": "add_action", "shot_id": shot_id, "action": action}
