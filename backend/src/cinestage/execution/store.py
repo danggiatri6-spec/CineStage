@@ -70,6 +70,7 @@ class JobStore:
               plan_sha256 TEXT NOT NULL, route TEXT NOT NULL,
               provider_id TEXT NOT NULL, model_id TEXT NOT NULL,
               estimated_cost REAL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL,
+              scene_context_sha256 TEXT,
               consumed_at TEXT, consumed_job_id TEXT
             );
             CREATE TABLE IF NOT EXISTS job_attempts (
@@ -98,6 +99,8 @@ class JobStore:
                 db.execute("ALTER TABLE authorization_receipts ADD COLUMN tenant_id TEXT")
             if "project_id" not in receipt_columns:
                 db.execute("ALTER TABLE authorization_receipts ADD COLUMN project_id TEXT")
+            if "scene_context_sha256" not in receipt_columns:
+                db.execute("ALTER TABLE authorization_receipts ADD COLUMN scene_context_sha256 TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_tenant_project ON jobs(tenant_id, project_id, created_at)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_claim ON jobs(status, next_attempt_at, next_poll_at, created_at)")
 
@@ -137,7 +140,8 @@ class JobStore:
     def issue_authorization_receipt(self, *, user_id: str, revision_id: str,
             revision_sha256: str, plan_sha256: str, route: str,
             provider_id: str, model_id: str, estimated_cost: float | None,
-            expires_at: datetime, tenant_id: str | None = None, project_id: str | None = None) -> str:
+            expires_at: datetime, tenant_id: str | None = None, project_id: str | None = None,
+            scene_context_sha256: str | None = None) -> str:
         if not user_id.strip() or not revision_id.strip() or not route.strip():
             raise ValueError("user, revision and route are required")
         if (tenant_id is None) != (project_id is None) or (
@@ -151,8 +155,8 @@ class JobStore:
         token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         with closing(self._connect()) as db:
-            db.execute("INSERT INTO authorization_receipts(receipt_hash,user_id,revision_id,revision_sha256,plan_sha256,route,provider_id,model_id,estimated_cost,expires_at,created_at,tenant_id,project_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (token_hash,user_id,revision_id,revision_sha256,plan_sha256,route,provider_id,model_id,estimated_cost,_iso(expires_at),_iso(now),tenant_id,project_id))
+            db.execute("INSERT INTO authorization_receipts(receipt_hash,user_id,revision_id,revision_sha256,plan_sha256,route,provider_id,model_id,estimated_cost,expires_at,created_at,tenant_id,project_id,scene_context_sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (token_hash,user_id,revision_id,revision_sha256,plan_sha256,route,provider_id,model_id,estimated_cost,_iso(expires_at),_iso(now),tenant_id,project_id,scene_context_sha256))
         return token
 
     def create_job_with_receipt(self, *, receipt: str, user_id: str,
@@ -160,7 +164,7 @@ class JobStore:
             idempotency_key: str, route: str, provider_id: str, model_id: str,
             input_snapshot: dict[str, Any], max_attempts: int = 3,
             estimated_cost: float | None = None, tenant_id: str | None = None,
-            project_id: str | None = None) -> tuple[ExecutionJob, bool]:
+            project_id: str | None = None, scene_context_sha256: str | None = None) -> tuple[ExecutionJob, bool]:
         if not idempotency_key.strip() or max_attempts < 1:
             raise ValueError("valid idempotency_key and max_attempts are required")
         if estimated_cost is not None and (not math.isfinite(estimated_cost) or estimated_cost < 0):
@@ -188,6 +192,9 @@ class JobStore:
             if auth["estimated_cost"] != estimated_cost:
                 db.rollback()
                 raise JobConflictError("authorization receipt cost estimate mismatch")
+            if auth["scene_context_sha256"] != scene_context_sha256:
+                db.rollback()
+                raise JobConflictError("authorization receipt scene context does not match the approved scene revisions")
             existing = db.execute("SELECT * FROM jobs WHERE idempotency_key=?", (idempotency_key,)).fetchone()
             if auth["consumed_at"] is not None:
                 if (existing is not None and auth["consumed_job_id"] == existing["job_id"]
