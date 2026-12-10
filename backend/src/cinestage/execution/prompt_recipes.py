@@ -21,7 +21,7 @@ class PromptRecipe(BaseModel):
     model_id: str | None = None
     task: PromptTask
     input_mode: PromptInputMode
-    section_order: tuple[str, ...] = ("scene", "action", "camera", "lighting", "style", "dialogue", "sound", "continuity")
+    section_order: tuple[str, ...] = ("scene", "action", "camera", "lighting", "style", "dialogue", "sound", "continuity", "reference_visual_description")
     include_reference_visual_description: bool = True
     positive_instructions: tuple[str, ...] = ()
     negative_instructions: tuple[str, ...] = ()
