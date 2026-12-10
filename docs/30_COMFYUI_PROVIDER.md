@@ -17,9 +17,11 @@ Construct `ComfyUIProvider` with:
 - `workflows`: approved `WorkflowTemplate` objects imported from ComfyUI API-format JSON.
 - `client`: `UrllibComfyUIClient(base_url, headers, timeout)` or a deployment-specific client.
 - `output_persister`: deployment callback that copies ComfyUI output files into CineStage durable media storage and returns a descriptor containing `asset_uri`.
-- `known_node_classes`: server-side allow-list of installed/approved node classes.
+- `known_node_classes`: server-side allow-list of installed/approved node classes.\n- `media_input_resolver`: required when workflow inputs contain `$media_ref`; securely fetches the signed media URI and uploads it using the deployment-approved ComfyUI upload path, returning the resulting ComfyUI filename.
 
-Do not accept a client-supplied graph at generation time. Select a server-registered workflow ID and exact version. The prompt package must include:
+Do not accept a client-supplied graph at generation time. Select a server-registered workflow ID and exact version. A workflow's logical input contract is declared at import/approval time using `WorkflowPort` and a server-owned `input_bindings` map. For example, `reference_image -> 12.image` and `positive_prompt -> 27.prompt`. Every required port must have a declared node mapping. Client payloads cannot introduce new node targets.
+
+The prompt package must include:
 
 ```json
 {
@@ -35,7 +37,7 @@ Do not accept a client-supplied graph at generation time. Select a server-regist
 }
 ```
 
-Logical `bindings` are checked against declared workflow input ports. `node_bindings` map explicitly to existing `<node_id>.<input_name>` entries in the approved graph. Unknown nodes, unknown inputs, missing required logical ports, unregistered versions, and unresolved node classes fail closed.
+Logical `bindings` are checked against declared workflow input ports and mapped to graph nodes only through the server-owned `input_bindings`. The optional `node_bindings` field is reserved for additional server-approved overrides and cannot override logical input mappings. A `{"$media_ref":"..." }` value resolves against the immutable job's `resolved_media` list and is passed to an injected `media_input_resolver` which must upload the approved image to ComfyUI and return its ComfyUI input filename. ComfyUI's standard LoadImage node expects an uploaded server-side filename; an HTTPS signed URL is not treated as a filename. Unknown nodes, unknown inputs, missing required logical ports, unregistered versions, and unresolved node classes fail closed.
 
 ## API lifecycle
 
@@ -76,3 +78,8 @@ Before claiming a real video-generation path works, add an integration test agai
 - execution status and media URI are visible through the existing CineStage API/UI.
 
 Mock tests do not prove Wan 2.2 or LTX-2.5 workflow compatibility or successful media generation.
+
+
+## Application registration
+
+Use `configure_comfyui_provider(app, provider, capabilities)` from `cinestage.director.api`. This registers the provider/model pair in the same `ProviderRegistry` used by Director capability declarations and the existing `ExecutionService`. Do not instantiate a separate ComfyUI queue or bypass capability negotiation. The capability declaration must match the provider/model identity and explicitly describe supported modes, duration, frame rates, aspect ratios, reference count, and supported controls.
