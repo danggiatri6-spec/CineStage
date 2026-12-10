@@ -7,7 +7,7 @@ import { JsonFileLtxJobStore, InMemoryLtxJobStore } from "../src/ltx-job-store.j
 
 const record = {
   key: "ltx:task-1", task_id: "task-1", provider_job_id: "provider-1",
-  endpoint: "text-to-video", request_fingerprint: "fingerprint-1",
+  endpoint: "text-to-video", request_fingerprint: "fingerprint-1", task_fingerprint: "task-fingerprint-1",
   submitted_at: "2026-12-10T00:00:00.000Z"
 };
 
