@@ -14,6 +14,7 @@ from typing import Any, Protocol
 
 from .scene_detection import SceneDetectionResult, detect_scenes_and_contact_sheet
 from .scene_review import ContinuityReview, RemoteVLMClient, review_contact_sheet
+from .leases import LeaseHeartbeat
 
 
 @dataclass(frozen=True)
@@ -88,40 +89,12 @@ class SceneReviewWorker:
         if task is None:
             return None
         try:
-            video_path = Path(task.video_path).resolve(strict=True)
-            if not video_path.is_file():
-                raise ValueError("claimed scene-review input is not a regular file")
-            size = video_path.stat().st_size
-            if size < 1 or size > self.limits.max_video_bytes:
-                raise ValueError("scene-review video exceeds configured byte limits")
-            task_output_dir = Path(self.limits.output_directory) / hashlib.sha256(
-                task.task_id.encode("utf-8")
-            ).hexdigest()[:24]
-            result: SceneDetectionResult = self.detector(
-                video_path, task_output_dir, max_scenes=self.limits.max_scenes,
-                samples_per_scene=3,
-            )
-            image_uri = self.publisher.publish(
-                local_path=result.contact_sheet_path, tenant_id=task.tenant_id,
-                project_id=task.project_id, task_id=task.task_id,
-            )
-            context = {
-                "project_id": task.project_id, "shot_ids": list(task.shot_ids),
-                "asset_snapshot_id": task.asset_snapshot_id,
-                "asset_snapshot_sha256": task.asset_snapshot_sha256,
-                "scene_count": result.scene_count,
-                "sampled_frame_count": len(result.frames),
-            }
-            review: ContinuityReview = review_contact_sheet(
-                image_uri=image_uri, client=self.vlm_client, context=context,
-                allowed_media_hosts=self.allowed_media_hosts,
-            )
-            payload = {
-                "task_id": task.task_id, "tenant_id": task.tenant_id,
-                "project_id": task.project_id, "scene_count": result.scene_count,
-                "sampled_frame_count": len(result.frames),
-                "contact_sheet_uri": image_uri, "review": review.model_dump(mode="json"),
-            }
+            with LeaseHeartbeat(
+                self.repository, task.task_id, self.worker_id, self.limits.lease_seconds,
+            ) as heartbeat:
+                payload = self._process(task)
+            if heartbeat.error is not None:
+                raise RuntimeError(f"scene-review lease heartbeat failed: {heartbeat.error}")
             self.repository.complete(task.task_id, self.worker_id, result=payload)
             return payload
         except Exception as exc:
@@ -130,3 +103,39 @@ class SceneReviewWorker:
                 error=f"{type(exc).__name__}: {str(exc)[:1000]}",
             )
             return {"task_id": task.task_id, "error": f"{type(exc).__name__}: {str(exc)[:1000]}"}
+
+    def _process(self, task: SceneReviewTask) -> dict[str, Any]:
+        video_path = Path(task.video_path).resolve(strict=True)
+        if not video_path.is_file():
+            raise ValueError("claimed scene-review input is not a regular file")
+        size = video_path.stat().st_size
+        if size < 1 or size > self.limits.max_video_bytes:
+            raise ValueError("scene-review video exceeds configured byte limits")
+        task_output_dir = Path(self.limits.output_directory) / hashlib.sha256(
+            task.task_id.encode("utf-8")
+        ).hexdigest()[:24]
+        result: SceneDetectionResult = self.detector(
+            video_path, task_output_dir, max_scenes=self.limits.max_scenes,
+            samples_per_scene=3,
+        )
+        image_uri = self.publisher.publish(
+            local_path=result.contact_sheet_path, tenant_id=task.tenant_id,
+            project_id=task.project_id, task_id=task.task_id,
+        )
+        context = {
+            "project_id": task.project_id, "shot_ids": list(task.shot_ids),
+            "asset_snapshot_id": task.asset_snapshot_id,
+            "asset_snapshot_sha256": task.asset_snapshot_sha256,
+            "scene_count": result.scene_count,
+            "sampled_frame_count": len(result.frames),
+        }
+        review: ContinuityReview = review_contact_sheet(
+            image_uri=image_uri, client=self.vlm_client, context=context,
+            allowed_media_hosts=self.allowed_media_hosts,
+        )
+        return {
+            "task_id": task.task_id, "tenant_id": task.tenant_id,
+            "project_id": task.project_id, "scene_count": result.scene_count,
+            "sampled_frame_count": len(result.frames),
+            "contact_sheet_uri": image_uri, "review": review.model_dump(mode="json"),
+        }
