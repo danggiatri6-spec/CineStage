@@ -101,9 +101,15 @@ class ScenePackage(SceneModel):
     @model_validator(mode="after")
     def validate_package_integrity(self):
         version_ids = [item.scene_version_id for item in self.versions]
+        version_numbers = [item.version_number for item in self.versions]
+        state_ids = [item.state_id for item in self.versions if item.state_id is not None]
         asset_ids = [item.asset_id for item in self.reference_assets]
         if len(version_ids) != len(set(version_ids)):
             raise ValueError("scene version IDs must be unique")
+        if len(version_numbers) != len(set(version_numbers)):
+            raise ValueError("scene version numbers must be unique")
+        if len(state_ids) != len(set(state_ids)):
+            raise ValueError("scene state IDs must be unique")
         if len(asset_ids) != len(set(asset_ids)):
             raise ValueError("scene reference asset IDs must be unique")
         versions = {item.scene_version_id: item for item in self.versions}
