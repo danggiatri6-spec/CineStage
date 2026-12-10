@@ -70,3 +70,26 @@ test("GenerationOrchestrator submits jobs into the capability-aware worker queue
   assert.equal(task.payload.generation_job_id, job.job_id);
   assert.deepEqual(task.payload.asset_version_pins, [{ asset_id: "loc-1", version: 3 }]);
 });
+
+test("worker transport creates a distinct queue task for each orchestrator retry", async () => {
+  const store = new InMemoryWorkerLeaseStore();
+  const coordinator = new WorkerCoordinator({ store });
+  coordinator.registerWorker({ workerId: "img-worker", capabilities: ["image"] });
+  let providerAttempt = 0;
+  const engine = new GenerationOrchestrator({ transport: new WorkerQueueTransport({ coordinator }) });
+  const job = engine.createJob({
+    compiled: { payload: { prompt: "Portrait" }, validation: { status: "passed", findings: [] }, provenance: { shot_id: "s-retry" } },
+    target: "image", idempotencyKey: "retry-bridge", retryPolicy: { maxAttempts: 1 }
+  });
+  engine.validateJob(job.job_id);
+  const first = await engine.submitJob(job.job_id);
+  assert.equal(first.provider_job_id, "worker:" + job.job_id + ":attempt:1");
+  const firstTask = coordinator.claimNext("img-worker");
+  coordinator.fail({ taskId: firstTask.task_id, workerId: "img-worker", leaseToken: firstTask.lease.lease_token, error: { code: "TEMP", retryable: true } });
+  engine.recordProviderStatus(job.job_id, { status: "failed", error: { code: "TEMP", retryable: true } });
+  engine.retryJob(job.job_id);
+  engine.validateJob(job.job_id);
+  const second = await engine.submitJob(job.job_id);
+  assert.equal(second.provider_job_id, "worker:" + job.job_id + ":attempt:2");
+  assert.equal(coordinator.claimNext("img-worker").task_id, job.job_id + ":attempt:2");
+});
