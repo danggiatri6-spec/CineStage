@@ -98,6 +98,18 @@ function App() {
   const [uploadView, setUploadView] = useState("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadingReference, setUploadingReference] = useState(false);
+  const [firstFrameReviewId, setFirstFrameReviewId] = useState("");
+  const [firstFrameReview, setFirstFrameReview] = useState<{
+    review_id: string; project_id: string; episode_id: string; shot_id: string;
+    status: string; composition_instruction: string; locked_facts: string[];
+    forbidden_changes: string[]; source_reference_ids: string[];
+    source_reference_hashes: string[];
+    artifact: { uri: string; content_sha256: string; mime_type: string; width: number; height: number; renderer_id: string; workflow_version: string };
+  } | null>(null);
+  const [firstFrameBusy, setFirstFrameBusy] = useState(false);
+  const [firstFramePlan, setFirstFramePlan] = useState("");
+  const [firstFrameRevisionId, setFirstFrameRevisionId] = useState("");
+  const [firstFrameAuthorization, setFirstFrameAuthorization] = useState<Record<string, unknown> | null>(null);
 
   useEffect(() => () => {
     for (const source of audioSourcesRef.current) {
@@ -126,6 +138,50 @@ function App() {
       throw new Error(`HTTP ${response.status}: ${detail}`);
     }
     return response;
+  };
+
+  const loadFirstFrameReview = async () => {
+    const id = firstFrameReviewId.trim();
+    if (!id) { setError("請輸入 First-frame Review ID。"); return; }
+    setFirstFrameBusy(true); setError(""); setFirstFrameAuthorization(null);
+    try {
+      const response = await request(`/api/v1/first-frames/reviews/${encodeURIComponent(id)}`);
+      setFirstFrameReview(await response.json());
+    } catch (err) {
+      setFirstFrameReview(null);
+      setError(err instanceof Error ? err.message : "首幀審核載入失敗");
+    } finally { setFirstFrameBusy(false); }
+  };
+
+  const approveFirstFrameReview = async () => {
+    if (!firstFrameReview) return;
+    setFirstFrameBusy(true); setError("");
+    try {
+      const response = await request(`/api/v1/first-frames/reviews/${encodeURIComponent(firstFrameReview.review_id)}/approve`, { method: "POST" });
+      const descriptor = await response.json();
+      setFirstFrameReview((current) => current ? { ...current, status: "approved" } : current);
+      setFirstFrameAuthorization({ approval: descriptor });
+    } catch (err) { setError(err instanceof Error ? err.message : "首幀批准失敗"); }
+    finally { setFirstFrameBusy(false); }
+  };
+
+  const authorizeFirstFrameVideo = async () => {
+    if (!firstFrameReview || !firstFramePlan.trim() || !firstFrameRevisionId.trim()) {
+      setError("請提供已審核的 Director execution plan JSON 和 revision ID。"); return;
+    }
+    let executionPlan: unknown;
+    try { executionPlan = JSON.parse(firstFramePlan); }
+    catch { setError("Execution plan 必須是有效 JSON。"); return; }
+    setFirstFrameBusy(true); setError("");
+    try {
+      const response = await request(
+        `/api/v1/first-frames/reviews/${encodeURIComponent(firstFrameReview.review_id)}/video-authorization`,
+        { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ execution_plan: executionPlan, revision_id: firstFrameRevisionId.trim() }) },
+      );
+      setFirstFrameAuthorization(await response.json());
+    } catch (err) { setError(err instanceof Error ? err.message : "影片授權建立失敗"); }
+    finally { setFirstFrameBusy(false); }
   };
 
   const loadGenerationSnapshot = async () => {
@@ -1012,6 +1068,41 @@ function App() {
               </div>
               {!assetBible.assets.length && <div className="empty-shots">這個 Asset Bible 尚未建立資產。</div>}
             </> : <div className="empty-shots">載入 Asset Bible 後，檢視角色、場景、道具、版本及參考圖審核狀態。此面板目前為唯讀，不會修改資產。</div>}
+          </section>
+
+          <section className="panel-card first-frame-review-panel">
+            <div className="panel-title"><div><span className="step">AI FRAME</span><strong>首幀合成審核與影片交接</strong></div><span className="subtle">HUMAN APPROVAL GATE</span></div>
+            <div className="first-frame-load">
+              <label>Review ID<input value={firstFrameReviewId} onChange={(e) => setFirstFrameReviewId(e.target.value)} placeholder="貼上已建立的 review_id" /></label>
+              <button className="small-button" onClick={() => void loadFirstFrameReview()} disabled={firstFrameBusy}>{firstFrameBusy ? "處理中…" : "載入首幀審核"}</button>
+            </div>
+            {firstFrameReview ? <>
+              <div className="first-frame-meta">
+                <span>PROJECT <strong>{firstFrameReview.project_id}</strong></span>
+                <span>EPISODE <strong>{firstFrameReview.episode_id}</strong></span>
+                <span>SHOT <strong>{firstFrameReview.shot_id}</strong></span>
+                <span>STATUS <strong className={firstFrameReview.status === "approved" ? "approved-text" : "pending-text"}>{firstFrameReview.status.toUpperCase()}</strong></span>
+              </div>
+              <div className="first-frame-preview">
+                <img src={firstFrameReview.artifact.uri} alt="Composed first-frame preview" />
+                <div><strong>{firstFrameReview.artifact.width} × {firstFrameReview.artifact.height}</strong><small>{firstFrameReview.artifact.mime_type} · {firstFrameReview.artifact.renderer_id} · workflow {firstFrameReview.artifact.workflow_version}</small><code>{firstFrameReview.artifact.content_sha256}</code></div>
+              </div>
+              <div className="first-frame-facts">
+                <div><strong>構圖指令</strong><p>{firstFrameReview.composition_instruction}</p></div>
+                <div><strong>必須鎖定</strong><p>{firstFrameReview.locked_facts?.join("；") || "—"}</p></div>
+                <div><strong>禁止變更</strong><p>{firstFrameReview.forbidden_changes?.join("；") || "—"}</p></div>
+              </div>
+              <div className="first-frame-sources"><strong>來源參考圖（版本與雜湊已由後端固定）</strong><small>{firstFrameReview.source_reference_ids.map((id, index) => `${id} · ${firstFrameReview.source_reference_hashes[index]}`).join("\n")}</small></div>
+              {firstFrameReview.status === "pending_review" && <button className="primary-button" onClick={() => void approveFirstFrameReview()} disabled={firstFrameBusy}>批准此首幀</button>}
+              {firstFrameReview.status === "approved" && <>
+                <div className="first-frame-plan">
+                  <label>Director Revision ID<input value={firstFrameRevisionId} onChange={(e) => setFirstFrameRevisionId(e.target.value)} placeholder="已批准／鎖定的 revision ID" /></label>
+                  <label>Execution Plan JSON<textarea value={firstFramePlan} onChange={(e) => setFirstFramePlan(e.target.value)} placeholder='貼上 Director execution plan JSON（必須包含與此首幀相同的 shot_id）' /></label>
+                  <button className="primary-button" onClick={() => void authorizeFirstFrameVideo()} disabled={firstFrameBusy}>驗證並簽發 LTX 影片授權</button>
+                </div>
+              </>}
+              {firstFrameAuthorization && <pre className="first-frame-result">{JSON.stringify(firstFrameAuthorization, null, 2)}</pre>}
+            </> : <div className="empty-shots">首幀合成由後端工作流建立；在此貼入 review ID，可查看實際合成圖、來源證據並執行人工批准。批准後可綁定可信 Director revision 簽發影片執行授權。</div>}
           </section>
 
           <div className="production-grid">
