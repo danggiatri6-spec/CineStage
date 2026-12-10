@@ -43,6 +43,7 @@ class WorkflowTemplate(BaseModel):
     outputs: tuple[WorkflowPort, ...] = ()
     dependencies: tuple[WorkflowDependency, ...] = ()
     parameter_schema: dict[str, Any] = Field(default_factory=dict)
+    input_bindings: dict[str, str] = Field(default_factory=dict)
     source_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     node_classes: tuple[str, ...] = ()
     unresolved_node_classes: tuple[str, ...] = ()
@@ -59,6 +60,16 @@ class WorkflowTemplate(BaseModel):
             raise ValueError("node_classes must be unique")
         if not set(self.unresolved_node_classes).issubset(set(self.node_classes)):
             raise ValueError("unresolved node classes must exist in node_classes")
+        if set(self.input_bindings) - set(input_names):
+            raise ValueError("input_bindings must reference declared workflow input ports")
+        if self.source_format == "comfyui_api":
+            for port_name, target in self.input_bindings.items():
+                if not isinstance(target, str) or "." not in target:
+                    raise ValueError(f"input binding for {port_name} must use '<node_id>.<input_name>'")
+                node_id, input_name = target.split(".", 1)
+                node = self.graph.get(node_id)
+                if not isinstance(node, dict) or not isinstance(node.get("inputs"), dict) or input_name not in node["inputs"]:
+                    raise ValueError(f"input binding for {port_name} targets an unknown node input")
         return self
 
 
@@ -74,6 +85,10 @@ def import_comfyui_workflow(
     version: int = 1,
     source_format: Literal["comfyui_api", "comfyui_ui"] = "comfyui_api",
     known_node_classes: frozenset[str] = frozenset(),
+    inputs: tuple[WorkflowPort, ...] = (),
+    outputs: tuple[WorkflowPort, ...] = (),
+    input_bindings: dict[str, str] | None = None,
+    parameter_schema: dict[str, Any] | None = None,
     max_bytes: int = 20_000_000,
     max_nodes: int = 5_000,
 ) -> WorkflowTemplate:
@@ -139,6 +154,10 @@ def import_comfyui_workflow(
         name=name,
         graph=document,
         dependencies=dependencies,
+        inputs=inputs,
+        outputs=outputs,
+        input_bindings=input_bindings or {},
+        parameter_schema=parameter_schema or {},
         source_sha256=hashlib.sha256(encoded).hexdigest(),
         node_classes=classes,
         unresolved_node_classes=unresolved,
