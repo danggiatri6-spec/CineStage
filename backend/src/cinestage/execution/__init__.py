@@ -3,6 +3,7 @@ from .models import ExecutionJob, JobAttempt, JobAttemptStatus, JobStatus
 from .store import JobStore, JobConflictError, JobNotFoundError
 from .providers import GenerationProvider, ProviderSubmission, ProviderStatus, MockGenerationProvider
 from .comfyui_provider import ComfyUIProvider, UrllibComfyUIClient
+from .ltx_provider import LtxVideoProvider, UrllibLtxClient
 from .workflow_templates import WorkflowTemplate, WorkflowPort, WorkflowDependency, import_comfyui_workflow
 from .service import ExecutionService, AuthorizationError, ExecutionRejectedError
 from .leases import LeaseHeartbeat
@@ -17,7 +18,7 @@ from .scorpio_ai import (
 __all__ = [
     "ExecutionJob", "JobAttempt", "JobAttemptStatus", "JobStatus", "JobStore", "JobConflictError",
     "JobNotFoundError", "GenerationProvider", "ProviderSubmission", "ProviderStatus",
-    "MockGenerationProvider", "ComfyUIProvider", "UrllibComfyUIClient", "WorkflowTemplate", "WorkflowPort", "WorkflowDependency", "import_comfyui_workflow", "ExecutionService", "ExecutionBackend", "ExecutionWorker", "LocalExecutionBackend", "AuthorizationError", "LeaseHeartbeat",
+    "MockGenerationProvider", "ComfyUIProvider", "UrllibComfyUIClient", "LtxVideoProvider", "UrllibLtxClient", "WorkflowTemplate", "WorkflowPort", "WorkflowDependency", "import_comfyui_workflow", "ExecutionService", "ExecutionBackend", "ExecutionWorker", "LocalExecutionBackend", "AuthorizationError", "LeaseHeartbeat",
     "ExecutionRejectedError", "ExecutionPrincipal", "ExecutionAuthenticator", "require_execution_principal", "require_execution_scope", "ScorpioAIConfig", "ScorpioAIProvider",
     "ScorpioAIConfigurationError", "ScorpioAIIntegrationPending", "OIDCConfig", "OIDCJWTAuthenticator", "OIDCConfigurationError",
 ]
