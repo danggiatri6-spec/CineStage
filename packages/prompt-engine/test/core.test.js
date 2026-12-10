@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveAssets, ImageCompiler, VideoCompiler, NativeAnimationCompiler, detectDirectionConflicts, PromptEngineError } from "../src/index.js";
+import { resolveAssets, ImageCompiler, VideoCompiler, NativeAnimationCompiler, detectDirectionConflicts, PromptEngineError, compileShot } from "../src/index.js";
 
 const shot = {
   shot_id: "s1", scene_id: "sc1", sequence: 1,
@@ -56,4 +56,20 @@ test("non-overlapping sequential facing beats are allowed", () => {
     { start_seconds:2, end_seconds:3, action:"back to camera" }
   ] } };
   assert.equal(detectDirectionConflicts(sequential).length, 0);
+});
+
+
+test("compileShot returns payload and version provenance", () => {
+  const result = compileShot({ shot, assetStore: store, target: "video" });
+  assert.equal(result.payload.target, "video");
+  assert.equal(result.provenance.asset_versions.length, 4);
+  assert.equal(result.validation.status, "passed");
+});
+
+test("compileShot blocks unresolved overlapping direction conflicts", () => {
+  const conflicting = { ...shot, shot_direction: { ...shot.shot_direction, timed_beats: [
+    { start_seconds:0, end_seconds:2, action:"facing camera" },
+    { start_seconds:1, end_seconds:3, action:"back to camera" }
+  ] } };
+  assert.throws(() => compileShot({ shot: conflicting, assetStore: store, target: "video" }), e => e.code === "SHOT_CONFLICT");
 });
