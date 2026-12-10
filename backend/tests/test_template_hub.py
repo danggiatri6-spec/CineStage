@@ -103,7 +103,10 @@ def test_search_finds_visual_contract_and_video_task_card_methods():
     records = load_jsonl_records((ROOT / "data/template-catalog.seed.jsonl").read_text())
     visual = search_templates(records, category="film.preproduction", query="visual contract")
     task_cards = search_templates(records, category="ai.workflow", tags=("task-card",))
-    assert [item["template_id"] for item in visual] == ["film.preproduction.visual_contract"]
+    assert {item["template_id"] for item in visual} == {
+        "film.preproduction.visual_contract",
+        "film.visual_contract.immutable_mutable_layers",
+    }
     assert [item["template_id"] for item in task_cards] == ["film.workflow.video_task_card"]
 
 
