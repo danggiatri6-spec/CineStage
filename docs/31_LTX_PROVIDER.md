@@ -25,7 +25,7 @@ provider = LtxVideoProvider(
     duration_seconds=8,
     generate_audio=True,
 )
-configure_generation_provider(app, provider, ltx_capabilities)
+configure_ltx_provider(app, provider, ltx_capabilities)
 ```
 
 The `output_persister` must securely fetch the temporary HTTPS `video_url`, validate content, persist the bytes to the configured media store, register the generated asset, and return a durable `{"asset_uri":"..." }` descriptor. A temporary provider URL is never returned as a completed CineStage asset.
@@ -63,3 +63,10 @@ The constructor validates the LTX-2.5 Fast/Pro model identifiers, supported outp
 4. Run `pytest backend/tests/test_ltx_provider.py backend/tests/test_execution_*.py`.
 5. Run a controlled low-resolution real API smoke test with explicit user authorization and a bounded spend limit.
 6. Verify the final media asset is durable, retrievable, and associated with the originating shot/job.
+
+
+## Registry integration
+
+The Director API exposes `configure_ltx_provider(app, provider, capabilities)`. It validates the provider/model identity and video-mode declaration, then registers the adapter in the same `ProviderRegistry` used by compilation and ExecutionService. Do not create a separate LTX registry or pass a plain dictionary in production.
+
+The LTX adapter normalizes repeated copies of the same reference ID across `asset_bindings` and `task_parameters` before enforcing its one-distinct-reference limit. This matches the compiler's pinned asset contract without mistaking duplicate representations of one image for multiple images.
