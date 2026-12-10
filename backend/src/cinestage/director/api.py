@@ -65,6 +65,20 @@ class FirstFrameVideoAuthorizationRequest(BaseModel):
     ttl_seconds: int = Field(default=300, ge=1, le=900)
     asset_manifest_revision: int | None = Field(default=None, ge=1)
 
+class DirectorRevisionPlanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    bible_id: str = Field(min_length=1)
+    provider_id: str = Field(min_length=1)
+    model_id: str = Field(min_length=1)
+    mode: str = "video"
+    duration_seconds: float | None = Field(default=None, gt=0)
+    fps: float | None = Field(default=None, gt=0)
+    aspect_ratio: str = "16:9"
+    resolution: str = "1080p"
+    keyframe_count: int = Field(default=1, ge=1, le=120)
+    include_animation_stage: bool = False
+
+
 class CompileDirectorRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     intent: DirectorIntent
@@ -527,6 +541,78 @@ def create_app() -> FastAPI:
             "shot_id": record.content.get("shot_id"),
             "content_sha256": record.content_sha256,
         }
+
+    @app.get("/api/v1/director/provider-capabilities")
+    def list_director_provider_capabilities(
+        principal: ExecutionPrincipal = Depends(require_execution_principal),
+    ):
+        if "director:compile" not in principal.scopes:
+            raise HTTPException(status_code=403, detail="missing required scope: director:compile")
+        registry = app.state.generation_provider_registry
+        return {"capabilities": [
+            item.model_dump(mode="json") for item in registry.capability_catalogue()
+        ]}
+
+    @app.post("/api/v1/director/revisions/{revision_id}/execution-plan")
+    def compile_revision_execution_plan(
+        revision_id: str,
+        payload: DirectorRevisionPlanRequest,
+        principal: ExecutionPrincipal = Depends(require_execution_principal),
+    ):
+        if "director:compile" not in principal.scopes:
+            raise HTTPException(status_code=403, detail="missing required scope: director:compile")
+        revisions = getattr(app.state, "revision_store", None)
+        repository = getattr(app.state, "asset_bible_repository", None)
+        registry = app.state.generation_provider_registry
+        if revisions is None or repository is None:
+            raise HTTPException(status_code=503, detail="Director revisions and Asset Bible services must be configured")
+        try:
+            record = revisions.get_revision(
+                revision_id, tenant_id=principal.tenant_id, project_id=principal.project_id,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Director revision not found") from exc
+        if record.status not in {"approved", "locked"} or not revisions.verify_integrity(revision_id):
+            raise HTTPException(status_code=409, detail="Director revision is not approved or its integrity check failed")
+        if payload.mode not in {"keyframe", "video", "hybrid"}:
+            raise HTTPException(status_code=422, detail="mode must be keyframe, video, or hybrid")
+        try:
+            bible = repository.get(
+                tenant_id=principal.tenant_id,
+                project_id=principal.project_id,
+                bible_id=payload.bible_id,
+            )
+            if bible.project_id != principal.project_id:
+                raise ValueError("Asset Bible belongs to a different project")
+            snapshot = AssetSnapshot.from_asset_bible(bible)
+            capabilities = registry.capabilities_for(payload.provider_id, payload.model_id)
+            intent = dict(record.content)
+            shot_id = intent.get("shot_id")
+            if not shot_id:
+                raise ValueError("Director revision does not declare shot_id")
+            compilation_request = CompilationRequest(
+                mode=payload.mode,
+                scene_id=intent.get("scene_id"),
+                shot_id=shot_id,
+                duration_seconds=payload.duration_seconds,
+                fps=payload.fps,
+                aspect_ratio=payload.aspect_ratio,
+                resolution=payload.resolution,
+                keyframe_count=payload.keyframe_count,
+                include_animation_stage=payload.include_animation_stage,
+            )
+            result = compile_director_plan(
+                intent, snapshot, capabilities, compilation_request,
+                revision_status=record.status,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=422, detail="requested provider/model is not registered") from exc
+        except Exception as exc:
+            from .plan_compiler import DirectorPlanCompilationError
+            if isinstance(exc, DirectorPlanCompilationError):
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise HTTPException(status_code=422, detail="Director execution plan compilation failed") from exc
+        return result.model_dump(mode="json")
 
     @app.post("/api/v1/director/revisions/{revision_id}/approve")
     def approve_director_revision(
