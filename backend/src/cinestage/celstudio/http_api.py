@@ -30,6 +30,8 @@ from .native import NativeCelStudioUnavailable, NativeCelStudioRenderError
 from .intelligence import build_celstudio_intelligence
 from .storage import SeriesWorkspaceNotFound
 from .render_export import NativeEpisodeExportError, render_episode_video
+from cinestage.editorial.dialogue import DialogueLine, SpeechTake
+from .speech_bridge import SpeechLipSyncImportRejected, import_speech_take_lipsync_into_episode
 
 
 router = APIRouter(prefix="/api/v1/celstudio/projects", tags=["celstudio"])
@@ -111,6 +113,18 @@ class DirectorSequenceImportRequest(BaseModel):
     default_scale: float = Field(default=1.0, gt=0)
     look_duration: float = Field(default=0.18, gt=0, le=10)
     expression_duration: float = Field(default=0.28, gt=0, le=10)
+
+
+
+
+class SpeechLipSyncImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    line: DialogueLine
+    take: SpeechTake
+    shot_id: str = Field(min_length=1, max_length=160)
+    actor_id: str = Field(min_length=1, max_length=160)
+    expected_revision: int = Field(ge=0)
+    replace_existing_mouth_keys: bool = False
 
 
 class SaveNativeEpisodeRequest(BaseModel):
@@ -575,6 +589,35 @@ def get_series_episode_audio_waveform(
     try:
         return reader(root, episode_id, media_path, buckets=buckets)
     except Exception as exc:
+        raise _translate(exc) from exc
+
+
+
+
+@series_router.post("/{series_id}/episodes/{episode_id}/speech-lipsync-import")
+def import_speech_lipsync_to_series_episode(
+    series_id: str, episode_id: str, payload: SpeechLipSyncImportRequest,
+    request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Commit explicit SpeechTake alignment as native Puppet mouth keys."""
+    adapter, root = _series(request, series_id, principal, write=True)
+    try:
+        return import_speech_take_lipsync_into_episode(
+            payload.line, payload.take, adapter, root, episode_id,
+            shot_id=payload.shot_id,
+            actor_id=payload.actor_id,
+            expected_revision=payload.expected_revision,
+            replace_existing_mouth_keys=payload.replace_existing_mouth_keys,
+        )
+    except SpeechLipSyncImportRejected as exc:
+        detail = str(exc)
+        if "revision conflict" in detail:
+            raise HTTPException(status_code=409, detail=detail) from exc
+        raise HTTPException(status_code=422, detail=detail) from exc
+    except Exception as exc:
+        if exc.__class__.__name__ == "ScriptError":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         raise _translate(exc) from exc
 
 
