@@ -17,6 +17,7 @@ from cinestage.assets.repository import AssetBibleRepository
 from cinestage.celstudio.manifest_repository import CelStudioAssetManifestRepository
 from cinestage.execution.providers import ProviderRegistry, GenerationProvider
 from cinestage.execution.comfyui_provider import ComfyUIProvider
+from cinestage.execution.ltx_provider import LtxVideoProvider
 
 
 class CompileDirectorRequest(BaseModel):
@@ -122,6 +123,19 @@ def configure_comfyui_provider(
         raise TypeError("provider must be a ComfyUIProvider")
     if capabilities.provider_id != "comfyui" or capabilities.model_id != provider.model_id:
         raise ValueError("ComfyUI provider and capability declaration must identify the same model")
+    configure_generation_provider(app, provider, capabilities)
+
+
+def configure_ltx_provider(
+    app: FastAPI, provider: LtxVideoProvider, capabilities: ProviderCapabilities,
+) -> None:
+    """Install LTX in the authoritative registry shared by compilation and execution."""
+    if not isinstance(provider, LtxVideoProvider):
+        raise TypeError("provider must be an LtxVideoProvider")
+    if capabilities.provider_id != provider.provider_id or capabilities.model_id != provider.model_id:
+        raise ValueError("LTX provider and capability declaration must identify the same model")
+    if "video" not in capabilities.supported_modes:
+        raise ValueError("LTX capability declaration must include video mode")
     configure_generation_provider(app, provider, capabilities)
 
 
