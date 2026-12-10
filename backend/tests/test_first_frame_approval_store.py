@@ -112,3 +112,20 @@ def test_existing_global_reference_unique_schema_is_migrated_without_data_loss(t
     assert rows == [("tenant-a", "review-old", "shared-ref")]
     assert "reference_id TEXT NOT NULL UNIQUE" not in schema
     assert "UNIQUE (tenant_id, reference_id)" in schema
+
+
+def test_identical_composite_reference_can_be_approved_by_separate_tenants(tmp_path):
+    store = FirstFrameApprovalStore(tmp_path / "approvals.sqlite3")
+    review_a = make_review()
+    review_b = make_review()
+    descriptor_a = store.approve(
+        review_a, tenant_id="tenant-a", reviewer_id="creator-a",
+        approved_at="2026-12-10T12:00:00Z",
+    )
+    descriptor_b = store.approve(
+        review_b, tenant_id="tenant-b", reviewer_id="creator-b",
+        approved_at="2026-12-10T12:00:00Z",
+    )
+    assert descriptor_a["reference_id"] == descriptor_b["reference_id"]
+    assert store.verify_descriptor(descriptor_a)
+    assert store.verify_descriptor(descriptor_b)
