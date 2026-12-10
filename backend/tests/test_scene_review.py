@@ -2,7 +2,9 @@ from datetime import datetime, timezone
 
 import pytest
 
-from cinestage.execution.scene_review import (\n    ContinuityReview, evaluate_continuity_review, review_contact_sheet,\n)
+from cinestage.execution.scene_review import (
+    ContinuityFinding, ContinuityReview, evaluate_continuity_review, review_contact_sheet,
+)
 
 
 class FakeVLM:
@@ -77,7 +79,6 @@ def _review(findings):
 
 
 def test_high_confidence_critical_finding_blocks_progression():
-    from cinestage.execution.scene_review import ContinuityFinding
     result = evaluate_continuity_review(_review([ContinuityFinding(
         category="character", severity="critical", summary="Identity mismatch.",
         shot_ids=["s1"], confidence=0.94,
