@@ -116,8 +116,11 @@ def bind_template_inputs(
         if len(matches) != 1:
             raise ValueError(f"reference {binding.reference_id!r} is not approved on active version {version.version_id!r}")
         reference = matches[0]
-        if not reference.content_sha256 or reference.content_sha256 != reference.reference_id:
-            raise ValueError(f"reference {reference.reference_id!r} is not content-addressed by its SHA-256")
+        # reference_id is an opaque stable identifier; the digest is a separate
+        # integrity field and must not be assumed to equal that identifier.
+        import re
+        if not isinstance(reference.content_sha256, str) or re.fullmatch(r"[a-f0-9]{64}", reference.content_sha256) is None:
+            raise ValueError(f"reference {reference.reference_id!r} has no valid content SHA-256")
         uri = media_uri_by_reference_id.get(reference.reference_id)
         if not isinstance(uri, str) or not uri.strip():
             raise ValueError(f"reference {reference.reference_id!r} has no resolved provider media URI")
