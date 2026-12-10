@@ -422,7 +422,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="Director revision not found") from exc
         if trusted_revision.status not in {"approved", "locked"} or not revisions.verify_integrity(payload.revision_id):
             raise HTTPException(status_code=409, detail="Director revision is not approved or its integrity check failed")
-        if trusted_revision.content.get("project_id") != principal.project_id:
+        if trusted_revision.tenant_id != principal.tenant_id or trusted_revision.content.get("project_id") != principal.project_id:
             raise HTTPException(status_code=404, detail="Director revision not found in this project")
         if trusted_revision.content.get("shot_id") != approved["shot_id"]:
             raise HTTPException(status_code=409, detail="approved first frame does not belong to the trusted Director revision shot")
