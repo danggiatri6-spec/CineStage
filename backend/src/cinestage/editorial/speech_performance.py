@@ -112,3 +112,47 @@ def speech_take_actions_for_celstudio(
         shot_start_frame=shot_start_frame, shot_duration_frames=shot_duration_frames,
     )
     return viseme_actions_for_celstudio(track, duration_frames=shot_duration_frames)
+
+
+def speech_take_to_performance_track(
+    take: SpeechTake,
+    *,
+    actor_id: str,
+    fps_num: int,
+    fps_den: int = 1,
+    duration_frames: int,
+) -> PerformanceTrack:
+    """Create a take-relative performance track when no dialogue offset is needed."""
+    if not isinstance(take, SpeechTake):
+        raise TypeError("take must be a SpeechTake")
+    if take.alignment_status in {AlignmentStatus.UNAVAILABLE, AlignmentStatus.PENDING}:
+        raise ValueError("speech take has no completed alignment")
+    if not take.alignment:
+        raise ValueError("speech take alignment is empty")
+    if any(item.phoneme is None or item.viseme is None for item in take.alignment):
+        raise ValueError("every lip-sync alignment item must provide explicit phoneme and viseme labels")
+    phonemes = tuple(
+        PhonemeEvent(
+            phoneme=item.phoneme,
+            start_sample=item.start_sample,
+            end_sample=item.end_sample,
+            viseme=item.viseme,
+        )
+        for item in take.alignment
+    )
+    base = PerformanceTrack(
+        actor_id=actor_id,
+        sample_rate=take.sample_rate,
+        fps_num=fps_num,
+        fps_den=fps_den,
+        phonemes=phonemes,
+    )
+    visemes = phoneme_viseme_keyframes(base, duration_frames=duration_frames)
+    return PerformanceTrack(
+        actor_id=actor_id,
+        sample_rate=take.sample_rate,
+        fps_num=fps_num,
+        fps_den=fps_den,
+        phonemes=phonemes,
+        visemes=visemes,
+    )
