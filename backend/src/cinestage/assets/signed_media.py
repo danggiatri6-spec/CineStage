@@ -107,6 +107,49 @@ class SignedAssetMediaResolver:
             raise ValueError("reference image content hash binding is invalid")
         return reference
 
+    def resolve_reference(self, *, reference_id: str, tenant_id: str,
+                          project_id: str, bible_id: str) -> ProviderMediaReference:
+        """Issue a short-lived URL for one approved active reference without requiring
+        the entire Asset Bible to be generation-ready.
+        """
+        bible = self.repository.get(
+            tenant_id=tenant_id, project_id=project_id, bible_id=bible_id)
+        matches = []
+        for asset in bible.assets:
+            version = asset.active_version
+            if version is None:
+                continue
+            if any(item.reference_id == reference_id for item in version.reference_images):
+                matches.append((asset, version))
+        if len(matches) != 1:
+            raise ValueError("reference image is not uniquely bound to an active project asset")
+        asset, version = matches[0]
+        if not version.approved:
+            raise ValueError("reference image asset version is not approved")
+        reference = self._approved_reference(
+            tenant_id=tenant_id, project_id=project_id, bible_id=bible_id,
+            revision=bible.revision, asset_id=asset.asset_id,
+            version_id=version.version_id, reference_id=reference_id,
+        )
+        data = self.media_store.read(reference_id)
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != reference.content_sha256:
+            raise ValueError("stored media content hash does not match approved Asset Bible reference")
+        mime_type = _mime(data)
+        expires_at = datetime.now(timezone.utc) + timedelta(seconds=self.ttl_seconds)
+        claims = {
+            "tenant_id": tenant_id, "project_id": project_id, "bible_id": bible_id,
+            "revision": bible.revision, "asset_id": asset.asset_id, "version_id": version.version_id,
+            "reference_id": reference_id, "content_sha256": digest, "mime_type": mime_type,
+            "exp": int(expires_at.timestamp()),
+        }
+        token = self.tokens.issue(claims)
+        uri = f"{self.public_base_url}/api/v1/assets/provider-media/{token}"
+        return ProviderMediaReference(
+            reference_id=reference_id, uri=uri, mime_type=mime_type,
+            content_sha256=digest, expires_at=expires_at,
+        )
+
     def resolve(self, *, reference_id: str, tenant_id: str, project_id: str,
                 asset_snapshot_id: str, asset_snapshot_version: str,
                 asset_snapshot_sha256: str) -> ProviderMediaReference:
