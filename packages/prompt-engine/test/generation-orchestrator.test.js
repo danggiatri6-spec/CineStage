@@ -68,3 +68,15 @@ test("keeps image, video and native animation as independent targets", () => {
   }
   assert.throws(() => engine.createJob({ compiled: compiled(), target: "keyframe_required_video", idempotencyKey: "bad" }), { code: "UNKNOWN_TARGET" });
 });
+
+test("records provider-confirmed success and rejects changes after terminal state", async () => {
+  const engine = new GenerationOrchestrator({ transport: { submit: async () => ({ providerJobId: "provider-42" }) } });
+  const job = engine.createJob({ compiled: compiled(), target: "image", idempotencyKey: "success-path" });
+  engine.validateJob(job.job_id);
+  await engine.submitJob(job.job_id);
+  assert.equal(engine.recordProviderStatus(job.job_id, { status: "running" }).state, "running");
+  const done = engine.recordProviderStatus(job.job_id, { status: "succeeded", output: { mediaId: "media-1" } });
+  assert.equal(done.state, "succeeded");
+  assert.deepEqual(done.output, { mediaId: "media-1" });
+  assert.throws(() => engine.recordProviderStatus(job.job_id, { status: "failed" }), { code: "INVALID_STATE_TRANSITION" });
+});
