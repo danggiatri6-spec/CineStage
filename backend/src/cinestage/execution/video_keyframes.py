@@ -53,6 +53,6 @@ class FFmpegKeyframeExtractor:
         frame = result.stdout
         if not frame or len(frame) > self.max_output_bytes:
             raise ValueError("extracted keyframe is empty or exceeds the configured limit")
-        if not (frame.startswith(b"\\xff\\xd8\\xff") and frame.endswith(b"\\xff\\xd9")):
+        if not (frame.startswith(b"\xff\xd8\xff") and frame.endswith(b"\xff\xd9")):
             raise ValueError("FFmpeg output is not a complete JPEG image")
         return frame
