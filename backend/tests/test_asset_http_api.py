@@ -16,7 +16,7 @@ class TestAuthenticator:
     def authenticate(self, request):
         return ExecutionPrincipal(
             user_id="user-1", tenant_id="tenant-1", project_id="project-1",
-            scopes=frozenset({"assets:read", "assets:write", "assets:review"}),
+            scopes=frozenset({"assets:read", "assets:write", "assets:review", "execution:read"}),
         )
 
 
@@ -227,3 +227,58 @@ def test_generation_snapshot_rejects_unapproved_active_version(tmp_path):
     response = client.get("/api/v1/assets/bibles/bible-1/snapshot")
     assert response.status_code == 409
     assert "not generation-ready" in response.json()["detail"]
+
+
+
+def test_generated_video_keyframe_import_creates_unapproved_asset_reference(tmp_path):
+    from types import SimpleNamespace
+
+    client, repository = configured_client(tmp_path)
+    app = client.app
+    mp4_digest = "a" * 64
+    app.state.execution_service = SimpleNamespace(get_job=lambda job_id, principal: SimpleNamespace(
+        job_id=job_id, status="succeeded",
+        output={
+            "asset_uri": f"asset://video/{mp4_digest}",
+            "content_sha256": mp4_digest,
+            "duration_seconds": 8,
+            "provenance": {"review_status": "pending_review"},
+        },
+    ))
+    app.state.generated_video_store = SimpleNamespace(read_video=lambda digest: b"valid-mp4")
+    jpeg = b"\\xff\\xd8\\xffgenerated-frame\\xff\\xd9"
+    app.state.video_keyframe_extractor = SimpleNamespace(
+        extract_jpeg=lambda data, timestamp_seconds: jpeg,
+    )
+    response = client.post(
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions/character-v1/references/from-job/job-123",
+        json={"expected_revision": 1, "timestamp_seconds": 2.5, "role": "expression", "view": "close-up"},
+    )
+    assert response.status_code == 201, response.text
+    payload = response.json()
+    assert payload["review_required"] is True
+    assert payload["source"]["job_id"] == "job-123"
+    assert payload["source"]["video_sha256"] == mp4_digest
+    assert payload["reference"]["approved"] is False
+    assert payload["reference"]["role"] == "expression"
+    saved = repository.get(tenant_id="tenant-1", project_id="project-1", bible_id="bible-1")
+    assert saved.revision == 2
+    assert saved.assets[0].versions[0].reference_images[0].approved is False
+
+
+def test_generated_video_keyframe_import_rejects_non_pending_or_forged_output(tmp_path):
+    from types import SimpleNamespace
+
+    client, _ = configured_client(tmp_path)
+    client.app.state.execution_service = SimpleNamespace(get_job=lambda job_id, principal: SimpleNamespace(
+        job_id=job_id, status="succeeded",
+        output={"asset_uri": "https://evil.example/video.mp4", "content_sha256": "b" * 64,
+                "provenance": {"review_status": "approved"}},
+    ))
+    client.app.state.generated_video_store = SimpleNamespace(read_video=lambda digest: b"")
+    client.app.state.video_keyframe_extractor = SimpleNamespace(extract_jpeg=lambda *args, **kwargs: b"")
+    response = client.post(
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions/character-v1/references/from-job/job-123",
+        json={"expected_revision": 1, "timestamp_seconds": 1, "role": "front"},
+    )
+    assert response.status_code == 409
