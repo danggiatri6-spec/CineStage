@@ -34,6 +34,15 @@ class AssetMediaService:
         existing = next((item for item in version.reference_images
                          if item.reference_id == stored.reference_id), None)
         if existing is not None:
+            # The media digest is the stable reference ID. A retry may reuse it
+            # only when its semantic classification is identical; silently
+            # returning an existing reference with a different role/view would
+            # make the caller believe metadata was updated when it was not.
+            if existing.role != role or existing.view != view:
+                raise ValueError(
+                    "identical reference image already exists with a different role or view; "
+                    "use a distinct image or explicitly edit the existing reference"
+                )
             return AssetReferenceUpload(bible=bible, media=stored, reference=existing)
         reference = AssetReferenceImage(
             reference_id=stored.reference_id, asset_version_id=version_id,
