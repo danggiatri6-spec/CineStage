@@ -119,3 +119,66 @@ def test_catalogue_mismatch_is_reported_without_silent_action_rewrite():
     )
     assert any(f["code"] == "celstudio.native_verb_unavailable" for f in result.findings)
     assert result.script["shots"][0]["actions"][-1]["do"] == "face"
+
+
+
+def test_compiles_time_coded_gaze_event_to_native_look_at():
+    hero = plan().blocking[0]
+    sidekick = {
+        "actor_id": "sidekick",
+        "root_transform": {
+            "position": {"x": 2, "y": 0, "z": 0},
+            "rotation": {"x": 0, "y": 0.7071067811865475, "z": 0, "w": 0.7071067811865476},
+        },
+        "path": [],
+    }
+    timed_performance = {
+        "actor_id": "hero",
+        "emotional_state": "surprise",
+        "gaze_events": [{
+            "type": "look_at",
+            "interval": {"start": 1.0, "end": 2.0},
+            "target": {"entity": {"entity_id": "sidekick"}},
+            "transition_seconds": 0.4,
+        }],
+    }
+    two_actor_plan = plan(
+        participants=({"actor_id": "hero"}, {"actor_id": "sidekick"}),
+        blocking=(hero, sidekick),
+        performances=(timed_performance,),
+    )
+    two_actor_mapping = CelStudioDirectorMapping(
+        set_name="room",
+        character_by_actor={"hero": "hero-rig", "sidekick": "sidekick-rig"},
+        projection=CelStudioProjection(100, 500, 700),
+    )
+    script = base_script()
+    script["characters"]["sidekick-rig"] = {}
+
+    result = NativeAnimationCompiler().compile(two_actor_plan, script, two_actor_mapping)
+    look_actions = [
+        action for action in result.script["shots"][0]["actions"]
+        if action["do"] == "look_at" and action["t"] == 1.0
+    ]
+    assert len(look_actions) == 1
+    assert look_actions[0]["on"] == "hero"
+    assert look_actions[0]["dur"] == 0.4
+    assert look_actions[0]["target"] == [700.0, 700.0]
+
+
+def test_timed_gaze_outside_shot_is_review_finding_not_silently_clamped():
+    timed_performance = {
+        "actor_id": "hero",
+        "gaze_events": [{
+            "type": "look_at",
+            "interval": {"start": 3.5, "end": 4.5},
+            "target": {"entity": {"entity_id": "hero"}},
+        }],
+    }
+    result = NativeAnimationCompiler().compile(
+        plan(performances=(timed_performance,)), base_script(), mapping()
+    )
+    assert any(
+        finding["code"] == "celstudio.gaze_event_time_invalid"
+        for finding in result.findings
+    )
