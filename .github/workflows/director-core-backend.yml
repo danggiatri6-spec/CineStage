@@ -5,6 +5,7 @@ on:
     branches:
       - feature/director-core-v1
       - work/ai-video-control-pipeline
+      - work/shot-take-history
   pull_request:
     paths:
       - "backend/**"
