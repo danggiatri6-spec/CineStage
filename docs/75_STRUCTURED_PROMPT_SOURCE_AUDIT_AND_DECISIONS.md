@@ -116,3 +116,12 @@ P2: Slate-style coverage planning and sequence chunk handoffs; Shotkit-style rev
 ## 8. Decision
 
 CineStage should use one canonical shot-intent model and multiple deterministic compilers: video-provider compiler(s), CelStudio native-animation compiler, audio/voice compiler and storyboard/production-document exporter. Do not create separate competing prompt databases per model. Store reusable knowledge as structured templates and capability manifests, and compile it only at execution time.
+
+
+## 9. Scene reference submission and continuity (normative requirement)
+
+A newly discovered screenplay location must enter a `reference_required` state and receive a creator-approved master scene reference before formal video generation. Repeated appearances of the same story location must resolve to the same stable `scene_id`; shots bind to a scene version/state and explicit reference asset IDs, not merely a text name. Reuse the approved master reference plus the best matching approved viewpoint/state reference. Missing viewpoints must trigger a request to derive or submit a view, never a silent fallback to an unrelated scene.
+
+Scene identity anchors (spatial layout, architecture, doors/windows, fixed furniture/props, terrain, materials and style) are preserved by default. Story-driven changes such as day/night, weather, destruction or moved objects are represented as approved scene states/versions under the same scene ID, with screenplay evidence and change records. AI observations are not creator approval; inferred facts remain reviewable and cannot overwrite creator-locked facts. Every take records scene ID, version/state, reference asset IDs and hashes so old outputs remain reproducible.
+
+The complete product flow, data contracts, UI gates, AI pipeline, continuity rules, integration points and acceptance tests are specified in [docs/76_SCENE_REFERENCE_CONTINUITY_REQUIREMENTS.md](76_SCENE_REFERENCE_CONTINUITY_REQUIREMENTS.md). This is a requirement, not a claim that the feature is already implemented.
