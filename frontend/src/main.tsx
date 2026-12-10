@@ -166,16 +166,10 @@ function App() {
           project_id: assetBible.project_id,
           episode_id: episodeId.trim(),
           shot_id: selectedShot,
-          references: candidates.map(({ asset, version, reference }) => ({
+          // Send opaque IDs only. The API resolves ownership, active version,
+          // approval, role, URI and digest from the tenant's trusted asset repository.
+          references: candidates.map(({ reference }) => ({
             reference_id: reference.reference_id,
-            asset_id: asset.asset_id,
-            asset_version_id: version.version_id,
-            role: reference.role,
-            // These client fields are untrusted placeholders. The server-side reference authorizer
-            // must resolve canonical URI and SHA-256 from the tenant's asset store.
-            content_sha256: "0".repeat(64),
-            uri: "https://untrusted-reference.invalid/" + encodeURIComponent(reference.reference_id),
-            approved: true,
           })),
           composition_instruction: firstFrameInstruction.trim(),
           locked_facts: firstFrameLockedFacts.split("\n").map((value) => value.trim()).filter(Boolean),
