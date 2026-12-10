@@ -46,3 +46,28 @@ running in a separate process must install the same scene repository and media r
 
 Remaining integration: screenplay scene detection/entity resolution, UI authoring and
 reference approval, and ShotTake ledger fields for scene version/reference provenance.
+
+
+## Server bootstrap
+
+Use one shared media store for both scene uploads and Asset Bible references:
+
+```python
+media_store = LocalAssetMediaStore(data_root / "media")
+configure_asset_services(
+    app,
+    repository=asset_bible_repository,
+    media_store=media_store,
+    provider_media_public_base_url="https://media.example.com",
+    provider_media_signing_secret=provider_media_secret,
+)
+configure_scene_services(
+    app,
+    repository=SQLiteSceneRepository(data_root / "scenes.sqlite3"),
+    media_store=media_store,
+)
+```
+
+The HTTPS origin and signing secret are deployment configuration, not client input.
+If scene and Asset Bible media stores differ, bootstrap fails rather than issuing
+provider URLs for media the resolver cannot verify.
