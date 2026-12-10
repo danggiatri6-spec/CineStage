@@ -147,7 +147,129 @@ def configure_comfyui_provider(
     configure_generation_provider(app, provider, capabilities)
 
 
+def configure_first_frame_composer(app: FastAPI, composer) -> None:
+    """Install the reviewed multi-reference renderer/composer during worker bootstrap.
+
+    The composer must expose prepare(request, review_id=...). This is intentionally
+    deployment-injected: no default ComfyUI graph or custom node is assumed.
+    """
+    if not callable(getattr(composer, "prepare", None)):
+        raise TypeError("composer must implement prepare(request, review_id=...)")
+    app.state.first_frame_composer = composer
+
+
 def configure_first_frame_approval_store(app: FastAPI, store: FirstFrameApprovalStore) -> None:
+    """Install the durable approval ledger used by composite-first-frame providers."""
+    if not callable(getattr(store, "verify_descriptor", None)) or not callable(getattr(store, "approve", None)):
+        raise TypeError("store must implement approve and verify_descriptor")
+    app.state.first_frame_approval_store = store
+
+
+def configure_ltx_provider(
+    app: FastAPI, provider: LtxVideoProvider, capabilities: ProviderCapabilities,
+) -> None:
+    """Install LTX in the authoritative registry shared by compilation and execution."""
+    if not isinstance(provider, LtxVideoProvider):
+        raise TypeError("provider must be an LtxVideoProvider")
+    if capabilities.provider_id != provider.provider_id or capabilities.model_id != provider.model_id:
+        raise ValueError("LTX provider and capability declaration must identify the same model")
+    if "video" not in capabilities.supported_modes:
+        raise ValueError("LTX capability declaration must include video mode")
+    approval_store = getattr(app.state, "first_frame_approval_store", None)
+    provider.first_frame_approval_verifier = (
+        approval_store.verify_descriptor if approval_store is not None else None
+    )
+    configure_generation_provider(app, provider, capabilities)
+
+
+def configure_generation_providers(app: FastAPI, registry: ProviderRegistry) -> None:
+    """Install the same server-side provider registry used by compilation and execution."""
+    if not isinstance(registry, ProviderRegistry):
+        raise TypeError("registry must be a ProviderRegistry with declared model capabilities")
+    app.state.generation_provider_registry = registry
+    execution_service = getattr(app.state, "execution_service", None)
+    if execution_service is not None:
+        execution_service.providers = registry
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="CineStage Director Core API", version="0.3.0")
+    app.state.celstudio_projects = {}
+    app.state.celstudio_series = {}
+    app.state.celstudio_adapter = None
+    app.state.asset_bible_repository = None
+    app.state.celstudio_asset_manifest_repository = None
+    app.state.asset_media_service = None
+    app.state.provider_media_resolver = None
+    app.state.generated_video_store = None
+    app.state.first_frame_approval_store = None
+    app.state.first_frame_composer = None
+    app.state.execution_authenticator = None
+    app.state.generation_provider_registry = ProviderRegistry()
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "service": "cinestage-director-core"}
+
+    @app.post("/api/v1/director/compile", response_model=DirectorExecutionPlan)
+    def compile_endpoint(payload: CompileDirectorRequest, principal: ExecutionPrincipal = Depends(require_director_compile_principal)) -> DirectorExecutionPlan:
+        findings = validate_director_intent(payload.intent.model_dump(mode="json", exclude_none=True))
+        if findings:
+            raise HTTPException(status_code=422, detail=[
+                {"code": f.code, "path": f.path, "message": f.message} for f in findings
+            ])
+        try:
+            return compile_director_plan(payload.intent, payload.asset_snapshot,
+                payload.provider_capabilities, payload.compilation_request)
+        except DirectorPlanCompilationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    app.include_router(execution_router)
+    app.include_router(generated_video_router)
+    app.include_router(celstudio_router)
+    app.include_router(celstudio_series_router)
+    app.include_router(assets_router)
+    return app
+
+
+app = create_app()
+
+
+def create_app_from_env() -> FastAPI:
+    """Create a production-oriented app with mandatory OIDC and explicit CORS origins.
+
+    Infrastructure stores/providers remain deployment-injected; the factory does
+    not silently substitute in-memory or unauthenticated cloud services.
+    """
+    from cinestage.execution.oidc import OIDCConfig, OIDCJWTAuthenticator
+
+    issuer = os.environ.get("CINESTAGE_OIDC_ISSUER", "").strip()
+    audience = os.environ.get("CINESTAGE_OIDC_AUDIENCE", "").strip()
+    jwks_url = os.environ.get("CINESTAGE_OIDC_JWKS_URL", "").strip()
+    if not issuer or not audience or not jwks_url:
+        raise RuntimeError(
+            "CINESTAGE_OIDC_ISSUER, CINESTAGE_OIDC_AUDIENCE and "
+            "CINESTAGE_OIDC_JWKS_URL are required for production startup"
+        )
+    app = create_app()
+    app.state.execution_authenticator = OIDCJWTAuthenticator(OIDCConfig(
+        issuer=issuer, audience=audience, jwks_url=jwks_url,
+        algorithms=tuple(filter(None, os.environ.get("CINESTAGE_OIDC_ALGORITHMS", "RS256").split(","))),
+    ))
+    origins = [item.strip() for item in os.environ.get("CINESTAGE_CORS_ORIGINS", "").split(",") if item.strip()]
+    if origins:
+        app.add_middleware(
+            CORSMiddleware, allow_origins=origins, allow_credentials=True,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type", "Range", "If-Range"],
+            expose_headers=["Accept-Ranges", "Content-Range", "Content-Length", "ETag"],
+        )
+    return app
+
+
+def run() -> None:
+    """Run the production-configured API server."""
+    import uvicorn
+    uvicorn.run(create_app_from_env(), host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))
     """Install the durable approval ledger used by composite-first-frame providers."""
     if not callable(getattr(store, "verify_descriptor", None)) or not callable(getattr(store, "approve", None)):
         raise TypeError("store must implement approve and verify_descriptor")
