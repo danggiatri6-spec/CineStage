@@ -283,6 +283,8 @@ def test_compose_for_shot_builds_role_stack_and_preserves_creator_locks():
     assert plan["roles"]["camera"]["template_id"] == "film.shot.camera_lens_emotion"
     assert plan["creator_locks"]["locked_visual_facts"] == ["red coat remains unchanged"]
     assert plan["creator_locks"]["forbidden_changes"] == ["do not add another person"]
+    assert {"scene", "character", "performance", "camera", "sound", "continuity", "shot_structure"} <= set(plan["required_roles"])
+    assert plan["missing_roles"] == []
     assert plan["execution_performed"] is False
     assert plan["review_required"] is True
 
@@ -305,3 +307,22 @@ def test_compose_for_shot_blocks_ready_status_when_required_assets_are_missing()
         item is None or item["selection_status"] in {"needs_inputs", "ready_for_review"}
         for item in plan["roles"].values()
     )
+
+
+
+def test_compose_for_shot_reports_missing_required_template_roles(monkeypatch):
+    repository = TemplateRepository.from_directory(ROOT)
+    intent = StructuredShotIntent(
+        task="image_to_video",
+        input_mode="image",
+        duration_seconds=3,
+        source_shot_id="shot-compose-missing-role",
+        source_reference_ids=("keyframe-missing-role",),
+        scene_context="an unfamiliar underground archive",
+    )
+    monkeypatch.setattr(repository, "recommend_for_shot", lambda *args, **kwargs: ())
+    plan = repository.compose_for_shot(intent)
+    assert plan["status"] == "needs_templates"
+    assert plan["required_roles"] == ["continuity", "scene"]
+    assert plan["missing_roles"] == ["continuity", "scene"]
+    assert plan["selected_template_ids"] == []
