@@ -12,7 +12,7 @@ The browser is allowed to select reference images, but it is not an authority fo
 - SHA-256 digest;
 - approval state.
 
-The authenticated principal supplies the tenant and project boundary. The server-side `first_frame_reference_authorizer` receives the principal and the opaque reference selection. It must resolve the reference from the tenant/project-owned Asset Bible and return a complete `FrameReference` containing the canonical asset/version binding, role, HTTPS media URI, digest, and current approval state.
+The request includes the selected Asset Bible ID, while the authenticated principal supplies the tenant and project boundary. The server-side `first_frame_reference_authorizer` receives the principal, Bible ID and opaque reference selection. When `configure_asset_services` is configured with the signed provider-media gateway, CineStage installs a default resolver that loads the Bible in the authenticated tenant/project, checks the active version and approval state, and issues a short-lived signed HTTPS media URL. Deployments may replace this resolver with a cloud-native implementation.
 
 The API verifies that the resolved reference ID matches the requested ID and that the authoritative record is approved. The canonical references—not browser-provided media metadata—are passed to the composer and persisted into the review provenance.
 
@@ -26,7 +26,7 @@ An implementation must:
 4. Resolve a server-controlled media URI and digest from the trusted asset/media store.
 5. Fail closed for missing, revoked, stale, cross-tenant, or cross-project references.
 
-The authorizer is a deployment-injected trust boundary. A callback that copies request data or trusts browser-supplied metadata is not a valid production implementation.
+The authorizer is a server-side trust boundary. A custom callback that copies request data or trusts browser-supplied metadata is not a valid production implementation. The default resolver requires `provider_media_public_base_url` and `provider_media_signing_secret` to be configured together; without a reachable signed media gateway, first-frame composition must fail closed.
 
 ## Compatibility
 
