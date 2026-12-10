@@ -2,12 +2,19 @@
 from __future__ import annotations
 
 import re
+from typing import Protocol
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
 from .principal import ExecutionPrincipal, require_execution_principal
 from .service import AuthorizationError
 from .store import JobNotFoundError
+
+class GeneratedVideoReader(Protocol):
+    """Storage contract implemented by local disks and cloud object stores."""
+
+    def read_video(self, content_sha256: str) -> bytes: ...
+
 
 router = APIRouter(prefix="/api/v1/execution/jobs", tags=["generated-media"])
 _VIDEO_URI = re.compile(r"^asset://video/([0-9a-f]{64})$")
