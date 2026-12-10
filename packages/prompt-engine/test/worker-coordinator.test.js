@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { WorkerCoordinator, InMemoryWorkerLeaseStore, WorkerQueueTransport } from "../src/worker-coordinator.js";
 import { GenerationOrchestrator } from "../src/generation-orchestrator.js";
+import { WorkerResultBridge } from "../src/worker-result-bridge.js";
 function setup() {
   let now = 1000; const store = new InMemoryWorkerLeaseStore();
   const coordinator = new WorkerCoordinator({ store, clock: () => now, leaseMs: 100, workerTtlMs: 250 });
@@ -44,8 +45,10 @@ test("expired worker heartbeat blocks further operations", () => {
 test("rejects invalid capabilities and duplicate task IDs", () => {
   const { coordinator } = setup();
   assert.throws(() => coordinator.registerWorker({ workerId: "bad", capabilities: ["audio"] }), { code: "INVALID_WORKER_CAPABILITIES" });
-  coordinator.enqueue({ taskId: "same", target: "image", payload: {} });
-  assert.throws(() => coordinator.enqueue({ taskId: "same", target: "image", payload: {} }), { code: "TASK_ALREADY_EXISTS" });
+  const original = coordinator.enqueue({ taskId: "same", target: "image", payload: { prompt: "same" } });
+  const repeated = coordinator.enqueue({ taskId: "same", target: "image", payload: { prompt: "same" } });
+  assert.deepEqual(repeated, original);
+  assert.throws(() => coordinator.enqueue({ taskId: "same", target: "image", payload: { prompt: "different" } }), { code: "TASK_ID_CONFLICT" });
 });
 
 test("GenerationOrchestrator submits jobs into the capability-aware worker queue", async () => {
@@ -92,4 +95,49 @@ test("worker transport creates a distinct queue task for each orchestrator retry
   const second = await engine.submitJob(job.job_id);
   assert.equal(second.provider_job_id, "worker:" + job.job_id + ":attempt:2");
   assert.equal(coordinator.claimNext("img-worker").task_id, job.job_id + ":attempt:2");
+});
+
+test("worker result bridge updates the generation job after a fenced completion", async () => {
+  const store = new InMemoryWorkerLeaseStore();
+  const coordinator = new WorkerCoordinator({ store });
+  coordinator.registerWorker({ workerId: "render-worker", capabilities: ["video"] });
+  const engine = new GenerationOrchestrator({ transport: new WorkerQueueTransport({ coordinator }) });
+  const job = engine.createJob({
+    compiled: { payload: { prompt: "Tracking shot" }, validation: { status: "passed", findings: [] }, provenance: { shot_id: "bridge-result" } },
+    target: "video", idempotencyKey: "bridge-result-key"
+  });
+  engine.validateJob(job.job_id);
+  await engine.submitJob(job.job_id);
+  const lease = coordinator.claimNext("render-worker");
+  const bridge = new WorkerResultBridge({ coordinator, orchestrator: engine });
+  const result = bridge.complete({
+    taskId: lease.task_id, workerId: "render-worker", leaseToken: lease.lease.lease_token,
+    output: { media_uri: "file:///renders/shot-1.mp4", duration_seconds: 5 }
+  });
+  assert.equal(result.task.state, "succeeded");
+  assert.equal(result.job.state, "succeeded");
+  assert.deepEqual(engine.getJob(job.job_id).output, { media_uri: "file:///renders/shot-1.mp4", duration_seconds: 5 });
+  assert.equal(bridge.reconcile(lease.task_id).job.state, "succeeded");
+});
+
+test("worker result bridge records retryable failures on the generation job", async () => {
+  const store = new InMemoryWorkerLeaseStore();
+  const coordinator = new WorkerCoordinator({ store });
+  coordinator.registerWorker({ workerId: "render-worker", capabilities: ["image"] });
+  const engine = new GenerationOrchestrator({ transport: new WorkerQueueTransport({ coordinator }) });
+  const job = engine.createJob({
+    compiled: { payload: { prompt: "Key art" }, validation: { status: "passed", findings: [] }, provenance: { shot_id: "bridge-failure" } },
+    target: "image", idempotencyKey: "bridge-failure-key"
+  });
+  engine.validateJob(job.job_id);
+  await engine.submitJob(job.job_id);
+  const lease = coordinator.claimNext("render-worker");
+  const bridge = new WorkerResultBridge({ coordinator, orchestrator: engine });
+  const result = bridge.fail({
+    taskId: lease.task_id, workerId: "render-worker", leaseToken: lease.lease.lease_token,
+    error: { code: "PROVIDER_TIMEOUT", retryable: true }
+  });
+  assert.equal(result.task.state, "failed");
+  assert.equal(result.job.state, "failed");
+  assert.equal(engine.getJob(job.job_id).error.code, "PROVIDER_TIMEOUT");
 });
