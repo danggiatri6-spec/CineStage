@@ -264,7 +264,7 @@ def test_first_frame_review_api_persists_and_requires_separate_approval_scope(tm
     app.state.execution_authenticator = auth
     configure_first_frame_composer(app, MultiReferenceFirstFrameComposer(Renderer()))
     from cinestage.execution.first_frame_composer import FrameReference
-    def resolve_reference(principal, selection):
+    def resolve_reference(principal, bible_id, selection):
         # Simulate a tenant-scoped asset repository lookup. No client media fields exist.
         return FrameReference(
             reference_id=selection.reference_id,
@@ -338,7 +338,7 @@ def test_first_frame_review_api_enforces_project_and_tenant_isolation(tmp_path):
     configure_first_frame_composer(app, Composer())
     client = TestClient(app)
     payload = {
-        "project_id": "project-b", "episode_id": "e", "shot_id": "s",
+        "bible_id": "bible-a", "project_id": "project-b", "episode_id": "e", "shot_id": "s",
         "references": [
             {"reference_id": "r1"},
             {"reference_id": "r2"},
@@ -360,7 +360,7 @@ def test_first_frame_review_create_rejects_client_supplied_media_metadata(tmp_pa
     app = create_app()
     app.state.execution_authenticator = Authenticator()
     response = TestClient(app).post("/api/v1/first-frames/reviews", json={
-        "project_id": "p", "episode_id": "e", "shot_id": "s",
+        "bible_id": "bible-a", "project_id": "p", "episode_id": "e", "shot_id": "s",
         "references": [
             {"reference_id": "r1", "uri": "https://attacker.example/a.png"},
             {"reference_id": "r2"},
