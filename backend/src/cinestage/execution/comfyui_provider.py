@@ -17,6 +17,8 @@ from .providers import ProviderConfigurationError, ProviderStatus, ProviderSubmi
 from .workflow_templates import WorkflowTemplate
 
 MAX_JSON_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_BINARY_RESPONSE_BYTES = 64 * 1024 * 1024
+MAX_UPLOAD_BYTES = 32 * 1024 * 1024
 
 
 class ComfyUIHTTPClient(Protocol):
@@ -57,6 +59,72 @@ class UrllibComfyUIClient:
         if not isinstance(payload, dict):
             raise RuntimeError("ComfyUI returned a non-object JSON response")
         return payload
+
+
+    def upload_image(self, content: bytes, *, filename: str, mime_type: str, subfolder: str = "cinestage") -> str:
+        """Upload bounded image bytes using ComfyUI's multipart /upload/image endpoint."""
+        if not isinstance(content, bytes) or not content or len(content) > MAX_UPLOAD_BYTES:
+            raise ValueError("ComfyUI image upload must be non-empty bytes within the upload limit")
+        if mime_type not in {"image/png", "image/jpeg", "image/webp"}:
+            raise ValueError("unsupported ComfyUI image upload MIME type")
+        safe_name = urllib.parse.quote(filename, safe="._-")
+        if safe_name != filename or "/" in filename or chr(92) in filename or filename in {"", ".", ".."}:
+            raise ValueError("ComfyUI upload filename must be a plain safe filename")
+        boundary = "----CineStage" + uuid.uuid4().hex
+        body = (
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{filename}\"\r\n"
+            f"Content-Type: {mime_type}\r\n\r\n"
+        ).encode("utf-8") + content + (
+            f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"type\"\r\n\r\ninput"
+            f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"subfolder\"\r\n\r\n{subfolder}"
+            f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\ntrue"
+            f"\r\n--{boundary}--\r\n"
+        ).encode("utf-8")
+        request = urllib.request.Request(
+            self.base_url + "/upload/image", data=body,
+            headers={**self.headers, "Content-Type": f"multipart/form-data; boundary={boundary}"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                raw = response.read(MAX_JSON_RESPONSE_BYTES + 1)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(1001).decode("utf-8", errors="replace")[:1000]
+            raise RuntimeError(f"ComfyUI upload HTTP {exc.code}: {detail}") from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise RuntimeError(f"ComfyUI upload transport error: {exc}") from exc
+        if len(raw) > MAX_JSON_RESPONSE_BYTES:
+            raise RuntimeError("ComfyUI upload response exceeds configured size limit")
+        payload = json.loads(raw.decode("utf-8"))
+        name = payload.get("name") if isinstance(payload, dict) else None
+        if not isinstance(name, str) or not name:
+            raise RuntimeError("ComfyUI upload response omitted image name")
+        returned_subfolder = payload.get("subfolder", subfolder)
+        if returned_subfolder != subfolder:
+            raise RuntimeError("ComfyUI upload returned an unexpected subfolder")
+        return name
+
+    def download_image(self, *, filename: str, subfolder: str = "", image_type: str = "output") -> bytes:
+        """Download an output image from ComfyUI's /view endpoint with a hard size cap."""
+        if not isinstance(filename, str) or not filename or "/" in filename or chr(92) in filename:
+            raise ValueError("ComfyUI output filename must be a plain filename")
+        if image_type not in {"output", "temp", "input"}:
+            raise ValueError("unsupported ComfyUI image type")
+        query = urllib.parse.urlencode({"filename": filename, "subfolder": subfolder, "type": image_type})
+        request = urllib.request.Request(self.base_url + "/view?" + query, headers=self.headers, method="GET")
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                raw = response.read(MAX_BINARY_RESPONSE_BYTES + 1)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(1001).decode("utf-8", errors="replace")[:1000]
+            raise RuntimeError(f"ComfyUI download HTTP {exc.code}: {detail}") from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise RuntimeError(f"ComfyUI download transport error: {exc}") from exc
+        if len(raw) > MAX_BINARY_RESPONSE_BYTES:
+            raise RuntimeError("ComfyUI output exceeds configured size limit")
+        if not raw:
+            raise RuntimeError("ComfyUI returned an empty output image")
+        return raw
 
 
 class ComfyUIProvider:
@@ -104,8 +172,13 @@ class ComfyUIProvider:
         return result
 
     def submit(self, *, route: str, prompt_package: dict[str, Any], idempotency_key: str) -> ProviderSubmission:
-        if route != "video":
-            raise ProviderConfigurationError("this ComfyUI adapter currently supports the video route only")
+        if route not in {"image", "video"}:
+            raise ProviderConfigurationError("ComfyUI supports only image and video generation routes")
+        allowed_tasks = (
+            {"text_to_image", "image_to_image", "unknown"}
+            if route == "image"
+            else {"image_to_video", "text_to_video", "unknown"}
+        )
         selection = prompt_package.get("comfyui_workflow")
         if not isinstance(selection, dict):
             raise ProviderConfigurationError("prompt_package.comfyui_workflow selection is required")
@@ -113,8 +186,8 @@ class ComfyUIProvider:
         workflow = self.workflows.get(workflow_id)
         if workflow is None or selection.get("version") != workflow.version:
             raise ProviderConfigurationError("approved ComfyUI workflow/version is not registered")
-        if workflow.task not in {"unknown", "image_to_video", "text_to_video"}:
-            raise ProviderConfigurationError(f"workflow task {workflow.task!r} is incompatible with video route")
+        if workflow.task not in allowed_tasks:
+            raise ProviderConfigurationError(f"workflow task {workflow.task!r} is incompatible with {route} route")
         if workflow.unresolved_node_classes:
             raise ProviderConfigurationError(
                 "workflow has unresolved node classes: " + ", ".join(workflow.unresolved_node_classes)

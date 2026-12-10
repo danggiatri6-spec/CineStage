@@ -1,11 +1,13 @@
 """HTTP boundary for Director Core, CelStudio, and project assets."""
 from __future__ import annotations
 from pathlib import Path
+from datetime import datetime, timezone
 import os
-from typing import Mapping
-from fastapi import FastAPI, HTTPException, Depends
+import uuid
+from typing import Callable, Mapping
+from fastapi import FastAPI, HTTPException, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .compiler_models import AssetSnapshot, CompilationRequest, DirectorExecutionPlan, ProviderCapabilities
 from .models import DirectorIntent
@@ -20,6 +22,8 @@ from cinestage.celstudio.manifest_repository import CelStudioAssetManifestReposi
 from cinestage.execution.providers import ProviderRegistry, GenerationProvider
 from cinestage.execution.comfyui_provider import ComfyUIProvider
 from cinestage.execution.ltx_provider import LtxVideoProvider
+from cinestage.execution.first_frame_approval_store import FirstFrameApprovalStore
+from cinestage.execution.first_frame_composer import FirstFrameRequest, FrameReference
 from cinestage.execution.generated_video_api import GeneratedVideoReader, router as generated_video_router
 from cinestage.execution.principal import ExecutionPrincipal, require_execution_principal
 
@@ -31,6 +35,13 @@ def require_director_compile_principal(
     return principal
 
 
+
+class FirstFrameVideoAuthorizationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    execution_plan: dict
+    revision_id: str = Field(min_length=1)
+    ttl_seconds: int = Field(default=300, ge=1, le=900)
+    asset_manifest_revision: int | None = Field(default=None, ge=1)
 
 class CompileDirectorRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -146,6 +157,33 @@ def configure_comfyui_provider(
     configure_generation_provider(app, provider, capabilities)
 
 
+def configure_first_frame_composer(app: FastAPI, composer) -> None:
+    """Install the reviewed multi-reference renderer/composer during worker bootstrap.
+
+    The composer must expose prepare(request, review_id=...). This is intentionally
+    deployment-injected: no default ComfyUI graph or custom node is assumed.
+    """
+    if not callable(getattr(composer, "prepare", None)):
+        raise TypeError("composer must implement prepare(request, review_id=...)")
+    app.state.first_frame_composer = composer
+
+
+def configure_first_frame_reference_authorizer(
+    app: FastAPI, authorizer: Callable[[ExecutionPrincipal, FrameReference], FrameReference],
+) -> None:
+    """Install a trusted resolver for approved, version-pinned source references."""
+    if not callable(authorizer):
+        raise TypeError("authorizer must be callable")
+    app.state.first_frame_reference_authorizer = authorizer
+
+
+def configure_first_frame_approval_store(app: FastAPI, store: FirstFrameApprovalStore) -> None:
+    """Install the durable approval ledger used by composite-first-frame providers."""
+    if not callable(getattr(store, "verify_descriptor", None)) or not callable(getattr(store, "approve", None)):
+        raise TypeError("store must implement approve and verify_descriptor")
+    app.state.first_frame_approval_store = store
+
+
 def configure_ltx_provider(
     app: FastAPI, provider: LtxVideoProvider, capabilities: ProviderCapabilities,
 ) -> None:
@@ -156,6 +194,10 @@ def configure_ltx_provider(
         raise ValueError("LTX provider and capability declaration must identify the same model")
     if "video" not in capabilities.supported_modes:
         raise ValueError("LTX capability declaration must include video mode")
+    approval_store = getattr(app.state, "first_frame_approval_store", None)
+    provider.first_frame_approval_verifier = (
+        approval_store.verify_approved_reference if approval_store is not None else None
+    )
     configure_generation_provider(app, provider, capabilities)
 
 
@@ -178,12 +220,157 @@ def create_app() -> FastAPI:
     app.state.asset_media_service = None
     app.state.provider_media_resolver = None
     app.state.generated_video_store = None
+    app.state.first_frame_approval_store = None
+    app.state.first_frame_composer = None
+    app.state.first_frame_reference_authorizer = None
     app.state.execution_authenticator = None
     app.state.generation_provider_registry = ProviderRegistry()
 
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "service": "cinestage-director-core"}
+
+    @app.post("/api/v1/first-frames/reviews")
+    def create_first_frame_review(
+        payload: FirstFrameRequest,
+        principal: ExecutionPrincipal = Depends(require_execution_principal),
+    ):
+        if "first_frame:compose" not in principal.scopes:
+            raise HTTPException(status_code=403, detail="missing required scope: first_frame:compose")
+        if payload.project_id != principal.project_id:
+            raise HTTPException(status_code=404, detail="project not found")
+        composer = app.state.first_frame_composer
+        store = app.state.first_frame_approval_store
+        authorizer = app.state.first_frame_reference_authorizer
+        if composer is None or store is None or authorizer is None:
+            raise HTTPException(status_code=503, detail="first-frame composer, asset authorizer and approval store must be configured")
+        review_id = str(uuid.uuid4())
+        try:
+            trusted_references = []
+            for supplied in payload.references:
+                trusted = FrameReference.model_validate(authorizer(principal, supplied))
+                if (
+                    trusted.reference_id != supplied.reference_id
+                    or trusted.asset_id != supplied.asset_id
+                    or trusted.asset_version_id != supplied.asset_version_id
+                    or trusted.role != supplied.role
+                    or not trusted.approved
+                ):
+                    raise ValueError("source reference is not authorized for this project")
+                trusted_references.append(trusted)
+            trusted_payload = payload.model_copy(update={"references": tuple(trusted_references)})
+            review = composer.prepare(trusted_payload, review_id=review_id)
+            store.save_pending_review(
+                review, tenant_id=principal.tenant_id,
+                created_at=datetime.now(timezone.utc).isoformat(),
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail="first-frame composition failed") from exc
+        return review.model_dump(mode="json")
+
+    @app.get("/api/v1/first-frames/reviews/{review_id}")
+    def get_first_frame_review(
+        review_id: str,
+        principal: ExecutionPrincipal = Depends(require_execution_principal),
+    ):
+        if "first_frame:compose" not in principal.scopes and "first_frame:approve" not in principal.scopes:
+            raise HTTPException(status_code=403, detail="missing first-frame review scope")
+        store = app.state.first_frame_approval_store
+        if store is None:
+            raise HTTPException(status_code=503, detail="first-frame approval store is not configured")
+        review = store.get_pending_review(tenant_id=principal.tenant_id, review_id=review_id)
+        if review is None or review.project_id != principal.project_id:
+            raise HTTPException(status_code=404, detail="pending first-frame review not found")
+        return review.model_dump(mode="json")
+
+    @app.post("/api/v1/first-frames/reviews/{review_id}/approve")
+    def approve_first_frame_review(
+        review_id: str,
+        principal: ExecutionPrincipal = Depends(require_execution_principal),
+    ):
+        if "first_frame:approve" not in principal.scopes:
+            raise HTTPException(status_code=403, detail="missing required scope: first_frame:approve")
+        store = app.state.first_frame_approval_store
+        if store is None:
+            raise HTTPException(status_code=503, detail="first-frame approval store is not configured")
+        review = store.get_pending_review(tenant_id=principal.tenant_id, review_id=review_id)
+        if review is None or review.project_id != principal.project_id:
+            raise HTTPException(status_code=404, detail="pending first-frame review not found")
+        try:
+            descriptor = store.approve(
+                review, tenant_id=principal.tenant_id, reviewer_id=principal.user_id,
+                approved_at=datetime.now(timezone.utc).isoformat(),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail="first-frame review is no longer approvable") from exc
+        return descriptor
+
+    @app.post("/api/v1/first-frames/reviews/{review_id}/video-authorization")
+    def authorize_first_frame_video(
+        review_id: str,
+        payload: FirstFrameVideoAuthorizationRequest,
+        request: Request,
+        principal: ExecutionPrincipal = Depends(require_execution_principal),
+    ):
+        if "first_frame:use" not in principal.scopes or "execution:create" not in principal.scopes:
+            raise HTTPException(status_code=403, detail="first_frame:use and execution:create scopes are required")
+        store = app.state.first_frame_approval_store
+        if store is None:
+            raise HTTPException(status_code=503, detail="first-frame approval store is not configured")
+        approved = store.get_approved_reference(
+            tenant_id=principal.tenant_id, project_id=principal.project_id, review_id=review_id,
+        )
+        if approved is None:
+            raise HTTPException(status_code=404, detail="approved first-frame review not found")
+        bound = dict(payload.execution_plan)
+        director_plan = bound.get("plan") or {}
+        if director_plan.get("shot_id") != approved["shot_id"]:
+            raise HTTPException(status_code=409, detail="approved first frame belongs to a different Director shot")
+        service = getattr(app.state, "execution_service", None)
+        revisions = getattr(app.state, "revision_store", None)
+        if service is None or revisions is None:
+            raise HTTPException(status_code=503, detail="execution services are not configured")
+        try:
+            trusted_revision = revisions.get_revision(payload.revision_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Director revision not found") from exc
+        if trusted_revision.status not in {"approved", "locked"} or not revisions.verify_integrity(payload.revision_id):
+            raise HTTPException(status_code=409, detail="Director revision is not approved or its integrity check failed")
+        if trusted_revision.content.get("shot_id") != approved["shot_id"]:
+            raise HTTPException(status_code=409, detail="approved first frame does not belong to the trusted Director revision shot")
+        if payload.asset_manifest_revision is not None:
+            from cinestage.execution.http_api import _bind_asset_manifest
+            bound = _bind_asset_manifest(request, bound, principal, payload.asset_manifest_revision)
+        routes = bound.get("routes") or []
+        video_index = next((i for i, item in enumerate(routes) if isinstance(item, dict) and item.get("route") == "video"), None)
+        if video_index is None:
+            raise HTTPException(status_code=422, detail="execution plan has no video route")
+        selected = dict(routes[video_index])
+        package = selected.get("prompt_package")
+        if not isinstance(package, dict) or not selected.get("enabled"):
+            raise HTTPException(status_code=422, detail="execution plan has no enabled video prompt package")
+        if package.get("provider_id") != "ltx" or not str(package.get("model_id", "")).startswith("ltx-2-5-"):
+            raise HTTPException(status_code=422, detail="approved first-frame submission requires a registered LTX model")
+        if package.get("approved_first_frame") is not None:
+            raise HTTPException(status_code=422, detail="client-supplied approved_first_frame is forbidden")
+        package = dict(package)
+        package["approved_first_frame"] = approved
+        selected["prompt_package"] = package
+        routes[video_index] = selected
+        bound["routes"] = routes
+        try:
+            authorization = service.issue_authorization(
+                bound, revision_store=revisions, revision_id=payload.revision_id,
+                route="video", ttl_seconds=payload.ttl_seconds, principal=principal,
+            )
+        except Exception as exc:
+            from cinestage.execution.service import AuthorizationError, ExecutionRejectedError
+            if isinstance(exc, AuthorizationError):
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
+            if isinstance(exc, ExecutionRejectedError):
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise
+        return {"execution_plan": bound, **authorization}
 
     @app.post("/api/v1/director/compile", response_model=DirectorExecutionPlan)
     def compile_endpoint(payload: CompileDirectorRequest, principal: ExecutionPrincipal = Depends(require_director_compile_principal)) -> DirectorExecutionPlan:
@@ -245,3 +432,4 @@ def run() -> None:
     """Run the production-configured API server."""
     import uvicorn
     uvicorn.run(create_app_from_env(), host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))
+

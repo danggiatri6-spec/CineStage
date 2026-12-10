@@ -152,3 +152,106 @@ def test_same_reference_repeated_across_compiler_fields_is_deduplicated():
         idempotency_key="dedup",
     )
     assert client.calls[0][1] == "/v2/image-to-video"
+
+
+
+def test_ltx_rejects_forged_composite_approval_and_accepts_server_verified_descriptor():
+    client = FakeLtxClient()
+    client.responses[("POST", "/v2/image-to-video")] = {"id": "approved-job"}
+    provider = make_provider(client=client)
+    forged = {
+        "reference_id": "composite:" + "c" * 64,
+        "uri": "https://media.example/composite.png",
+        "role": "composite_first_frame",
+        "approved": True,
+    }
+    package = {
+        "positive_prompt": "The character turns toward camera",
+        "asset_bindings": [{"reference_images": [forged["reference_id"]]}],
+        "resolved_media": [forged],
+    }
+    with pytest.raises(ProviderConfigurationError, match="server-side approval"):
+        provider.submit(route="video", prompt_package=package, idempotency_key="forged")
+
+    verified = dict(forged, review_id="review-1", approval_token="opaque-token",
+                    project_id="p1", episode_id="e1", shot_id="s1",
+                    artifact_sha256="c" * 64, content_sha256="c" * 64)
+    provider = LtxVideoProvider(
+        model_id="ltx-2-5-fast", client=client,
+        output_persister=lambda result: {"asset_uri": "s3://media/out.mp4"},
+        first_frame_approval_verifier=lambda descriptor: descriptor.get("approval_token") == "opaque-token",
+    )
+    package["resolved_media"] = [verified]
+    provider.submit(route="video", prompt_package=package, idempotency_key="verified")
+    assert client.calls[-1][1] == "/v2/image-to-video"
+
+
+def test_ltx_uses_server_database_verified_approved_first_frame_binding():
+    client = FakeLtxClient()
+    client.responses[("POST", "/v2/image-to-video")] = {"id": "approved-first-frame"}
+    approved = {
+        "tenant_id": "tenant-a", "project_id": "project-a", "episode_id": "episode-a",
+        "shot_id": "shot-a", "review_id": "review-a", "reference_id": "composite:" + "c" * 64,
+        "uri": "https://media.example/approved.png", "mime_type": "image/png",
+        "content_sha256": "c" * 64, "artifact_sha256": "c" * 64,
+        "source_reference_ids": ["character", "scene"],
+        "source_reference_hashes": ["a" * 64, "b" * 64],
+        "role": "composite_first_frame", "approved": True,
+        "reviewer_id": "creator", "approved_at": "2026-12-10T00:00:00Z",
+    }
+    provider = LtxVideoProvider(
+        model_id="ltx-2-5-fast", client=client,
+        output_persister=lambda result: {"asset_uri": "asset://video/result"},
+        first_frame_approval_verifier=lambda descriptor: descriptor == approved,
+    )
+    provider.submit(route="video", prompt_package={
+        "positive_prompt": "The character turns toward camera",
+        "approved_first_frame": approved,
+    }, idempotency_key="approved-first-frame")
+    assert client.calls[0][1] == "/v2/image-to-video"
+    assert client.calls[0][2]["image_uri"] == approved["uri"]
+
+
+def test_ltx_rejects_forged_approved_first_frame_package_binding():
+    provider = make_provider()
+    with pytest.raises(ProviderConfigurationError, match="missing or invalid"):
+        provider.submit(route="video", prompt_package={
+            "positive_prompt": "shot",
+            "approved_first_frame": {"role": "composite_first_frame", "approved": True,
+                "uri": "https://attacker.example/frame.png"},
+        }, idempotency_key="forged-approved-first-frame")
+
+def test_ltx_uses_server_database_verified_approved_first_frame_binding():
+    client = FakeLtxClient()
+    client.responses[("POST", "/v2/image-to-video")] = {"id": "approved-first-frame"}
+    approved = {
+        "tenant_id": "tenant-a", "project_id": "project-a", "episode_id": "episode-a",
+        "shot_id": "shot-a", "review_id": "review-a", "reference_id": "composite:" + "c" * 64,
+        "uri": "https://media.example/approved.png", "mime_type": "image/png",
+        "content_sha256": "c" * 64, "artifact_sha256": "c" * 64,
+        "source_reference_ids": ["character", "scene"],
+        "source_reference_hashes": ["a" * 64, "b" * 64],
+        "role": "composite_first_frame", "approved": True,
+        "reviewer_id": "creator", "approved_at": "2026-12-10T00:00:00Z",
+    }
+    provider = LtxVideoProvider(
+        model_id="ltx-2-5-fast", client=client,
+        output_persister=lambda result: {"asset_uri": "asset://video/result"},
+        first_frame_approval_verifier=lambda descriptor: descriptor == approved,
+    )
+    provider.submit(route="video", prompt_package={
+        "positive_prompt": "The character turns toward camera",
+        "approved_first_frame": approved,
+    }, idempotency_key="approved-first-frame")
+    assert client.calls[0][1] == "/v2/image-to-video"
+    assert client.calls[0][2]["image_uri"] == approved["uri"]
+
+
+def test_ltx_rejects_forged_approved_first_frame_package_binding():
+    provider = make_provider()
+    with pytest.raises(ProviderConfigurationError, match="missing or invalid"):
+        provider.submit(route="video", prompt_package={
+            "positive_prompt": "shot",
+            "approved_first_frame": {"role": "composite_first_frame", "approved": True,
+                "uri": "https://attacker.example/frame.png"},
+        }, idempotency_key="forged-approved-first-frame")

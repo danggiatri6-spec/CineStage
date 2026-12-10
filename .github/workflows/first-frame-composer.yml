@@ -1,0 +1,59 @@
+name: First Frame Composer
+on:
+  push:
+    branches: [work/multi-reference-first-frame]
+    paths:
+      - 'backend/src/cinestage/execution/first_frame_composer.py'
+      - 'backend/src/cinestage/execution/comfyui_first_frame_renderer.py'
+      - 'backend/src/cinestage/execution/comfyui_first_frame_runtime.py'
+      - 'backend/tests/test_comfyui_first_frame_runtime.py'
+      - 'backend/src/cinestage/execution/comfyui_provider.py'
+      - 'backend/tests/test_comfyui_provider.py'
+      - 'backend/src/cinestage/execution/comfyui_image_output.py'
+      - 'backend/tests/test_comfyui_image_output.py'
+      - 'backend/tests/test_comfyui_first_frame_renderer.py'
+      - 'backend/src/cinestage/execution/first_frame_approval_store.py'
+      - 'backend/src/cinestage/execution/ltx_provider.py'
+      - 'backend/src/cinestage/director/api.py'
+      - 'backend/src/cinestage/execution/comfyui_first_frame_renderer.py'
+      - 'backend/tests/test_comfyui_first_frame_renderer.py'
+      - 'backend/tests/test_director_api.py'
+      - 'backend/tests/test_first_frame_approval_store.py'
+      - 'backend/tests/test_ltx_provider.py'
+      - 'backend/tests/test_first_frame_composer.py'
+      - '.github/workflows/first-frame-composer.yml'
+      - 'docs/66_MULTI_REFERENCE_FIRST_FRAME.md'
+      - 'docs/68_FIRST_FRAME_REVIEW_API.md'
+  pull_request:
+    paths:
+      - 'backend/src/cinestage/director/api.py'
+      - 'backend/tests/test_director_api.py'
+      - 'backend/src/cinestage/execution/first_frame_composer.py'
+      - 'backend/src/cinestage/execution/comfyui_first_frame_renderer.py'
+      - 'backend/src/cinestage/execution/comfyui_provider.py'
+      - 'backend/tests/test_comfyui_provider.py'
+      - 'backend/src/cinestage/execution/comfyui_image_output.py'
+      - 'backend/tests/test_comfyui_image_output.py'
+      - 'backend/tests/test_comfyui_first_frame_renderer.py'
+      - 'backend/src/cinestage/execution/workflow_templates.py'
+      - 'backend/src/cinestage/execution/first_frame_approval_store.py'
+      - 'backend/src/cinestage/execution/ltx_provider.py'
+      - 'backend/tests/test_first_frame_composer.py'
+      - 'backend/tests/test_first_frame_approval_store.py'
+      - 'backend/tests/test_ltx_provider.py'
+      - '.github/workflows/first-frame-composer.yml'
+      - 'docs/66_MULTI_REFERENCE_FIRST_FRAME.md'
+      - 'docs/68_FIRST_FRAME_REVIEW_API.md'
+jobs:
+  first-frame-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -e '.[dev]'
+      - run: pytest -q tests/test_comfyui_image_output.py tests/test_comfyui_provider.py tests/test_comfyui_first_frame_runtime.py tests/test_comfyui_first_frame_renderer.py tests/test_first_frame_composer.py tests/test_first_frame_approval_store.py tests/test_ltx_provider.py tests/test_director_api.py
