@@ -48,6 +48,10 @@ def test_persisted_approval_is_verified_and_bound_to_exact_artifact(tmp_path):
     assert not store.verify_descriptor(changed)
     changed = dict(descriptor, approval_token="forged")
     assert not store.verify_descriptor(changed)
+    changed = dict(descriptor, uri="https://attacker.example/replace.png")
+    assert not store.verify_descriptor(changed)
+    changed = dict(descriptor, source_reference_ids=["substituted"])
+    assert not store.verify_descriptor(changed)
 
 
 def test_review_can_only_be_approved_once(tmp_path):
@@ -56,3 +60,11 @@ def test_review_can_only_be_approved_once(tmp_path):
     store.approve(review, reviewer_id="creator-7", approved_at="2026-12-10T12:00:00Z")
     with pytest.raises(ValueError, match="immutable"):
         store.approve(review, reviewer_id="creator-8", approved_at="2026-12-10T12:01:00Z")
+
+
+def test_approval_timestamp_must_be_timezone_aware_iso8601():
+    review = make_review()
+    with pytest.raises(ValueError, match="ISO-8601"):
+        MultiReferenceFirstFrameComposer.approve(review, reviewer_id="creator", approved_at="yesterday")
+    with pytest.raises(ValueError, match="timezone"):
+        MultiReferenceFirstFrameComposer.approve(review, reviewer_id="creator", approved_at="2026-12-10T12:00:00")
