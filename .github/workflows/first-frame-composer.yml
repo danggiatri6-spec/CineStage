@@ -23,6 +23,7 @@ on:
       - 'backend/tests/test_first_frame_composer.py'
       - '.github/workflows/first-frame-composer.yml'
       - 'docs/66_MULTI_REFERENCE_FIRST_FRAME.md'
+      - 'docs/68_FIRST_FRAME_REVIEW_API.md'
   pull_request:
     paths:
       - 'backend/src/cinestage/director/api.py'
