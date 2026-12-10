@@ -84,6 +84,7 @@ The first provider-neutral dialogue slice now includes:
 - capability negotiation and a provider protocol that rejects unsupported required controls;
 - strict result checks for line identity, voice revision, provider identity, declared sample rate, media URI scheme and review state;
 - a SQLite job store for desktop/single-host execution, with tenant/project-scoped idempotency keys, request-digest conflict detection, lease claims, persisted takes and stale-worker fencing;
+- explicit phoneme/viseme fields on alignment records and a bridge into the renderer-neutral PerformanceTrack plus CelStudio's native three-channel mouth-key adapter; unknown viseme labels and unaligned takes fail closed;
 - lease renewal and expiry fencing primitives; a future worker integration must actively heartbeat during long-running synthesis before claiming it is crash-safe end to end;
 - fake-provider tests only. No paid TTS service is called by CI.
 
@@ -93,4 +94,4 @@ A failed job currently requires a new idempotency key. Automatic retries are del
 
 ## Next integration boundary: native lip sync
 
-Speech alignment records currently preserve explicit sample intervals and labels; they do not guess phonemes or mouth shapes. The next integration must bind a specific alignment to the exact SpeechTake checksum and map only explicit phoneme/viseme annotations into the native PerformanceTrack. The native CelStudio mouth adapter must continue to validate against the pinned Puppet API. Until that integration is complete, generated dialogue audio is usable independently and lip sync remains pending when no valid alignment is available.
+Speech alignment records currently preserve explicit sample intervals and labels; they do not guess phonemes or mouth shapes. The bridge now maps explicit phoneme/viseme annotations into PerformanceTrack and native CelStudio mouth actions. A production aligner must still bind its alignment to the exact SpeechTake checksum and supply calibrated viseme labels; the current bridge does not perform forced alignment or infer mouth shapes. Generated dialogue audio remains usable independently and lip sync stays pending when no valid alignment is available.
