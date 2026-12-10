@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cinestage.local/schemas/asset.schema.json",
+  "title": "CineStage Versioned Asset",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "asset_id",
+    "asset_type",
+    "version",
+    "status",
+    "facts",
+    "references",
+    "continuity_locks"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "asset_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "asset_type": {
+      "enum": [
+        "character",
+        "location",
+        "wardrobe",
+        "prop",
+        "visual_style"
+      ]
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "status": {
+      "enum": [
+        "draft",
+        "pending_reference",
+        "approved",
+        "deprecated"
+      ]
+    },
+    "facts": {
+      "type": "object",
+      "description": "Stable descriptive facts for this exact asset version; never infer missing values."
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reference_id",
+          "kind",
+          "status"
+        ],
+        "properties": {
+          "reference_id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "image",
+              "video",
+              "document",
+              "generated_baseline"
+            ]
+          },
+          "uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri-reference"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected"
+            ]
+          },
+          "viewpoint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "continuity_locks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "identity": {
+          "type": "boolean"
+        },
+        "appearance": {
+          "type": "boolean"
+        },
+        "wardrobe": {
+          "type": "boolean"
+        },
+        "layout": {
+          "type": "boolean"
+        },
+        "prop_identity": {
+          "type": "boolean"
+        },
+        "color_palette": {
+          "type": "boolean"
+        }
+      }
+    },
+    "created_from": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "supersedes_version": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1
+    },
+    "change_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}
