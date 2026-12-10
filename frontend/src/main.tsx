@@ -190,7 +190,7 @@ function App() {
   const loadFirstFrameReview = async () => {
     const id = firstFrameReviewId.trim();
     if (!id) { setError("請輸入 First-frame Review ID。"); return; }
-    setFirstFrameBusy(true); setError(""); setFirstFrameAuthorization(null);
+    setFirstFrameBusy(true); setError(""); setFirstFrameAuthorization(null); setFirstFrameJob(null); setFirstFrameJobKey("");
     try {
       const response = await request(`/api/v1/first-frames/reviews/${encodeURIComponent(id)}`);
       setFirstFrameReview(await response.json());
@@ -208,7 +208,11 @@ function App() {
       const descriptor = await response.json();
       const refreshed = await request(`/api/v1/first-frames/reviews/${encodeURIComponent(firstFrameReview.review_id)}`);
       setFirstFrameReview(await refreshed.json());
-      setFirstFrameAuthorization({ approval: descriptor });
+      // Approval is a separate review state, not a video execution receipt.
+      // Never expose the approval token as if it were a job authorization.
+      setFirstFrameAuthorization(null);
+      setFirstFrameJob(null);
+      setFirstFrameJobKey("");
     } catch (err) { setError(err instanceof Error ? err.message : "首幀批准失敗"); }
     finally { setFirstFrameBusy(false); }
   };
