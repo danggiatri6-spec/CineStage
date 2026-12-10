@@ -58,21 +58,16 @@ def test_speech_alignment_is_not_guessed_when_missing_or_pending():
         )
     with pytest.raises(ValueError, match="no usable explicit"):
         performance_track_from_speech_take(
-            make_line(), make_take(alignment_status=AlignmentStatus.UNAVAILABLE),
+            make_line(), make_take(alignment=(), alignment_status=AlignmentStatus.UNAVAILABLE),
             actor_id="cel-hero", fps_num=24, shot_start_frame=0,
             shot_duration_frames=96,
         )
 
 
-def test_speech_alignment_requires_both_explicit_phoneme_and_viseme():
-    incomplete = SpeechAlignment(
-        start_sample=0, end_sample=1000, label="unmapped", phoneme="a"
-    )
-    with pytest.raises(ValueError, match="both phoneme and viseme"):
-        performance_track_from_speech_take(
-            make_line(), make_take(alignment=(incomplete,)),
-            actor_id="cel-hero", fps_num=24, shot_start_frame=0,
-            shot_duration_frames=96,
+def test_alignment_model_rejects_partial_phoneme_viseme_annotation():
+    with pytest.raises(ValueError, match="supplied together"):
+        SpeechAlignment(
+            start_sample=0, end_sample=1000, label="unmapped", phoneme="a"
         )
 
 
