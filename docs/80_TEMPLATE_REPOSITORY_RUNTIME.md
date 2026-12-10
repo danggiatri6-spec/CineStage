@@ -1,0 +1,70 @@
+# Template Repository Runtime Facade
+
+## Purpose
+
+Provide one read-only access layer over three different kinds of reusable production knowledge:
+
+1. Canonical method templates: `data/template-catalog.seed.jsonl`.
+2. Film shot camera presets: `templates/film-shot-presets.v1.json`.
+3. Preserved ComfyUI workflow descriptors: `templates/ai-video-workflows.catalog.json`.
+
+The original source files remain under `template-sources/`; the facade indexes metadata and does not rewrite source artifacts.
+
+## API
+
+`TemplateRepository.from_directory(root)` loads the four required files (including the canonical schema) and validates the normalized records.
+
+- `get_template(template_id, version=None)`: exact version when provided; otherwise latest known version.
+- `get_shot_preset(template_id)`: normalized camera preset.
+- `get_workflow(workflow_id)`: imported workflow descriptor.
+- `search(category=None, tags=(), query=None)`: category/tag/text search over canonical method templates.
+- `summary()`: counts structured templates, shot presets, imported workflows and workflows marked runtime-tested.
+
+Example:
+
+```python
+from pathlib import Path
+from cinestage.execution.template_hub import TemplateRepository
+
+repository = TemplateRepository.from_directory(Path("CineStage"))
+results = repository.search(
+    category="film.shot",
+    tags=("continuity",),
+    query="last-frame",
+)
+template = repository.get_template("film.performance.physical_micro_action")
+preset = repository.get_shot_preset("film.shot.preset.intimate_close_up")
+workflow = repository.get_workflow("comfyui.kling4.i2v")
+print(repository.summary())
+```
+
+## Safety and lifecycle
+
+- The facade is read-only and treats workflow graphs as inert data.
+- Imported workflow JSON is never executed by template search or lookup.
+- Every canonical template is validated against `schemas/cinematic-template.schema.json`.
+- Workflow descriptors must carry a stable ID, preserved source path and pinned source commit.
+- `structured` means schema-normalized; it does not mean provider-compatible or tested.
+- A workflow is not `tested` until dependency preflight and an actual runtime fixture pass.
+- Applying a shot preset only fills missing camera fields; creator-authored fields win.
+
+## Current baseline
+
+- 14 structured canonical method templates.
+- 10 film shot presets.
+- 5 imported official ComfyUI workflow graphs.
+- 0 workflow graphs runtime-tested.
+
+## Remaining work
+
+1. Add semantic fields for scene, character, prop, costume and audio templates as separate specialized schemas where generic method records are insufficient.
+2. Build a Template Hub API/UI with filters, source preview, compatibility and evidence-level badges.
+3. Connect visual understanding to template selection, while keeping observations and creator locks separate.
+4. Add adapter contracts: template -> StructuredShotIntent -> provider prompt/native animation.
+5. Add provider capability and ComfyUI dependency preflight; do not infer execution compatibility from node names alone.
+6. Build fixture-based evaluation for prompt output and generated take quality; preserve every evaluation and failure hypothesis.
+7. Add human review and promotion workflow: discovered -> extracted -> structured -> reviewed -> tested.
+
+## Test coverage added
+
+The template hub tests validate all 14 JSONL records, search newly extracted production methods, load all three catalog layers, and verify the imported ComfyUI workflows remain explicitly unexecuted.
