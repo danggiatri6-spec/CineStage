@@ -31,8 +31,11 @@ is stored. `verify_descriptor()` checks the token and every binding against the 
 `LtxVideoProvider` now fails closed for `composite_first_frame` media unless an
 `first_frame_approval_verifier` callback confirms the descriptor against this trusted
 server-side ledger. The caller-provided `approved: true` field is not sufficient.
-The callback must be wired to the durable store in the production app factory; no
-production bootstrap or approval UI is claimed by this PR.
+The API bootstrap now exposes `configure_first_frame_approval_store(app, store)`;
+`configure_ltx_provider()` injects that store's verifier when the store is configured
+first. Without the store, composite inputs fail closed. Deployment must provide a
+file-backed SQLite path for local use or replace this adapter with a tenant-aware
+cloud database implementation. No approval UI or image compositor is claimed.
 
 ## Safety and continuity
 - Never select the first of several references and discard the rest.
