@@ -1,0 +1,167 @@
+import { createHash } from "node:crypto";
+import { PromptEngineError } from "./errors.js";
+
+const fail = (code, message, details = {}) => { throw new PromptEngineError(code, message, details); };
+const retryableStatus = status => status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
+
+function buildLtxPrompt(payload) {
+  const sections = [
+    ["Scene assets", payload.initial_state?.assets],
+    ["Initial framing", payload.initial_state?.framing],
+    ["Performance and action", payload.performance],
+    ["Camera direction", payload.camera],
+    ["Timing and beats", payload.timing],
+    ["Audio direction", payload.audio_sync]
+  ].filter(([, value]) => value != null);
+  const prompt = sections.map(([name, value]) => name + ": " + (typeof value === "string" ? value : JSON.stringify(value))).join("\n\n");
+  if (!prompt.trim()) fail("LTX_PROMPT_EMPTY", "Compiled video payload does not contain promptable shot direction.");
+  if (prompt.length > 5000) fail("LTX_PROMPT_TOO_LONG", "LTX prompt exceeds the documented 5000 character limit.", { length: prompt.length });
+  return prompt;
+}
+
+function findApprovedImageUri(payload) {
+  const refs = payload.references ?? [];
+  const image = refs.find(ref => ref.kind === "image" && ref.status === "approved" && typeof ref.uri === "string" && ref.uri.trim());
+  return image?.uri ?? null;
+}
+
+function providerError(code, message, retryable, details = {}) {
+  const error = new PromptEngineError(code, message, details);
+  error.retryable = retryable;
+  return error;
+}
+
+/**
+ * LTX API v2 adapter. Performs submit -> poll -> persist result.
+ * outputStore must implement putFromUrl({ url, filename, contentType, metadata })
+ * and return a durable { uri } descriptor. Credentials are injected, never stored here.
+ */
+export class LtxVideoProvider {
+  #apiKey;
+  #fetch;
+  #outputStore;
+  #model;
+  #resolution;
+  #fps;
+  #duration;
+  #generateAudio;
+  #pollIntervalMs;
+  #timeoutMs;
+  #baseUrl;
+
+  constructor({
+    apiKey, fetchImpl = globalThis.fetch, outputStore,
+    model = "ltx-2-5-fast", resolution = "1280x720", fps = 24,
+    durationSeconds = 8, generateAudio = true,
+    pollIntervalMs = 5_000, timeoutMs = 15 * 60_000,
+    baseUrl = "https://api.ltx.io"
+  } = {}) {
+    if (typeof apiKey !== "string" || !apiKey.trim()) fail("LTX_API_KEY_REQUIRED", "LTX API key must be injected at runtime.");
+    if (typeof fetchImpl !== "function") fail("LTX_FETCH_REQUIRED", "A fetch implementation is required.");
+    if (!outputStore || typeof outputStore.putFromUrl !== "function") fail("LTX_OUTPUT_STORE_REQUIRED", "A durable outputStore.putFromUrl() adapter is required.");
+    if (!["ltx-2-5-fast", "ltx-2-5-pro", "ltx-2-3-fast", "ltx-2-3-pro"].includes(model)) fail("LTX_MODEL_UNSUPPORTED", "Unsupported documented LTX model.", { model });
+    if (!Number.isInteger(fps) || fps < 1) fail("LTX_FPS_INVALID", "fps must be a positive integer.");
+    if (!Number.isInteger(durationSeconds) || durationSeconds < 1) fail("LTX_DURATION_INVALID", "durationSeconds must be a positive integer.");
+    if (!Number.isFinite(pollIntervalMs) || pollIntervalMs < 1 || !Number.isFinite(timeoutMs) || timeoutMs < 1) fail("LTX_TIMING_INVALID", "Polling interval and timeout must be positive.");
+    this.#apiKey = apiKey;
+    this.#fetch = fetchImpl;
+    this.#outputStore = outputStore;
+    this.#model = model;
+    this.#resolution = resolution;
+    this.#fps = fps;
+    this.#duration = durationSeconds;
+    this.#generateAudio = Boolean(generateAudio);
+    this.#pollIntervalMs = pollIntervalMs;
+    this.#timeoutMs = timeoutMs;
+    this.#baseUrl = baseUrl.replace(/\/$/, "");
+  }
+
+  async generate({ task, idempotencyKey } = {}) {
+    const payload = task?.payload?.payload;
+    if (task?.target !== "video" || payload?.target !== "video") {
+      fail("LTX_VIDEO_TASK_REQUIRED", "LTX provider accepts only compiled video generation tasks.");
+    }
+    const prompt = buildLtxPrompt(payload);
+    const imageUri = findApprovedImageUri(payload);
+    const endpoint = imageUri ? "image-to-video" : "text-to-video";
+    const request = {
+      prompt, model: this.#model, duration: this.#duration,
+      resolution: this.#resolution, fps: this.#fps,
+      generate_audio: this.#generateAudio
+    };
+    if (imageUri) request.image_uri = imageUri;
+    const key = "cs-" + createHash("sha256").update(String(task.task_id ?? idempotencyKey ?? "ltx")).digest("hex");
+    const submitted = await this.#request("/v2/" + endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+      body: JSON.stringify(request)
+    });
+    if (typeof submitted.id !== "string" || !submitted.id) {
+      fail("LTX_INVALID_SUBMIT_RESPONSE", "LTX submit response did not contain a job id.");
+    }
+    const deadline = Date.now() + this.#timeoutMs;
+    let status;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, this.#pollIntervalMs));
+      status = await this.#request("/v2/" + endpoint + "/" + encodeURIComponent(submitted.id), { method: "GET" });
+      if (status.status === "completed") break;
+      if (status.status === "failed") {
+        const detail = status.error ?? {};
+        throw providerError(detail.type ?? "LTX_JOB_FAILED", detail.message ?? "LTX generation job failed.", false, { provider_job_id: submitted.id });
+      }
+      if (!["pending", "processing"].includes(status.status)) {
+        fail("LTX_UNKNOWN_JOB_STATUS", "LTX returned an unknown job status.", { status: status.status, provider_job_id: submitted.id });
+      }
+    }
+    if (status?.status !== "completed") {
+      throw providerError("LTX_POLL_TIMEOUT", "LTX generation exceeded the configured polling timeout.", true, { provider_job_id: submitted.id });
+    }
+    const videoUrl = status.result?.video_url;
+    if (typeof videoUrl !== "string" || !videoUrl.startsWith("https://")) {
+      fail("LTX_VIDEO_URL_MISSING", "Completed LTX job did not return a secure video_url.");
+    }
+    const stored = await this.#outputStore.putFromUrl({
+      url: videoUrl,
+      filename: task.task_id + ".mp4",
+      contentType: "video/mp4",
+      metadata: { provider: "ltx", provider_job_id: submitted.id, model: this.#model, shot_id: payload.shot_id }
+    });
+    if (!stored || typeof stored.uri !== "string" || !stored.uri) {
+      fail("LTX_OUTPUT_PERSIST_FAILED", "Output store must return a durable uri.");
+    }
+    return {
+      media_uri: stored.uri,
+      content_type: "video/mp4",
+      provider: "ltx",
+      provider_job_id: submitted.id,
+      model: this.#model,
+      duration_seconds: status.result?.duration ?? this.#duration,
+      resolution: this.#resolution,
+      fps: this.#fps
+    };
+  }
+
+  async #request(path, init) {
+    let response;
+    try {
+      response = await this.#fetch(this.#baseUrl + path, {
+        ...init,
+        headers: { Authorization: "Bearer " + this.#apiKey, ...init.headers }
+      });
+    } catch (cause) {
+      throw providerError("LTX_NETWORK_ERROR", cause?.message ?? "LTX network request failed.", true);
+    }
+    let body;
+    try { body = await response.json(); } catch { body = {}; }
+    if (!response.ok) {
+      const detail = body.error ?? body;
+      throw providerError(
+        detail.type ?? "LTX_HTTP_" + response.status,
+        detail.message ?? "LTX API request failed with HTTP " + response.status,
+        retryableStatus(response.status),
+        { http_status: response.status }
+      );
+    }
+    return body;
+  }
+}
