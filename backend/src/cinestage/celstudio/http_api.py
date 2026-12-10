@@ -30,6 +30,11 @@ from .native import NativeCelStudioUnavailable, NativeCelStudioRenderError
 from .intelligence import build_celstudio_intelligence
 from .storage import SeriesWorkspaceNotFound
 from .render_export import NativeEpisodeExportError, render_episode_video
+from cinestage.editorial.dialogue import DialogueLine, SpeechTake
+from cinestage.editorial.speech_review_store import SpeechReviewConflict, SpeechReviewNotFound
+from cinestage.editorial.dialogue_store import DialogueLineConflict, DialogueLineNotFound
+from cinestage.editorial.speech_media_store import SpeechMediaError
+from .speech_bridge import SpeechLipSyncImportRejected, import_speech_take_lipsync_into_episode
 
 
 router = APIRouter(prefix="/api/v1/celstudio/projects", tags=["celstudio"])
@@ -111,6 +116,36 @@ class DirectorSequenceImportRequest(BaseModel):
     default_scale: float = Field(default=1.0, gt=0)
     look_duration: float = Field(default=0.18, gt=0, le=10)
     expression_duration: float = Field(default=0.28, gt=0, le=10)
+
+
+
+
+class RegisterDialogueLineRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    line: DialogueLine
+
+
+class RegisterSpeechTakeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    take: SpeechTake
+
+
+class ReviewSpeechTakeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: str = Field(pattern=r"^(approved|rejected)$")
+    expected_revision: int = Field(ge=1)
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class SpeechLipSyncImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    line_id: str = Field(min_length=1, max_length=160)
+    take_id: str = Field(min_length=1, max_length=160)
+    take_content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    shot_id: str = Field(min_length=1, max_length=160)
+    actor_id: str = Field(min_length=1, max_length=160)
+    expected_revision: int = Field(ge=0)
+    replace_existing_mouth_keys: bool = False
 
 
 class SaveNativeEpisodeRequest(BaseModel):
@@ -575,6 +610,186 @@ def get_series_episode_audio_waveform(
     try:
         return reader(root, episode_id, media_path, buckets=buckets)
     except Exception as exc:
+        raise _translate(exc) from exc
+
+
+
+
+@series_router.post("/{series_id}/dialogue-lines", status_code=201)
+def register_series_dialogue_line(
+    series_id: str, payload: RegisterDialogueLineRequest, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Register immutable screenplay dialogue under trusted project identity."""
+    if principal.project_id != series_id:
+        raise HTTPException(status_code=403, detail="Dialogue line is outside the authenticated project scope")
+    if "dialogue:write" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required scope: dialogue:write")
+    store = getattr(request.app.state, "dialogue_line_store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="Authoritative dialogue line store is not configured")
+    try:
+        record = store.register(
+            payload.line, tenant_id=principal.tenant_id,
+            project_id=principal.project_id, created_by=principal.user_id,
+        )
+        return {key: value for key, value in record.items() if key != "line"} | {
+            "line": record["line"].model_dump(mode="json")
+        }
+    except DialogueLineConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@series_router.post("/{series_id}/speech-media", status_code=201)
+async def upload_series_speech_media(
+    series_id: str, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Upload raw audio bytes; the server computes the immutable content digest."""
+    if principal.project_id != series_id:
+        raise HTTPException(status_code=403, detail="Speech media is outside the authenticated project scope")
+    if "speech:write" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required scope: speech:write")
+    store = getattr(request.app.state, "speech_media_store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="Trusted speech media store is not configured")
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_AUDIO_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="Speech media exceeds upload limit")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length") from exc
+    body = await request.body()
+    if len(body) > MAX_AUDIO_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Speech media exceeds upload limit")
+    try:
+        return store.put_bytes(body)
+    except SpeechMediaError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@series_router.post("/{series_id}/speech-takes", status_code=201)
+def register_series_speech_take(
+    series_id: str, payload: RegisterSpeechTakeRequest, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Register an immutable take; client review state is reset to needs_review."""
+    if principal.project_id != series_id:
+        raise HTTPException(status_code=403, detail="Speech take is outside the authenticated project scope")
+    if "speech:write" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required scope: speech:write")
+    store = getattr(request.app.state, "speech_review_store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="Authoritative speech review store is not configured")
+    dialogue_store = getattr(request.app.state, "dialogue_line_store", None)
+    if dialogue_store is None:
+        raise HTTPException(status_code=503, detail="Authoritative dialogue line store is not configured")
+    media_store = getattr(request.app.state, "speech_media_store", None)
+    if media_store is None:
+        raise HTTPException(status_code=503, detail="Trusted speech media store is not configured")
+    if "dialogue:read" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required scope: dialogue:read")
+    try:
+        dialogue_store.get(
+            payload.take.line_id, tenant_id=principal.tenant_id, project_id=principal.project_id,
+        )
+        # Never trust a client-supplied digest: resolve and re-hash the stored bytes.
+        media_store.read_verified(
+            payload.take.media_uri, expected_sha256=payload.take.content_sha256,
+        )
+        record = store.register(payload.take, tenant_id=principal.tenant_id, project_id=principal.project_id)
+        return {key: value for key, value in record.items() if key != "take"} | {"take": record["take"].model_dump(mode="json")}
+    except DialogueLineNotFound as exc:
+        raise HTTPException(status_code=404, detail="Dialogue line not found") from exc
+    except SpeechReviewConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except SpeechMediaError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@series_router.post("/{series_id}/speech-takes/{take_id}/review")
+def review_series_speech_take(
+    series_id: str, take_id: str, payload: ReviewSpeechTakeRequest, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Record an authenticated, revision-checked human review decision."""
+    if principal.project_id != series_id:
+        raise HTTPException(status_code=403, detail="Speech take is outside the authenticated project scope")
+    if "speech:review" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required scope: speech:review")
+    store = getattr(request.app.state, "speech_review_store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="Authoritative speech review store is not configured")
+    try:
+        record = store.review(
+            take_id, tenant_id=principal.tenant_id, project_id=principal.project_id,
+            reviewer_user_id=principal.user_id, decision=payload.decision,
+            expected_revision=payload.expected_revision, note=payload.note,
+        )
+        return {key: value for key, value in record.items() if key != "take"} | {"take": record["take"].model_dump(mode="json")}
+    except SpeechReviewNotFound as exc:
+        raise HTTPException(status_code=404, detail="Speech take not found") from exc
+    except SpeechReviewConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@series_router.post("/{series_id}/episodes/{episode_id}/speech-lipsync-import")
+def import_speech_lipsync_to_series_episode(
+    series_id: str, episode_id: str, payload: SpeechLipSyncImportRequest,
+    request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Commit explicit SpeechTake alignment as native Puppet mouth keys."""
+    adapter, root = _series(request, series_id, principal, write=True)
+    store = getattr(request.app.state, "speech_review_store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="Authoritative speech review store is not configured")
+    if "speech:read" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required scope: speech:read")
+    try:
+        dialogue_store = getattr(request.app.state, "dialogue_line_store", None)
+        if dialogue_store is None:
+            raise HTTPException(status_code=503, detail="Authoritative dialogue line store is not configured")
+        if "dialogue:read" not in principal.scopes:
+            raise HTTPException(status_code=403, detail="missing required scope: dialogue:read")
+        approved_take = store.get_approved_take(
+            payload.take_id, tenant_id=principal.tenant_id, project_id=principal.project_id,
+        )
+        media_store = getattr(request.app.state, "speech_media_store", None)
+        if media_store is None:
+            raise HTTPException(status_code=503, detail="Trusted speech media store is not configured")
+        media_store.read_verified(
+            approved_take.media_uri, expected_sha256=approved_take.content_sha256,
+        )
+        if approved_take.content_sha256 != payload.take_content_sha256:
+            raise SpeechReviewConflict("submitted take content does not match the server-registered take")
+        authoritative_line = dialogue_store.get(
+            payload.line_id, tenant_id=principal.tenant_id, project_id=principal.project_id,
+        )
+        if approved_take.line_id != authoritative_line.line_id:
+            raise SpeechReviewConflict("approved speech take is not bound to the authoritative dialogue line")
+        return import_speech_take_lipsync_into_episode(
+            authoritative_line, approved_take, adapter, root, episode_id,
+            shot_id=payload.shot_id,
+            actor_id=payload.actor_id,
+            expected_revision=payload.expected_revision,
+            replace_existing_mouth_keys=payload.replace_existing_mouth_keys,
+        )
+    except (SpeechReviewNotFound, DialogueLineNotFound) as exc:
+        raise HTTPException(status_code=404, detail="Speech take or dialogue line not found") from exc
+    except (SpeechReviewConflict, DialogueLineConflict) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except SpeechMediaError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except SpeechLipSyncImportRejected as exc:
+        detail = str(exc)
+        if "revision conflict" in detail:
+            raise HTTPException(status_code=409, detail=detail) from exc
+        raise HTTPException(status_code=422, detail=detail) from exc
+    except Exception as exc:
+        if exc.__class__.__name__ == "ScriptError":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         raise _translate(exc) from exc
 
 

@@ -18,6 +18,8 @@ from cinestage.assets.media import AssetMediaStore
 from cinestage.assets.repository import AssetBibleRepository
 from cinestage.celstudio.manifest_repository import CelStudioAssetManifestRepository
 from cinestage.execution.providers import ProviderRegistry
+from cinestage.editorial.speech_review_store import SQLiteSpeechReviewStore
+from cinestage.editorial.dialogue_store import SQLiteDialogueLineStore
 
 
 class PlanScreenplayRequest(BaseModel):
@@ -116,6 +118,33 @@ def configure_asset_services(
 
 
 
+def configure_speech_review_store(app: FastAPI, store: SQLiteSpeechReviewStore) -> None:
+    """Install the authoritative take-review ledger before enabling lip-sync imports."""
+    if not isinstance(store, SQLiteSpeechReviewStore):
+        raise TypeError("store must be a SQLiteSpeechReviewStore")
+    app.state.speech_review_store = store
+
+
+def configure_dialogue_line_store(app: FastAPI, store: SQLiteDialogueLineStore) -> None:
+    """Install the authoritative screenplay dialogue registry."""
+    if not isinstance(store, SQLiteDialogueLineStore):
+        raise TypeError("store must be a SQLiteDialogueLineStore")
+    app.state.dialogue_line_store = store
+
+
+def configure_speech_media_store(app: FastAPI, store) -> None:
+    """Install a trusted speech media adapter before enabling take registration.
+
+    The adapter must implement ``put_bytes(data)`` and
+    ``read_verified(uri, expected_sha256=...)``. Desktop deployments can use
+    FileSystemSpeechMediaStore; cloud deployments should inject an object-store
+    adapter with immutable content-addressed keys and checksum verification.
+    """
+    if not callable(getattr(store, "put_bytes", None)) or not callable(getattr(store, "read_verified", None)):
+        raise TypeError("store must implement put_bytes and read_verified")
+    app.state.speech_media_store = store
+
+
 def configure_generation_providers(app: FastAPI, registry: ProviderRegistry) -> None:
     """Install the same server-side provider registry used by compilation and execution."""
     if not isinstance(registry, ProviderRegistry):
@@ -136,6 +165,9 @@ def create_app() -> FastAPI:
     app.state.provider_media_resolver = None
     app.state.execution_authenticator = None
     app.state.generation_provider_registry = ProviderRegistry()
+    app.state.speech_review_store = None
+    app.state.dialogue_line_store = None
+    app.state.speech_media_store = None
 
     @app.get("/health")
     def health() -> dict[str, str]:
