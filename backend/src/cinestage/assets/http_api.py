@@ -288,7 +288,14 @@ def import_generated_video_keyframe(
         raise HTTPException(status_code=422, detail="keyframe timestamp exceeds generated video duration")
     try:
         video = video_store.read_video(digest)
+        if not isinstance(video, bytes) or not video:
+            raise ValueError("generated video store returned an empty or invalid payload")
+        actual_digest = hashlib.sha256(video).hexdigest()
+        if not hmac.compare_digest(actual_digest, digest):
+            raise HTTPException(status_code=409, detail="generated video bytes do not match the job output SHA-256")
         frame = extractor.extract_jpeg(video, timestamp_seconds=payload.timestamp_seconds)
+    except HTTPException:
+        raise
     except (FileNotFoundError, ValueError, OSError, RuntimeError) as exc:
         raise HTTPException(status_code=422, detail=f"keyframe extraction failed: {exc}") from exc
     bible = _bible(repository, principal, bible_id)
