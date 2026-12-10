@@ -502,10 +502,11 @@ class TemplateRepository:
         except ValueError as exc:
             raise TemplateHubError(f"template input contract is invalid: {exc}") from exc
         required_names = tuple(item.name for item in contracts if item.required)
-        media_names = tuple(item.name for item in contracts if item.required and item.media)
+        optional_names = tuple(item.name for item in contracts if not item.required)
+        declared_media_names = tuple(item.name for item in contracts if item.media)
         expected_kinds = {
             item.name: item.expected_asset_kind
-            for item in contracts if item.required and item.media and item.expected_asset_kind is not None
+            for item in contracts if item.media and item.expected_asset_kind is not None
         }
         for asset_binding in asset_bindings:
             expected = expected_kinds.get(asset_binding.input_name)
@@ -516,10 +517,11 @@ class TemplateRepository:
         binding = bind_template_inputs(
             bible,
             required_input_names=required_names,
+            optional_input_names=optional_names,
             asset_bindings=asset_bindings,
             media_uri_by_reference_id=media_uri_by_reference_id,
             creator_decisions=creator_decisions,
-            media_input_names=media_names,
+            media_input_names=declared_media_names,
         )
         plan = self.compose_for_shot(
             intent, available_inputs=binding.available_inputs,
