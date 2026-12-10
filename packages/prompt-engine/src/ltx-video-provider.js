@@ -116,7 +116,12 @@ export class LtxVideoProvider {
       generate_audio: this.#generateAudio
     };
     if (imageUri) request.image_uri = imageUri;
-    const key = "cs-" + createHash("sha256").update(String(task.task_id ?? idempotencyKey ?? "ltx")).digest("hex");
+    const suppliedKey = idempotencyKey ?? task.payload?.idempotency_key;
+    if (suppliedKey != null && (typeof suppliedKey !== "string" || suppliedKey.length < 1 || suppliedKey.length > 255)) {
+      fail("LTX_IDEMPOTENCY_KEY_INVALID", "LTX Idempotency-Key must contain 1 to 255 characters.");
+    }
+    const fallbackIdentity = String(task.task_id ?? "ltx");
+    const key = suppliedKey ?? ("cs-" + createHash("sha256").update(fallbackIdentity).digest("hex"));
     const submitted = await this.#request("/v2/" + endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Idempotency-Key": key },
