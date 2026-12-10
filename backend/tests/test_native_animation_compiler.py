@@ -19,7 +19,7 @@ def plan(**overrides):
             "actor_id": "hero",
             "root_transform": {
                 "position": {"x": 0, "y": 0, "z": 0},
-                "rotation": {"x": 0, "y": 0, "z": 0, "w": 1},
+                "rotation": {"x": 0, "y": 0.7071067811865475, "z": 0, "w": 0.7071067811865476},
             },
             "path": [{
                 "time": 1.0,
