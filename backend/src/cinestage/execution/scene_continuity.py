@@ -53,6 +53,7 @@ class SceneVersion(SceneModel):
     fixed_elements: tuple[str, ...] = ()
     variable_elements: tuple[str, ...] = ()
     change_reason: str | None = None
+    state: dict[str, str] = Field(default_factory=dict)
     approval: Literal["draft", "approved", "archived"] = "draft"
 
     @model_validator(mode="after")
@@ -62,6 +63,8 @@ class SceneVersion(SceneModel):
                 raise ValueError(f"{field_name} must not contain blank values")
         if self.change_reason is not None and not self.change_reason.strip():
             raise ValueError("change_reason must not be blank")
+        if any(not key.strip() or not value.strip() for key, value in self.state.items()):
+            raise ValueError("scene state keys and values must not be blank")
         return self
 
 
