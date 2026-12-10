@@ -121,6 +121,7 @@ function App() {
   const [firstFrameAuthorization, setFirstFrameAuthorization] = useState<Record<string, unknown> | null>(null);
   const [firstFrameJob, setFirstFrameJob] = useState<Record<string, unknown> | null>(null);
   const [firstFrameJobKey, setFirstFrameJobKey] = useState("");
+  const [firstFrameVideoUrl, setFirstFrameVideoUrl] = useState("");
   const [keyframeAssetVersion, setKeyframeAssetVersion] = useState("");
   const [keyframeTimestamp, setKeyframeTimestamp] = useState("1");
   const [keyframeRole, setKeyframeRole] = useState("identity");
@@ -325,8 +326,17 @@ function App() {
       const result = await response.json() as { job?: Record<string, unknown> };
       if (!result.job) throw new Error("伺服器未返回 execution job");
       setFirstFrameJob(result.job);
+      if (result.job.status === "succeeded" && typeof result.job.job_id === "string") await loadFirstFrameVideoPreview(result.job.job_id);
     } catch (err) { setError(err instanceof Error ? err.message : "提交影片生成任務失敗"); }
     finally { setFirstFrameBusy(false); }
+  };
+
+  const loadFirstFrameVideoPreview = async (jobId: string) => {
+    const response = await request(`/api/v1/execution/jobs/${encodeURIComponent(jobId)}/video`);
+    const blob = await response.blob();
+    if (!blob.size || (blob.type && blob.type !== "video/mp4")) throw new Error("伺服器返回的影片預覽格式無效。");
+    const nextUrl = URL.createObjectURL(blob);
+    setFirstFrameVideoUrl((previous) => { if (previous) URL.revokeObjectURL(previous); return nextUrl; });
   };
 
   const refreshFirstFrameVideoJob = async () => {
@@ -335,7 +345,9 @@ function App() {
     setFirstFrameBusy(true); setError("");
     try {
       const response = await request(`/api/v1/execution/jobs/${encodeURIComponent(jobId)}`);
-      setFirstFrameJob(await response.json() as Record<string, unknown>);
+      const updated = await response.json() as Record<string, unknown>;
+      setFirstFrameJob(updated);
+      if (updated.status === "succeeded" && typeof updated.job_id === "string") await loadFirstFrameVideoPreview(updated.job_id);
     } catch (err) { setError(err instanceof Error ? err.message : "讀取影片生成狀態失敗"); }
     finally { setFirstFrameBusy(false); }
   };
@@ -1350,6 +1362,7 @@ function App() {
                   </div>
                   {typeof firstFrameJob.error === "string" && firstFrameJob.error && <p className="first-frame-job-error">{firstFrameJob.error}</p>}
                   {firstFrameJob.output && <pre className="first-frame-result">{JSON.stringify(firstFrameJob.output, null, 2)}</pre>}
+                  {firstFrameJob.status === "succeeded" && firstFrameVideoUrl && <video className="first-frame-video-preview" controls preload="metadata" src={firstFrameVideoUrl}>瀏覽器不支援影片預覽。</video>}
                   {firstFrameJob.status === "succeeded" && firstFrameJob.output && <div className="first-frame-keyframe-import">
                     <strong>從生成影片擷取關鍵影格</strong>
                     <small>匯入後會成為未批准的 Asset Bible 參考圖，需再次人工審核才能用於生成。</small>
