@@ -125,3 +125,22 @@ test("LTX provider refuses inaccessible private references without resolver", as
   privateTask.payload.payload.references[0].uri = "asset://scene/room/v1";
   await assert.rejects(provider.generate({ task: privateTask }), { code: "LTX_IMAGE_REFERENCE_NOT_ACCESSIBLE" });
 });
+
+test("LTX provider retries transient polling errors without resubmitting the paid job", async () => {
+  let submits = 0;
+  let polls = 0;
+  const provider = new LtxVideoProvider({
+    apiKey: "test-key", pollIntervalMs: 1, pollRetryAttempts: 2, pollRetryBaseMs: 1,
+    outputStore: { putFromUrl: async () => ({ uri: "s3://cinestage/retry-shot.mp4" }) },
+    fetchImpl: async (_url, init) => {
+      if (init.method === "POST") { submits += 1; return response({ id: "single-job" }, 202); }
+      polls += 1;
+      if (polls === 1) return response({ error: { type: "api_error", message: "Temporary outage" } }, 503);
+      return response({ status: "completed", result: { video_url: "https://signed.example/retry.mp4" } });
+    }
+  });
+  const output = await provider.generate({ task: task() });
+  assert.equal(output.provider_job_id, "single-job");
+  assert.equal(submits, 1);
+  assert.equal(polls, 2);
+});
