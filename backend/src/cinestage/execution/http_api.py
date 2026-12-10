@@ -48,6 +48,9 @@ def _dependencies(request: Request):
     bible_repository = getattr(request.app.state, "asset_bible_repository", None)
     if bible_repository is not None:
         service.asset_bible_repository = bible_repository
+    scene_repository = getattr(request.app.state, "scene_repository", None)
+    if scene_repository is not None:
+        service.scene_repository = scene_repository
     return service, revisions
 
 

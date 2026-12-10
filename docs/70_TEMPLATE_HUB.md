@@ -86,3 +86,21 @@ Repository presence is a discovery lead, not proof that every file is downloadab
 - Native animation compiler: translates supported shot intent into CelStudio actions.
 
 The Template Hub indexes and connects these modules; it must not duplicate their domain models.
+
+## Current repository implementation
+
+The read-only `TemplateRepository` facade in
+`backend/src/cinestage/execution/template_hub.py` loads the canonical JSONL records,
+film shot presets and preserved ComfyUI workflow catalog from a repository directory.
+It validates the normalized records against the JSON Schema, indexes stable IDs and
+versions, supports category/tag/query search, and exposes a catalog summary.
+
+Current checked-in baseline on `work/template-workflow-intelligence`:
+
+- 14 structured JSONL templates (method-derived and workflow metadata).
+- 10 normalized film shot presets.
+- 5 pinned official ComfyUI workflow graphs, all marked `imported_not_executed`.
+- 0 ComfyUI workflow graphs marked runtime-tested.
+
+The facade is read-only. It does not execute imported graphs, invoke vision models, call
+video providers, or claim that a schema-valid template has passed production evaluation.

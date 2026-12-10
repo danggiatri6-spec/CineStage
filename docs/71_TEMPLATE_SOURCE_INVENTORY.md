@@ -59,3 +59,38 @@ These examples prove the repository contains actual graph JSON, but the three li
 3. Search ComfyUI official workflow tree for Wan/LTX/Seedance-compatible or other video workflows; import only exact JSON files with dependency manifests.
 4. Keep the source workflow JSON intact; add a CineStage adapter descriptor beside it.
 5. Run parser validation, dependency resolution and native/provider capability checks before marking anything executable.
+
+
+## Extraction status update — 2026-12-10
+
+The follow-up pass has now fetched and preserved the following source files under
+`template-sources/` at pinned commits:
+
+### AI Cinematic Pipeline
+
+Commit: `ed7e28652214b4f3b7fd147e2980596f02b8e2ca`
+
+- `docs/03-prompt-writing-guide.md`
+- `docs/04-consistency-techniques.md`
+- `docs/07-worked-example.md`
+- `templates/prompt-template.md`
+- `templates/shot-preset-library.md`
+- `templates/shot-list-template.csv`
+
+### ShotLoom
+
+Commit: `88342af95850f4b987252cfefaeec977339c5bb5`
+
+- `skills/shotloom-visual-contract/SKILL.md`
+- `skills/shotloom-storyboard/SKILL.md`
+- `skills/shotloom-asset-brief/SKILL.md`
+- `skills/shotloom-video-task-cards/SKILL.md`
+- `skills/shotloom-execution-review/SKILL.md`
+- `examples/the-last-projection/visual-contract.md`
+- `examples/the-last-projection/storyboard.md`
+- `examples/the-last-projection/assets.md`
+
+These source files have been normalized into the canonical template catalog. The extraction
+is method-level; it does not claim that every example brief is a general-purpose prompt or
+that the templates have passed provider/runtime tests. See
+`docs/79_TEMPLATE_EXTRACTION_BATCH_02.md` and `docs/80_TEMPLATE_REPOSITORY_RUNTIME.md`.

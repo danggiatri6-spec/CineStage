@@ -14,6 +14,7 @@ from cinestage.celstudio.http_api import router as celstudio_router, series_rout
 from cinestage.assets.http_api import router as assets_router
 from cinestage.assets.media import AssetMediaStore
 from cinestage.assets.repository import AssetBibleRepository
+from cinestage.scenes.http_api import router as scenes_router
 from cinestage.celstudio.manifest_repository import CelStudioAssetManifestRepository
 from cinestage.execution.providers import ProviderRegistry
 
@@ -80,6 +81,9 @@ def configure_asset_services(
     from cinestage.assets.signed_media import SignedAssetMediaResolver
     if (provider_media_public_base_url is None) != (provider_media_signing_secret is None):
         raise ValueError("provider media public URL and signing secret must be configured together")
+    scene_media_store = getattr(app.state, "scene_media_store", None)
+    if scene_media_store is not None and scene_media_store is not media_store:
+        raise ValueError("scene references and Asset Bible references must share the same media store")
     app.state.asset_bible_repository = repository
     if celstudio_manifest_repository is not None:
         app.state.celstudio_asset_manifest_repository = celstudio_manifest_repository
@@ -95,10 +99,14 @@ def configure_asset_services(
     # If execution services were installed first, wire the exact same resolver
     # into the worker-facing service. A worker process must configure its own
     # resolver with the same repository, media store, public origin, and secret.
+    scene_repository = getattr(app.state, "scene_repository", None)
+    if scene_repository is not None and app.state.provider_media_resolver is not None:
+        app.state.provider_media_resolver.scene_repository = scene_repository
     execution_service = getattr(app.state, "execution_service", None)
     if execution_service is not None:
         execution_service.media_resolver = app.state.provider_media_resolver
         execution_service.asset_bible_repository = repository
+        execution_service.scene_repository = scene_repository
 
 
 
@@ -111,12 +119,30 @@ def configure_generation_providers(app: FastAPI, registry: ProviderRegistry) -> 
     if execution_service is not None:
         execution_service.providers = registry
 
+def configure_scene_services(app: FastAPI, *, repository, media_store=None) -> None:
+    """Install the tenant/project-scoped scene registry and optional shared media adapter."""
+    app.state.scene_repository = repository
+    if media_store is not None:
+        app.state.scene_media_store = media_store
+        resolver = getattr(app.state, "provider_media_resolver", None)
+        if resolver is not None and getattr(resolver, "media_store", media_store) is not media_store:
+            raise ValueError("scene references and provider media must share the same content-addressed media store")
+    resolver = getattr(app.state, "provider_media_resolver", None)
+    if resolver is not None:
+        resolver.scene_repository = repository
+    execution_service = getattr(app.state, "execution_service", None)
+    if execution_service is not None:
+        execution_service.scene_repository = repository
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="CineStage Director Core API", version="0.3.0")
     app.state.celstudio_projects = {}
     app.state.celstudio_series = {}
     app.state.celstudio_adapter = None
     app.state.asset_bible_repository = None
+    app.state.scene_repository = None
+    app.state.scene_media_store = None
     app.state.celstudio_asset_manifest_repository = None
     app.state.asset_media_service = None
     app.state.provider_media_resolver = None
@@ -144,6 +170,7 @@ def create_app() -> FastAPI:
     app.include_router(celstudio_router)
     app.include_router(celstudio_series_router)
     app.include_router(assets_router)
+    app.include_router(scenes_router)
     return app
 
 
