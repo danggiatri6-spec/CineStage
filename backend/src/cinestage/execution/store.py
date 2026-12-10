@@ -108,7 +108,9 @@ class JobStore:
                         unique_idempotency = True
                         break
             if unique_idempotency:
+                # Keep the parent-table rebuild and replacement uniqueness rule atomic.
                 db.executescript("""
+                BEGIN IMMEDIATE;
                 CREATE TABLE jobs_new (
                   job_id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, idempotency_key TEXT NOT NULL,
                   route TEXT NOT NULL, provider_id TEXT NOT NULL, model_id TEXT NOT NULL, status TEXT NOT NULL,
@@ -123,8 +125,12 @@ class JobStore:
                   cancel_requested,lease_owner,lease_expires_at,provider_job_id,output,error,estimated_cost,actual_cost FROM jobs;
                 DROP TABLE jobs;
                 ALTER TABLE jobs_new RENAME TO jobs;
+                CREATE UNIQUE INDEX idx_jobs_legacy_idempotency ON jobs(idempotency_key)
+                  WHERE tenant_id IS NULL OR project_id IS NULL;
+                COMMIT;
                 """)
-            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_legacy_idempotency ON jobs(idempotency_key) WHERE tenant_id IS NULL OR project_id IS NULL")
+            else:
+                db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_legacy_idempotency ON jobs(idempotency_key) WHERE tenant_id IS NULL OR project_id IS NULL")
             db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_tenant_project ON jobs(tenant_id, project_id, created_at)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_claim ON jobs(status, next_attempt_at, next_poll_at, created_at)")
             db.execute("PRAGMA foreign_keys=ON")
