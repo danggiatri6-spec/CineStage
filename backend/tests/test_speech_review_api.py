@@ -90,7 +90,11 @@ def configured_client(tmp_path):
 
 def test_http_registration_resets_spoofed_approval_and_review_requires_scope(tmp_path):
     client, auth, _ = configured_client(tmp_path)
-    auth.scopes = frozenset({"speech:write"})
+    auth.scopes = frozenset({"speech:write", "dialogue:write", "dialogue:read"})
+    client.post(
+        "/api/v1/celstudio/series/project-1/dialogue-lines",
+        json={"line": make_line().model_dump(mode="json")},
+    )
     response = client.post(
         "/api/v1/celstudio/series/project-1/speech-takes",
         json={"take": make_take().model_dump(mode="json")},
@@ -118,15 +122,15 @@ def test_http_registration_resets_spoofed_approval_and_review_requires_scope(tmp
 def test_lipsync_import_uses_server_review_state_not_client_take_status(tmp_path):
     client, auth, adapter = configured_client(tmp_path)
     auth.scopes = frozenset({"scripts:write", "speech:write", "speech:read", "dialogue:write", "dialogue:read"})
-    client.post(
-        "/api/v1/celstudio/series/project-1/speech-takes",
-        json={"take": make_take(TakeReviewStatus.APPROVED).model_dump(mode="json")},
-    )
     line_response = client.post(
         "/api/v1/celstudio/series/project-1/dialogue-lines",
         json={"line": make_line().model_dump(mode="json")},
     )
     assert line_response.status_code == 201
+    client.post(
+        "/api/v1/celstudio/series/project-1/speech-takes",
+        json={"take": make_take(TakeReviewStatus.APPROVED).model_dump(mode="json")},
+    )
     payload = {
         "line_id": "line-1", "take_id": "take-1",
         "take_content_sha256": "a" * 64,
@@ -161,16 +165,16 @@ def test_lipsync_import_rejects_client_take_hash_mismatch(tmp_path):
     client, auth, adapter = configured_client(tmp_path)
     auth.scopes = frozenset({"scripts:write", "speech:write", "speech:review", "speech:read", "dialogue:write", "dialogue:read"})
     client.post(
+        "/api/v1/celstudio/series/project-1/dialogue-lines",
+        json={"line": make_line().model_dump(mode="json")},
+    )
+    client.post(
         "/api/v1/celstudio/series/project-1/speech-takes",
         json={"take": make_take().model_dump(mode="json")},
     )
     client.post(
         "/api/v1/celstudio/series/project-1/speech-takes/take-1/review",
         json={"decision": "approved", "expected_revision": 1},
-    )
-    client.post(
-        "/api/v1/celstudio/series/project-1/dialogue-lines",
-        json={"line": make_line().model_dump(mode="json")},
     )
     payload = {
         "line_id": "line-1", "take_id": "take-1",
