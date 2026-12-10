@@ -263,7 +263,13 @@ def test_first_frame_review_api_persists_and_requires_separate_approval_scope(tm
     auth = Authenticator()
     app.state.execution_authenticator = auth
     configure_first_frame_composer(app, MultiReferenceFirstFrameComposer(Renderer()))
-    configure_first_frame_reference_authorizer(app, lambda principal, reference: reference)
+    configure_first_frame_reference_authorizer(
+        app, lambda principal, reference: reference.model_copy(update={
+            "content_sha256": "f" * 64,
+            "uri": "https://trusted-assets.example/canonical.png",
+            "approved": True,
+        })
+    )
     store = FirstFrameApprovalStore(tmp_path / "first-frame.sqlite3")
     configure_first_frame_approval_store(app, store)
     client = TestClient(app)
@@ -285,6 +291,7 @@ def test_first_frame_review_api_persists_and_requires_separate_approval_scope(tm
     review = created.json()
     review_id = review["review_id"]
     assert review["status"] == "pending_review"
+    assert review["source_reference_hashes"] == ["f" * 64, "f" * 64]
     assert client.get(f"/api/v1/first-frames/reviews/{review_id}").status_code == 200
 
     denied = client.post(f"/api/v1/first-frames/reviews/{review_id}/approve")
