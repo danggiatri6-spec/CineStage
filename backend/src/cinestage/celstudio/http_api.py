@@ -32,6 +32,7 @@ from .storage import SeriesWorkspaceNotFound
 from .render_export import NativeEpisodeExportError, render_episode_video
 from cinestage.editorial.dialogue import DialogueLine, SpeechTake
 from cinestage.editorial.speech_review_store import SpeechReviewConflict, SpeechReviewNotFound
+from cinestage.editorial.dialogue_store import DialogueLineConflict, DialogueLineNotFound
 from .speech_bridge import SpeechLipSyncImportRejected, import_speech_take_lipsync_into_episode
 
 
@@ -118,6 +119,11 @@ class DirectorSequenceImportRequest(BaseModel):
 
 
 
+class RegisterDialogueLineRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    line: DialogueLine
+
+
 class RegisterSpeechTakeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     take: SpeechTake
@@ -132,8 +138,9 @@ class ReviewSpeechTakeRequest(BaseModel):
 
 class SpeechLipSyncImportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    line: DialogueLine
-    take: SpeechTake
+    line_id: str = Field(min_length=1, max_length=160)
+    take_id: str = Field(min_length=1, max_length=160)
+    take_content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     shot_id: str = Field(min_length=1, max_length=160)
     actor_id: str = Field(min_length=1, max_length=160)
     expected_revision: int = Field(ge=0)
@@ -607,6 +614,31 @@ def get_series_episode_audio_waveform(
 
 
 
+@series_router.post("/{series_id}/dialogue-lines", status_code=201)
+def register_series_dialogue_line(
+    series_id: str, payload: RegisterDialogueLineRequest, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Register immutable screenplay dialogue under trusted project identity."""
+    if principal.project_id != series_id:
+        raise HTTPException(status_code=403, detail="Dialogue line is outside the authenticated project scope")
+    if "dialogue:write" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required scope: dialogue:write")
+    store = getattr(request.app.state, "dialogue_line_store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="Authoritative dialogue line store is not configured")
+    try:
+        record = store.register(
+            payload.line, tenant_id=principal.tenant_id,
+            project_id=principal.project_id, created_by=principal.user_id,
+        )
+        return {key: value for key, value in record.items() if key != "line"} | {
+            "line": record["line"].model_dump(mode="json")
+        }
+    except DialogueLineConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @series_router.post("/{series_id}/speech-takes", status_code=201)
 def register_series_speech_take(
     series_id: str, payload: RegisterSpeechTakeRequest, request: Request,
@@ -667,21 +699,31 @@ def import_speech_lipsync_to_series_episode(
     if "speech:read" not in principal.scopes:
         raise HTTPException(status_code=403, detail="missing required scope: speech:read")
     try:
+        dialogue_store = getattr(request.app.state, "dialogue_line_store", None)
+        if dialogue_store is None:
+            raise HTTPException(status_code=503, detail="Authoritative dialogue line store is not configured")
+        if "dialogue:read" not in principal.scopes:
+            raise HTTPException(status_code=403, detail="missing required scope: dialogue:read")
         approved_take = store.get_approved_take(
-            payload.take.take_id, tenant_id=principal.tenant_id, project_id=principal.project_id,
+            payload.take_id, tenant_id=principal.tenant_id, project_id=principal.project_id,
         )
-        if approved_take.content_sha256 != payload.take.content_sha256:
+        if approved_take.content_sha256 != payload.take_content_sha256:
             raise SpeechReviewConflict("submitted take content does not match the server-registered take")
+        authoritative_line = dialogue_store.get(
+            payload.line_id, tenant_id=principal.tenant_id, project_id=principal.project_id,
+        )
+        if approved_take.line_id != authoritative_line.line_id:
+            raise SpeechReviewConflict("approved speech take is not bound to the authoritative dialogue line")
         return import_speech_take_lipsync_into_episode(
-            payload.line, approved_take, adapter, root, episode_id,
+            authoritative_line, approved_take, adapter, root, episode_id,
             shot_id=payload.shot_id,
             actor_id=payload.actor_id,
             expected_revision=payload.expected_revision,
             replace_existing_mouth_keys=payload.replace_existing_mouth_keys,
         )
-    except SpeechReviewNotFound as exc:
-        raise HTTPException(status_code=404, detail="Speech take not found") from exc
-    except SpeechReviewConflict as exc:
+    except (SpeechReviewNotFound, DialogueLineNotFound) as exc:
+        raise HTTPException(status_code=404, detail="Speech take or dialogue line not found") from exc
+    except (SpeechReviewConflict, DialogueLineConflict) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except SpeechLipSyncImportRejected as exc:
         detail = str(exc)
