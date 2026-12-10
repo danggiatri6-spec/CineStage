@@ -488,23 +488,38 @@ class TemplateRepository:
         and lets the fail-closed Asset Bible binder produce the available-input set.
         """
         from cinestage.execution.template_asset_binding import bind_template_inputs
+        from cinestage.execution.template_input_contracts import compile_template_input_contracts
 
         draft = self.compose_for_shot(intent, limit_per_role=limit_per_role)
-        required_names: set[str] = set()
+        selected_templates = []
         for template_id in draft["selected_template_ids"]:
             template = self.get_template(template_id)
             if template is None:
                 raise TemplateHubError(f"selected template disappeared: {template_id}")
-            required_names.update(
-                item["name"] for item in template.get("inputs", ())
-                if item.get("required") is True and isinstance(item.get("name"), str)
-            )
+            selected_templates.append(template)
+        try:
+            contracts = compile_template_input_contracts(selected_templates)
+        except ValueError as exc:
+            raise TemplateHubError(f"template input contract is invalid: {exc}") from exc
+        required_names = tuple(item.name for item in contracts if item.required)
+        media_names = tuple(item.name for item in contracts if item.required and item.media)
+        expected_kinds = {
+            item.name: item.expected_asset_kind
+            for item in contracts if item.required and item.media and item.expected_asset_kind is not None
+        }
+        for asset_binding in asset_bindings:
+            expected = expected_kinds.get(asset_binding.input_name)
+            if expected is not None and asset_binding.expected_kind != expected:
+                raise TemplateHubError(
+                    f"asset binding for {asset_binding.input_name!r} must use asset kind {expected.value!r}"
+                )
         binding = bind_template_inputs(
             bible,
-            required_input_names=tuple(sorted(required_names)),
+            required_input_names=required_names,
             asset_bindings=asset_bindings,
             media_uri_by_reference_id=media_uri_by_reference_id,
             creator_decisions=creator_decisions,
+            media_input_names=media_names,
         )
         plan = self.compose_for_shot(
             intent, available_inputs=binding.available_inputs,
