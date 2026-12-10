@@ -52,7 +52,7 @@ class FirstFrameApprovalStore:
         token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         descriptor = approved.as_ltx_reference()
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
                 "SELECT 1 FROM first_frame_approvals WHERE review_id=?", (review.review_id,)
@@ -86,7 +86,7 @@ class FirstFrameApprovalStore:
         if not isinstance(token, str) or not token:
             return False
         token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             row = db.execute(
                 "SELECT * FROM first_frame_approvals WHERE review_id=?",
                 (descriptor.get("review_id"),),
