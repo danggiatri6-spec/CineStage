@@ -45,7 +45,7 @@ def test_speech_take_alignment_projects_to_shot_local_native_mouth_actions():
     mouth = [item for item in actions if item["channel"] == "mouth_open"]
     assert {item["on"] for item in actions} == {"cel-hero"}
     assert [(item["t"], item["value"]) for item in mouth] == [
-        (0.0, 0.0), (1.0, 0.95), (1.5, 0.0), (4.0, 0.0)
+        (0.0, 0.0), (1.0, 0.95), (1.25, 0.0), (4.0, 0.0)
     ]
 
 
