@@ -1,68 +1,53 @@
+import hashlib
 import pytest
 
 from cinestage.execution.comfyui_image_output import ComfyUIImageOutputPersister, StoredImageStore
 
-
 PNG = b"\\x89PNG\\r\\n\\x1a\\n" + b"fixture-image-bytes"
 
 
-class FakeImageClient:
-    def __init__(self, data=PNG):
-        self.data = data
-        self.calls = []
-
-    def download_image(self, *, filename, subfolder="", image_type="output"):
-        self.calls.append((filename, subfolder, image_type))
-        return self.data
-
-
-def descriptor():
+def metadata(job="prompt-1"):
     return {
-        "provider_id": "comfyui",
-        "provider_job_id": "prompt-1",
-        "outputs": {"4": {"images": [{
-            "filename": "first-frame.png", "subfolder": "cinestage", "type": "output"
-        }]}},
+        "provider_id": "comfyui", "provider_job_id": job,
+        "content_sha256": hashlib.sha256(PNG).hexdigest(),
     }
 
 
-def test_comfyui_image_output_downloads_and_persists_one_content_addressed_image(tmp_path):
-    client = FakeImageClient()
-    store = StoredImageStore(tmp_path)
-    result = ComfyUIImageOutputPersister(client=client, store=store)(descriptor())
-
+def test_runtime_output_persister_writes_content_addressed_image(tmp_path):
+    store = StoredImageStore(tmp_path, public_uri_base="https://media.example/images")
+    persist = ComfyUIImageOutputPersister(store=store)
+    result = persist(PNG, metadata())
+    assert result["uri"] == "https://media.example/images/" + result["content_sha256"] + ".png"
     assert result["asset_uri"] == "asset://image/" + result["content_sha256"]
     assert result["content_type"] == "image/png"
     assert result["size_bytes"] == len(PNG)
     assert store.read_image(result["content_sha256"]) == PNG
-    assert client.calls == [("first-frame.png", "cinestage", "output")]
 
 
-def test_comfyui_image_output_is_idempotent_for_same_job_and_bytes(tmp_path):
-    client = FakeImageClient()
-    persister = ComfyUIImageOutputPersister(client=client, store=StoredImageStore(tmp_path))
-    first = persister(descriptor())
-    second = persister(descriptor())
-    assert first == second
+def test_image_persistence_is_idempotent_for_same_provider_job(tmp_path):
+    store = StoredImageStore(tmp_path, public_uri_base="https://media.example/images")
+    persist = ComfyUIImageOutputPersister(store=store)
+    assert persist(PNG, metadata()) == persist(PNG, metadata())
 
 
-def test_comfyui_image_output_rejects_job_rebinding_to_different_bytes(tmp_path):
-    store = StoredImageStore(tmp_path)
-    first = ComfyUIImageOutputPersister(client=FakeImageClient(), store=store)(descriptor())
-    changed = FakeImageClient(b"\\xff\\xd8\\xff" + b"different-image")
+def test_image_persistence_rejects_rebinding_job_to_different_bytes(tmp_path):
+    store = StoredImageStore(tmp_path, public_uri_base="https://media.example/images")
+    persist = ComfyUIImageOutputPersister(store=store)
+    persist(PNG, metadata())
     with pytest.raises(RuntimeError, match="different persisted image"):
-        ComfyUIImageOutputPersister(client=changed, store=store)(descriptor())
+        persist(b"\\xff\\xd8\\xffdifferent", metadata())
 
 
-def test_comfyui_image_output_rejects_ambiguous_or_invalid_output(tmp_path):
-    store = StoredImageStore(tmp_path)
-    client = FakeImageClient()
-    persister = ComfyUIImageOutputPersister(client=client, store=store)
-    ambiguous = descriptor()
-    ambiguous["outputs"]["5"] = {"images": [{"filename": "second.png"}]}
-    with pytest.raises(RuntimeError, match="exactly one"):
-        persister(ambiguous)
+def test_image_persistence_rejects_hash_mismatch_and_unsafe_public_uri(tmp_path):
+    with pytest.raises(ValueError, match="HTTPS"):
+        StoredImageStore(tmp_path, public_uri_base="http://media.example/images")
+    store = StoredImageStore(tmp_path, public_uri_base="https://media.example/images")
+    persist = ComfyUIImageOutputPersister(store=store)
+    with pytest.raises(RuntimeError, match="hash"):
+        persist(PNG, dict(metadata(), content_sha256="0" * 64))
 
-    invalid = FakeImageClient(b"not-an-image")
+
+def test_image_persistence_rejects_unsupported_image_bytes(tmp_path):
+    store = StoredImageStore(tmp_path, public_uri_base="https://media.example/images")
     with pytest.raises(ValueError, match="supported"):
-        ComfyUIImageOutputPersister(client=invalid, store=store)(descriptor())
+        ComfyUIImageOutputPersister(store=store)(b"not-an-image", metadata())
