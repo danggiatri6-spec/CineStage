@@ -1,0 +1,24 @@
+name: Prompt Engine Tests
+
+on:
+  pull_request:
+    paths:
+      - "packages/prompt-engine/**"
+      - ".github/workflows/prompt-engine.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/prompt-engine/**"
+      - ".github/workflows/prompt-engine.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Run Prompt Engine tests
+        working-directory: packages/prompt-engine
+        run: npm test

@@ -1,0 +1,70 @@
+{
+  "schema_version": "1.0.0",
+  "shot_id": "shot_001",
+  "scene_id": "scene_001",
+  "sequence": 1,
+  "assets": {
+    "character_ids": [
+      "char_001"
+    ],
+    "location_id": "loc_001",
+    "wardrobe_ids": [
+      "wardrobe_001"
+    ],
+    "prop_ids": [
+      "prop_001"
+    ],
+    "style_asset_id": "style_001"
+  },
+  "continuity_contract": {
+    "character_appearance": "locked",
+    "wardrobe": "locked",
+    "location_layout": "locked",
+    "props": "locked",
+    "color_style": "locked"
+  },
+  "shot_direction": {
+    "shot_size": "medium close-up",
+    "camera_angle": "eye level",
+    "camera_height": "eye level",
+    "lens": "50mm",
+    "framing": "single subject, headroom consistent",
+    "camera_motion": "slow push-in",
+    "character_action": "The character turns toward the doorway and pauses.",
+    "facial_expression": "restrained concern",
+    "gaze_direction": "toward doorway",
+    "screen_direction": "left to right",
+    "lighting_intent": "soft window key with warm practical fill",
+    "duration_seconds": 4,
+    "fps": 24,
+    "timed_beats": [
+      {
+        "start_seconds": 0,
+        "end_seconds": 2,
+        "action": "turns head toward doorway",
+        "camera_change": null
+      },
+      {
+        "start_seconds": 2,
+        "end_seconds": 4,
+        "action": "holds gaze and breathes",
+        "camera_change": "push-in continues"
+      }
+    ]
+  },
+  "generation_targets": [
+    "image",
+    "video",
+    "native_animation"
+  ],
+  "references": {
+    "character_reference_ids": [
+      "ref_char_001"
+    ],
+    "location_reference_ids": [
+      "ref_loc_001"
+    ],
+    "keyframe_ids": []
+  },
+  "notes": "Illustrative fixture only; replace IDs with approved project assets."
+}

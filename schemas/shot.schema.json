@@ -1,0 +1,344 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cinestage.local/schemas/shot.schema.json",
+  "title": "CineStage Canonical Shot",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "shot_id",
+    "scene_id",
+    "sequence",
+    "assets",
+    "shot_direction",
+    "generation_targets",
+    "references"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "shot_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "scene_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "assets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "character_ids",
+        "location_id",
+        "wardrobe_ids",
+        "prop_ids"
+      ],
+      "properties": {
+        "character_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "location_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wardrobe_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "prop_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "style_asset_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "continuity_contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "character_appearance": {
+          "enum": [
+            "locked",
+            "allow_shot_variation",
+            "review_required"
+          ]
+        },
+        "wardrobe": {
+          "enum": [
+            "locked",
+            "allow_shot_variation",
+            "review_required"
+          ]
+        },
+        "location_layout": {
+          "enum": [
+            "locked",
+            "allow_shot_variation",
+            "review_required"
+          ]
+        },
+        "props": {
+          "enum": [
+            "locked",
+            "allow_shot_variation",
+            "review_required"
+          ]
+        },
+        "color_style": {
+          "enum": [
+            "locked",
+            "allow_shot_variation",
+            "review_required"
+          ]
+        }
+      }
+    },
+    "shot_direction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "character_action",
+        "duration_seconds"
+      ],
+      "properties": {
+        "shot_size": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "camera_angle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "camera_height": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lens": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "framing": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "camera_motion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "character_action": {
+          "type": "string"
+        },
+        "facial_expression": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gaze_direction": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "screen_direction": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lighting_intent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "duration_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "fps": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        },
+        "timed_beats": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "start_seconds",
+              "end_seconds",
+              "action"
+            ],
+            "properties": {
+              "start_seconds": {
+                "type": "number",
+                "minimum": 0
+              },
+              "end_seconds": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "action": {
+                "type": "string"
+              },
+              "camera_change": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "generation_targets": {
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {
+        "enum": [
+          "image",
+          "video",
+          "native_animation"
+        ]
+      }
+    },
+    "references": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "character_reference_ids",
+        "location_reference_ids",
+        "keyframe_ids"
+      ],
+      "properties": {
+        "character_reference_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "location_reference_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "keyframe_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "notes": {
+      "type": "string"
+    },
+    "asset_versions": {
+      "type": "object",
+      "description": "Optional explicit immutable asset version pins keyed by asset_id.",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "animation_tracks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "track_id",
+          "target_asset_id",
+          "property",
+          "keyframes"
+        ],
+        "properties": {
+          "track_id": {
+            "type": "string"
+          },
+          "target_asset_id": {
+            "type": "string"
+          },
+          "property": {
+            "type": "string"
+          },
+          "interpolation": {
+            "enum": [
+              "linear",
+              "step",
+              "ease_in",
+              "ease_out",
+              "ease_in_out",
+              "bezier"
+            ]
+          },
+          "keyframes": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "time_seconds",
+                "value"
+              ],
+              "properties": {
+                "time_seconds": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "value": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "audio_sync": {
+      "type": "object",
+      "description": "Shared audio/video timeline markers for dialogue, ambience and action sound."
+    }
+  }
+}
