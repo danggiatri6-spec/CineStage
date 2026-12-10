@@ -41,6 +41,7 @@ def test_only_authenticated_review_transition_approves_take_and_is_revision_chec
     assert approved["status"] == "approved"
     assert approved["revision"] == 2
     assert approved["reviewer_user_id"] == "reviewer-7"
+    assert approved["take"].review_status == TakeReviewStatus.APPROVED
     take = store.get_approved_take("take-1", tenant_id="tenant-1", project_id="project-1")
     assert take.review_status == TakeReviewStatus.APPROVED
     with pytest.raises(SpeechReviewConflict, match="revision conflict"):
