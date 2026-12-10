@@ -171,8 +171,79 @@ class SignedAssetMediaResolver:
             content_sha256=digest, expires_at=expires_at,
         )
 
+    def resolve_scene(self, *, reference_id: str, tenant_id: str, project_id: str,
+                      scene_id: str, scene_version_id: str, scene_revision: int) -> ProviderMediaReference:
+        """Issue a signed provider URL for an approved reference in an exact scene revision."""
+        repository = getattr(self, "scene_repository", None)
+        if repository is None:
+            raise ValueError("scene registry is not configured on the provider media resolver")
+        package, actual_revision = repository.get_record(
+            tenant_id=tenant_id, project_id=project_id, scene_id=scene_id
+        )
+        if actual_revision != scene_revision:
+            raise ValueError("scene registry revision changed after the shot was authorized")
+        if package.scene.reference_status != "approved":
+            raise ValueError("scene is not approved for generation")
+        version = next((item for item in package.versions
+                        if item.scene_version_id == scene_version_id), None)
+        if version is None or version.approval != "approved":
+            raise ValueError("scene version is missing or not approved")
+        reference = next((item for item in package.reference_assets
+                          if item.content_sha256 == reference_id
+                          and item.scene_version_id == scene_version_id), None)
+        if reference is None or reference.approval != "approved":
+            raise ValueError("scene reference image is missing or not approved")
+        if reference.scene_id != scene_id or reference.content_sha256 != reference_id:
+            raise ValueError("scene reference identity or hash binding is invalid")
+        data = self.media_store.read(reference_id)
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != reference.content_sha256:
+            raise ValueError("stored scene media hash does not match the approved reference")
+        mime_type = _mime(data)
+        expires_at = datetime.now(timezone.utc) + timedelta(seconds=self.ttl_seconds)
+        claims = {
+            "media_kind": "scene", "tenant_id": tenant_id, "project_id": project_id,
+            "scene_id": scene_id, "scene_version_id": scene_version_id,
+            "scene_revision": scene_revision, "reference_id": reference_id,
+            "content_sha256": digest, "mime_type": mime_type,
+            "exp": int(expires_at.timestamp()),
+        }
+        token = self.tokens.issue(claims)
+        uri = f"{self.public_base_url}/api/v1/assets/provider-media/{token}"
+        return ProviderMediaReference(
+            reference_id=reference_id, uri=uri, mime_type=mime_type,
+            content_sha256=digest, expires_at=expires_at,
+        )
+
     def read_token(self, token: str) -> tuple[bytes, str]:
         claims = self.tokens.verify(token)
+        if claims.get("media_kind") == "scene":
+            required = {"media_kind", "tenant_id", "project_id", "scene_id",
+                        "scene_version_id", "scene_revision", "reference_id",
+                        "content_sha256", "mime_type", "exp"}
+            if set(claims) != required:
+                raise ValueError("scene provider media token has an invalid claim set")
+            repository = getattr(self, "scene_repository", None)
+            if repository is None:
+                raise ValueError("scene registry is not configured")
+            package, revision = repository.get_record(
+                tenant_id=claims["tenant_id"], project_id=claims["project_id"],
+                scene_id=claims["scene_id"])
+            if revision != claims["scene_revision"] or package.scene.reference_status != "approved":
+                raise ValueError("scene revision is no longer approved")
+            version = next((item for item in package.versions
+                            if item.scene_version_id == claims["scene_version_id"]), None)
+            reference = next((item for item in package.reference_assets
+                              if item.content_sha256 == claims["reference_id"]
+                              and item.scene_version_id == claims["scene_version_id"]), None)
+            if version is None or version.approval != "approved" or reference is None or reference.approval != "approved":
+                raise ValueError("scene reference is no longer approved")
+            data = self.media_store.read(claims["reference_id"])
+            digest = hashlib.sha256(data).hexdigest()
+            mime_type = _mime(data)
+            if digest != claims["content_sha256"] or digest != reference.content_sha256 or mime_type != claims["mime_type"]:
+                raise ValueError("scene provider media content changed after URL issuance")
+            return data, mime_type
         required = {"tenant_id", "project_id", "bible_id", "revision", "asset_id",
                     "version_id", "reference_id", "content_sha256", "mime_type", "exp"}
         if set(claims) != required:
