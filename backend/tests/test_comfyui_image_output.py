@@ -3,7 +3,7 @@ import pytest
 
 from cinestage.execution.comfyui_image_output import ComfyUIImageOutputPersister, StoredImageStore
 
-PNG = b"\\x89PNG\\r\\n\\x1a\\n" + b"fixture-image-bytes"
+PNG = b"\x89PNG\r\n\x1a\n" + b"fixture-image-bytes"
 
 
 def metadata(job="prompt-1"):
@@ -35,7 +35,7 @@ def test_image_persistence_rejects_rebinding_job_to_different_bytes(tmp_path):
     persist = ComfyUIImageOutputPersister(store=store)
     persist(PNG, metadata())
     with pytest.raises(RuntimeError, match="different persisted image"):
-        persist(b"\\xff\\xd8\\xffdifferent", metadata())
+        persist(b"\xff\xd8\xffdifferent", metadata())
 
 
 def test_image_persistence_rejects_hash_mismatch_and_unsafe_public_uri(tmp_path):
