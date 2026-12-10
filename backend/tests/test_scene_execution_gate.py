@@ -90,3 +90,48 @@ def test_scene_binding_must_match_shot_control_manifest(tmp_path):
              "shot_control_manifests": [{"shot_id": "shot-1"}]},
             tenant_id="t1", project_id="p1",
         )
+
+
+from datetime import datetime, timedelta, timezone
+from cinestage.execution.media_resolver import ProviderMediaReference
+from cinestage.execution.models import ExecutionJob, JobStatus
+
+
+class SceneOnlyMediaResolver:
+    def resolve_scene(self, *, reference_id, tenant_id, project_id,
+                      scene_id, scene_version_id, scene_revision):
+        return ProviderMediaReference(
+            reference_id=reference_id, uri="https://media.example/signed/" + reference_id,
+            mime_type="image/png", content_sha256=reference_id,
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=2),
+        )
+
+
+def test_worker_package_contains_signed_master_and_selected_scene_reference(tmp_path):
+    repository = SQLiteSceneRepository(tmp_path / "scenes.sqlite3")
+    package = approved_scene()
+    repository.create(package, tenant_id="t1", project_id="p1")
+    service = ExecutionService(JobStore(tmp_path / "jobs.sqlite3"), {})
+    service.scene_repository = repository
+    service.media_resolver = SceneOnlyMediaResolver()
+    binding = ShotSceneBinding(
+        shot_id="shot-1", scene_id="scene-1", scene_version_id="scene-v1",
+        selected_reference_asset_ids=("master",), binding_origin="creator",
+        binding_revision="r1",
+    )
+    prompt_package = {"scene_bindings": [binding.model_dump(mode="json")]}
+    scene_context = service._verify_scene_bindings(
+        prompt_package, tenant_id="t1", project_id="p1"
+    )
+    now = datetime.now(timezone.utc)
+    job = ExecutionJob(
+        job_id="job-1", tenant_id="t1", project_id="p1",
+        idempotency_key="idem-1", route="video", provider_id="provider",
+        model_id="model", status=JobStatus.QUEUED, input_sha256="c" * 64,
+        input_snapshot={"prompt_package": prompt_package, "scene_context": list(scene_context)},
+        created_at=now, updated_at=now,
+    )
+    resolved = service._resolve_provider_media(job)
+    assert resolved["resolved_scene_references"][0]["scene_id"] == "scene-1"
+    assert resolved["resolved_scene_references"][0]["references"][0]["uri"].startswith("https://")
+    assert resolved["resolved_media"][0]["content_sha256"] == HASH
