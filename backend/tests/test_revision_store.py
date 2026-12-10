@@ -98,30 +98,30 @@ def test_approved_revision_listing_is_scoped_to_tenant_project_and_shot(tmp_path
     store = RevisionStore(tmp_path / "director.sqlite3")
     first = new_revision()
     first["project_id"] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-    first["shot_id"] = "shot-a"
+    first["shot_id"] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
     record_a = store.create_revision(first, created_by="director-a", tenant_id="tenant-a")
     store.approve_revision(record_a.revision_id, approved_by="reviewer-a")
 
     other_tenant = new_revision()
     other_tenant["project_id"] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-    other_tenant["shot_id"] = "shot-a"
+    other_tenant["shot_id"] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
     record_b = store.create_revision(other_tenant, created_by="director-b", tenant_id="tenant-b")
     store.approve_revision(record_b.revision_id, approved_by="reviewer-b")
 
     other_project = new_revision()
     other_project["project_id"] = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-    other_project["shot_id"] = "shot-a"
+    other_project["shot_id"] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
     record_c = store.create_revision(other_project, created_by="director-c", tenant_id="tenant-a")
     store.approve_revision(record_c.revision_id, approved_by="reviewer-c")
 
     other_shot = new_revision()
     other_shot["project_id"] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-    other_shot["shot_id"] = "shot-b"
+    other_shot["shot_id"] = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
     record_d = store.create_revision(other_shot, created_by="director-d", tenant_id="tenant-a")
     store.approve_revision(record_d.revision_id, approved_by="reviewer-d")
 
     results = store.list_approved_revisions(
-        tenant_id="tenant-a", project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", shot_id="shot-a"
+        tenant_id="tenant-a", project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", shot_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
     )
     assert [item.revision_id for item in results] == [record_a.revision_id]
     assert results[0].tenant_id == "tenant-a"
