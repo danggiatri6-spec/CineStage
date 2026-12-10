@@ -15,7 +15,10 @@ from cinestage.assets.http_api import router as assets_router
 from cinestage.assets.media import AssetMediaStore
 from cinestage.assets.repository import AssetBibleRepository
 from cinestage.celstudio.manifest_repository import CelStudioAssetManifestRepository
-from cinestage.execution.providers import ProviderRegistry
+from cinestage.execution.providers import ProviderRegistry, GenerationProvider
+from cinestage.execution.comfyui_provider import ComfyUIProvider
+from cinestage.execution.ltx_provider import LtxVideoProvider
+from cinestage.execution.generated_video_api import GeneratedVideoReader, router as generated_video_router
 
 
 class CompileDirectorRequest(BaseModel):
@@ -102,6 +105,49 @@ def configure_asset_services(
 
 
 
+
+def configure_generated_video_store(app: FastAPI, store: GeneratedVideoReader) -> None:
+    """Install a local or cloud durable video reader for scoped retrieval."""
+    if not callable(getattr(store, "read_video", None)):
+        raise TypeError("store must implement read_video(content_sha256)")
+    app.state.generated_video_store = store
+
+
+def configure_generation_provider(
+    app: FastAPI, provider: GenerationProvider, capabilities: ProviderCapabilities,
+) -> None:
+    """Register one provider/model pair in the authoritative application registry."""
+    registry = getattr(app.state, "generation_provider_registry", None)
+    if not isinstance(registry, ProviderRegistry):
+        registry = ProviderRegistry()
+    registry.register(provider, capabilities)
+    configure_generation_providers(app, registry)
+
+
+def configure_comfyui_provider(
+    app: FastAPI, provider: ComfyUIProvider, capabilities: ProviderCapabilities,
+) -> None:
+    """Install a preconfigured ComfyUI provider in the same registry used by execution."""
+    if not isinstance(provider, ComfyUIProvider):
+        raise TypeError("provider must be a ComfyUIProvider")
+    if capabilities.provider_id != "comfyui" or capabilities.model_id != provider.model_id:
+        raise ValueError("ComfyUI provider and capability declaration must identify the same model")
+    configure_generation_provider(app, provider, capabilities)
+
+
+def configure_ltx_provider(
+    app: FastAPI, provider: LtxVideoProvider, capabilities: ProviderCapabilities,
+) -> None:
+    """Install LTX in the authoritative registry shared by compilation and execution."""
+    if not isinstance(provider, LtxVideoProvider):
+        raise TypeError("provider must be an LtxVideoProvider")
+    if capabilities.provider_id != provider.provider_id or capabilities.model_id != provider.model_id:
+        raise ValueError("LTX provider and capability declaration must identify the same model")
+    if "video" not in capabilities.supported_modes:
+        raise ValueError("LTX capability declaration must include video mode")
+    configure_generation_provider(app, provider, capabilities)
+
+
 def configure_generation_providers(app: FastAPI, registry: ProviderRegistry) -> None:
     """Install the same server-side provider registry used by compilation and execution."""
     if not isinstance(registry, ProviderRegistry):
@@ -120,6 +166,7 @@ def create_app() -> FastAPI:
     app.state.celstudio_asset_manifest_repository = None
     app.state.asset_media_service = None
     app.state.provider_media_resolver = None
+    app.state.generated_video_store = None
     app.state.execution_authenticator = None
     app.state.generation_provider_registry = ProviderRegistry()
 
@@ -141,6 +188,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     app.include_router(execution_router)
+    app.include_router(generated_video_router)
     app.include_router(celstudio_router)
     app.include_router(celstudio_series_router)
     app.include_router(assets_router)

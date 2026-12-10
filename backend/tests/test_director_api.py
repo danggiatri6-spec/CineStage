@@ -76,3 +76,92 @@ def test_configure_celstudio_series_rejects_non_series_directory(tmp_path):
     app = create_app()
     with pytest.raises(ValueError, match="Not a CelStudio Series directory"):
         configure_celstudio_series(app, {"demo": tmp_path}, adapter=object())
+
+
+
+
+def test_configure_generated_video_store_requires_supported_store(tmp_path):
+    import pytest
+    from cinestage.director.api import configure_generated_video_store, create_app
+    from cinestage.execution.ltx_output import LocalGeneratedVideoStore
+
+    app = create_app()
+    store = LocalGeneratedVideoStore(tmp_path / "generated")
+    configure_generated_video_store(app, store)
+    assert app.state.generated_video_store is store
+
+    class CloudReader:
+        def read_video(self, content_sha256):
+            return b"cloud-video"
+
+    cloud = CloudReader()
+    configure_generated_video_store(app, cloud)
+    assert app.state.generated_video_store is cloud
+    with pytest.raises(TypeError, match="read_video"):
+        configure_generated_video_store(create_app(), object())
+
+
+
+def test_configure_generation_provider_registers_exact_model_in_app_registry():
+    from cinestage.director.api import create_app, configure_generation_provider
+    from cinestage.director.compiler_models import ProviderCapabilities
+    from cinestage.execution.providers import MockGenerationProvider
+
+    app = create_app()
+    provider = MockGenerationProvider(provider_id="comfyui", model_id="ltx-2.5")
+    capabilities = ProviderCapabilities(
+        provider_id="comfyui", model_id="ltx-2.5", capability_version="workflow-v1",
+        supported_modes=("video",), supported_fields=("scene_reference", "camera_movement"),
+        max_duration_seconds=10, min_duration_seconds=1,
+        supported_fps=(24,), supported_aspect_ratios=("16:9",), max_reference_images=1,
+    )
+    configure_generation_provider(app, provider, capabilities)
+    registry = app.state.generation_provider_registry
+    assert registry.provider_for("comfyui", "ltx-2.5") is provider
+    assert registry.capabilities_for("comfyui", "ltx-2.5") == capabilities
+
+
+def test_configure_generation_provider_rejects_mismatched_capability_identity():
+    from cinestage.director.api import create_app, configure_generation_provider
+    from cinestage.director.compiler_models import ProviderCapabilities
+    from cinestage.execution.providers import MockGenerationProvider
+
+    app = create_app()
+    provider = MockGenerationProvider(provider_id="comfyui", model_id="ltx-2.5")
+    capabilities = ProviderCapabilities(
+        provider_id="comfyui", model_id="wan-2.2", capability_version="v1",
+    )
+    with pytest.raises(ValueError, match="does not match"):
+        configure_generation_provider(app, provider, capabilities)
+
+
+
+def test_configure_ltx_provider_registers_exact_model_and_rejects_wrong_identity():
+    from cinestage.director.api import create_app, configure_ltx_provider
+    from cinestage.director.compiler_models import ProviderCapabilities
+    from cinestage.execution.ltx_provider import LtxVideoProvider
+
+    class Client:
+        def request_json(self, method, path, *, body=None, headers=None):
+            return {}
+
+    app = create_app()
+    provider = LtxVideoProvider(
+        model_id="ltx-2-5-fast", client=Client(),
+        output_persister=lambda result: {"asset_uri": "asset://generated/1"},
+    )
+    capabilities = ProviderCapabilities(
+        provider_id="ltx", model_id="ltx-2-5-fast", capability_version="ltx25-v1",
+        supported_modes=("video",), supported_fields=("first_frame", "negative_prompt"),
+        max_duration_seconds=20, min_duration_seconds=6, supported_fps=(24, 25),
+        supported_aspect_ratios=("16:9", "9:16", "1:1"), max_reference_images=1,
+    )
+    configure_ltx_provider(app, provider, capabilities)
+    assert app.state.generation_provider_registry.provider_for("ltx", "ltx-2-5-fast") is provider
+
+    wrong = ProviderCapabilities(
+        provider_id="other", model_id="ltx-2-5-fast", capability_version="v1",
+        supported_modes=("video",),
+    )
+    with pytest.raises(ValueError, match="identify the same model"):
+        configure_ltx_provider(create_app(), provider, wrong)

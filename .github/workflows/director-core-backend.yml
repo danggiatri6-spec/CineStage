@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/director-core-v1
+      - work/ai-video-control-pipeline
   pull_request:
     paths:
       - "backend/**"

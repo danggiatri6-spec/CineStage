@@ -55,6 +55,18 @@ class AssetReferenceImage(AssetModel):
     approved: bool = False
     notes: str = ""
 
+    @model_validator(mode="after")
+    def approved_reference_must_be_content_addressed(self):
+        if self.approved:
+            import re
+            if self.content_sha256 is None or re.fullmatch(r"[a-f0-9]{64}", self.content_sha256) is None:
+                raise ValueError("approved reference images require a valid lowercase SHA-256")
+        elif self.content_sha256 is not None:
+            import re
+            if re.fullmatch(r"[a-f0-9]{64}", self.content_sha256) is None:
+                raise ValueError("reference image SHA-256 must be 64 lowercase hexadecimal characters")
+        return self
+
 
 class AssetVersion(AssetModel):
     version_id: str = Field(min_length=1)

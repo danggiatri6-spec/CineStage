@@ -31,17 +31,55 @@ class ExecutionService:
         self.media_resolver = media_resolver
         self.asset_bible_repository = None
 
+    def _provider_for(self, provider_id: str, model_id: str):
+        """Resolve a registered model exactly, retaining support for simple provider maps."""
+        lookup = getattr(self.providers, "provider_for", None)
+        if callable(lookup):
+            return lookup(provider_id, model_id)
+        provider = self.providers.get(provider_id)
+        if provider is None or getattr(provider, "model_id", None) != model_id:
+            return None
+        return provider
+
     @staticmethod
-    def _reference_ids(package: dict[str, Any]) -> tuple[str, ...]:
+    def _shot_manifests(package: dict[str, Any]) -> tuple[dict[str, Any], ...]:
+        raw = package.get("shot_control_manifests") or ()
+        if not isinstance(raw, (list, tuple)):
+            raise ExecutionRejectedError("shot_control_manifests must be a list")
+        from .control_manifest import ShotControlManifest
+        manifests = []
+        seen_shots = set()
+        for item in raw:
+            try:
+                manifest = ShotControlManifest.model_validate(item)
+            except Exception as exc:
+                raise ExecutionRejectedError(f"invalid shot control manifest: {exc}") from exc
+            if manifest.shot_id in seen_shots:
+                raise ExecutionRejectedError("shot control manifest IDs must be unique")
+            seen_shots.add(manifest.shot_id)
+            manifests.append(manifest.model_dump(mode="json"))
+        return tuple(manifests)
+
+    @classmethod
+    def _reference_ids(cls, package: dict[str, Any]) -> tuple[str, ...]:
         ids = []
         for binding in package.get("asset_bindings") or ():
             for reference_id in binding.get("reference_images") or ():
                 if not isinstance(reference_id, str) or not reference_id.strip():
                     raise ExecutionRejectedError("asset reference image IDs must be non-empty strings")
                 ids.append(reference_id)
-        if len(ids) != len(set(ids)):
+        legacy_ids = tuple(ids)
+        if len(legacy_ids) != len(set(legacy_ids)):
             raise ExecutionRejectedError("duplicate asset reference image IDs are not allowed")
-        return tuple(ids)
+        # Asset Bible ReferenceAsset.content_sha256 is the content-addressed
+        # reference ID. Repeated use across shots is valid and resolved once.
+        for manifest in cls._shot_manifests(package):
+            for reference in manifest.get("references", ()):
+                reference_id = reference.get("content_sha256")
+                if not isinstance(reference_id, str) or len(reference_id) != 64:
+                    raise ExecutionRejectedError("shot references require a content-addressed SHA-256 reference ID")
+                ids.append(reference_id)
+        return tuple(dict.fromkeys(ids))
 
     def _require_media_resolver(self, package: dict[str, Any]) -> None:
         if self._reference_ids(package) and self.media_resolver is None:
@@ -105,6 +143,25 @@ class ExecutionService:
         task_refs = set(package.get("task_parameters", {}).get("reference_images") or [])
         if supplied_refs != task_refs:
             raise ExecutionRejectedError("prompt reference list differs from its immutable asset bindings")
+        # Shot-specific controls are independently pinned to the authoritative
+        # Asset Bible snapshot; a client cannot inject a foreign asset/version/hash.
+        by_asset_id = {asset.asset_id: asset for asset in authoritative.assets}
+        expected_types = {
+            "character": "character", "scene": "environment",
+            "wardrobe": "wardrobe", "prop": "prop",
+        }
+        for manifest in self._shot_manifests(package):
+            for reference in manifest.get("references", ()):
+                asset = by_asset_id.get(reference.get("asset_id"))
+                if asset is None:
+                    raise ExecutionRejectedError("shot reference asset is absent from the authoritative Asset Bible")
+                expected_type = expected_types.get(reference.get("role"))
+                if expected_type is not None and asset.asset_type != expected_type:
+                    raise ExecutionRejectedError("shot reference role does not match its authoritative Asset Bible asset")
+                if reference.get("version_id") != asset.version_id:
+                    raise ExecutionRejectedError("shot reference version differs from the authoritative Asset Bible")
+                if reference.get("content_sha256") not in asset.reference_images:
+                    raise ExecutionRejectedError("shot reference hash is not an approved reference in the authoritative Asset Bible")
 
     def _resolve_provider_media(self, job: ExecutionJob) -> dict[str, Any]:
         package = dict(job.input_snapshot["prompt_package"])
@@ -121,7 +178,12 @@ class ExecutionService:
             raise ExecutionRejectedError("asset snapshot identity/hash is missing from the immutable job")
         if context.get("tenant_id") != job.tenant_id or context.get("project_id") != job.project_id:
             raise ExecutionRejectedError("asset media context does not match the job tenant/project")
-        resolved = []
+        resolved_by_id: dict[str, dict[str, Any]] = {}
+        shot_reference_ids = {
+            reference.get("content_sha256")
+            for manifest in self._shot_manifests(package)
+            for reference in manifest.get("references", ())
+        }
         now = datetime.now(timezone.utc)
         for reference_id in reference_ids:
             media = self.media_resolver.resolve(
@@ -139,15 +201,31 @@ class ExecutionService:
                 raise ExecutionRejectedError("provider media resolver returned an unsupported image MIME type")
             if len(media.content_sha256) != 64 or any(ch not in "0123456789abcdef" for ch in media.content_sha256.lower()):
                 raise ExecutionRejectedError("provider media resolver returned an invalid SHA-256 digest")
+            # Shot manifests use content-addressed SHA-256 IDs. Legacy package
+            # bindings retain their historical opaque reference-ID contract.
+            if reference_id in shot_reference_ids and media.content_sha256 != reference_id:
+                raise ExecutionRejectedError("provider media content hash does not match the pinned reference ID")
             expiry = media.expires_at
             if expiry.tzinfo is None or expiry <= now:
                 raise ExecutionRejectedError("provider media URL is expired or has no timezone")
-            resolved.append({
+            resolved_by_id[reference_id] = {
                 "reference_id": reference_id, "uri": media.uri,
                 "mime_type": media.mime_type, "content_sha256": media.content_sha256,
                 "expires_at": expiry.isoformat(),
-            })
-        package["resolved_media"] = resolved
+            }
+        package["resolved_media"] = list(resolved_by_id.values())
+        # Preserve canonical per-shot intent while attaching fresh, signed media
+        # URLs to the exact references each shot uses. Shared references resolve once.
+        shot_manifests = []
+        for manifest in self._shot_manifests(package):
+            item = dict(manifest)
+            item["resolved_references"] = [
+                {**reference, "provider_media": resolved_by_id[reference["content_sha256"]]}
+                for reference in manifest.get("references", ())
+            ]
+            shot_manifests.append(item)
+        if shot_manifests:
+            package["shot_control_manifests"] = shot_manifests
         return package
 
     def create_job(self, execution_plan: dict[str, Any], *, route: str, idempotency_key: str,
@@ -216,7 +294,7 @@ class ExecutionService:
         self._verify_authoritative_asset_snapshot(package, principal)
         self._verify_provider_capabilities(package, route)
         provider_id, model_id = package.get("provider_id"), package.get("model_id")
-        provider = self.providers.get(provider_id)
+        provider = self._provider_for(provider_id, model_id)
         if not provider_id or not model_id or provider is None or provider.model_id != model_id:
             raise ExecutionRejectedError("registered provider/model does not match the compiled prompt package")
         if package.get("intent_revision_id") != revision.revision_id or package.get("intent_sha256") != revision.content_sha256:
@@ -252,7 +330,7 @@ class ExecutionService:
         self._verify_authoritative_asset_snapshot(package, principal)
         self._verify_provider_capabilities(package, route)
         provider_id, model_id = package.get("provider_id"), package.get("model_id")
-        provider = self.providers.get(provider_id)
+        provider = self._provider_for(provider_id, model_id)
         if provider is None or provider.model_id != model_id:
             raise ExecutionRejectedError("registered provider/model does not match the compiled prompt package")
         if package.get("intent_revision_id") != revision.revision_id or package.get("intent_sha256") != revision.content_sha256:
@@ -278,7 +356,7 @@ class ExecutionService:
             job_id, tenant_id=principal.tenant_id, project_id=principal.project_id)
         provider_cancel_error = None
         if job.provider_job_id:
-            provider = self.providers.get(job.provider_id)
+            provider = self._provider_for(job.provider_id, job.model_id)
             if provider is None:
                 provider_cancel_error = f"provider {job.provider_id!r} is not registered"
             else:
@@ -308,7 +386,7 @@ class ExecutionService:
         job = self.store.claim_next(worker_id, lease_seconds)
         if job is None:
             return None
-        provider = self.providers.get(job.provider_id)
+        provider = self._provider_for(job.provider_id, job.model_id)
         if provider is None:
             return self.store.finish_attempt(
                 job.job_id, worker_id, success=False, error=f"provider {job.provider_id!r} is not registered")

@@ -1,3 +1,4 @@
+import hashlib
 from pydantic import ValidationError
 import pytest
 
@@ -9,6 +10,7 @@ from cinestage.director.compiler_models import AssetSnapshot
 
 
 def make_asset(*, asset_id, entity_id, kind, version_id, reference_approved=True):
+    digest = hashlib.sha256(version_id.encode("utf-8")).hexdigest()
     return AssetRecord(
         asset_id=asset_id,
         entity_id=entity_id,
@@ -20,14 +22,15 @@ def make_asset(*, asset_id, entity_id, kind, version_id, reference_approved=True
             version_id=version_id,
             version_number=1,
             description=f"{version_id} description",
-            content_sha256=f"hash-{version_id}",
+            content_sha256=digest,
             approved=True,
             locked=True,
             reference_images=(
                 AssetReferenceImage(
-                    reference_id=f"ref-{version_id}",
+                    reference_id=digest,
                     asset_version_id=version_id,
                     role=ReferenceRole.IDENTITY,
+                    content_sha256=digest,
                     approved=reference_approved,
                 ),
             ),
@@ -66,9 +69,9 @@ def test_asset_bible_projects_only_approved_active_references():
     alice = next(item for item in snapshot.assets if item.entity_id == "alice")
     room = next(item for item in snapshot.assets if item.entity_id == "living-room")
     assert alice.version_id == "alice-v2"
-    assert alice.reference_images == ("ref-alice-v2",)
+    assert alice.reference_images == (hashlib.sha256(b"alice-v2").hexdigest(),)
     assert room.reference_images == ()
-    assert alice.content_hash == "hash-alice-v2"
+    assert alice.content_hash == hashlib.sha256(b"alice-v2").hexdigest()
     assert snapshot.metadata == {"project_id": "project-1", "bible_id": "bible-1"}
 
 
