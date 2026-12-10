@@ -131,6 +131,7 @@ export class LtxVideoProvider {
     if (task?.target !== "video" || payload?.target !== "video") {
       fail("LTX_VIDEO_TASK_REQUIRED", "LTX provider accepts only compiled video generation tasks.");
     }
+    if (typeof task.task_id !== "string" || !task.task_id.trim()) fail("LTX_TASK_ID_REQUIRED", "LTX staged submission requires a stable task_id.");
     throwIfAborted(signal);
     const prompt = buildLtxPrompt(payload);
     const imageReference = findApprovedImageReference(payload);
@@ -188,6 +189,7 @@ export class LtxVideoProvider {
   /** Stage 2: perform one status query; callers can release the worker between polls. */
   async poll({ task, providerJobId, signal } = {}) {
     if (!task || task.target !== "video") fail("LTX_VIDEO_TASK_REQUIRED", "LTX poll requires a video generation task.");
+    if (typeof task.task_id !== "string" || !task.task_id.trim()) fail("LTX_TASK_ID_REQUIRED", "LTX polling requires the original stable task_id.");
     if (typeof providerJobId !== "string" || !providerJobId) fail("LTX_PROVIDER_JOB_ID_REQUIRED", "A provider job ID is required.");
     throwIfAborted(signal);
     const payload = task.payload?.payload;
@@ -227,6 +229,7 @@ export class LtxVideoProvider {
     if (!task || task.target !== "video" || task.payload?.payload?.target !== "video") {
       fail("LTX_VIDEO_TASK_REQUIRED", "LTX result persistence requires a video generation task.");
     }
+    if (typeof task.task_id !== "string" || !task.task_id.trim()) fail("LTX_TASK_ID_REQUIRED", "LTX result persistence requires the original stable task_id.");
     throwIfAborted(signal);
     const videoUrl = result?.video_url;
     if (typeof videoUrl !== "string" || !videoUrl.startsWith("https://")) {
