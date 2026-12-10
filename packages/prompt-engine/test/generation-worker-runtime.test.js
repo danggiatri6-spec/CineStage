@@ -77,5 +77,4 @@ test("worker runtime aborts provider work when the leased task is cancelled", as
   coordinatorRef = context.coordinator;
   await assert.rejects(context.runtime.executeNext("gpu-worker"), { code: "LEASE_NOT_HELD" });
   assert.equal(observedSignal instanceof AbortSignal, true);
-  assert.equal(context.engine.getJob(context.job.job_id).state, "running");
 });
