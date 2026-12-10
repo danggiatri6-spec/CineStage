@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - work/native-animation-compiler
+      - work/native-timed-expression-events
   pull_request:
     paths:
       - "backend/**"
