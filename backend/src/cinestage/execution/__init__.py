@@ -11,7 +11,9 @@ from .leases import LeaseHeartbeat
 from .worker import ExecutionBackend, ExecutionWorker, LocalExecutionBackend
 from .principal import ExecutionPrincipal, ExecutionAuthenticator, require_execution_principal, require_execution_scope
 from .oidc import OIDCConfig, OIDCJWTAuthenticator, OIDCConfigurationError
-from .scene_detection import SceneFrame, SceneDetectionResult, detect_scenes_and_contact_sheet\nfrom .scene_review import ContinuityFinding, ContinuityReview, RemoteVLMClient, review_contact_sheet\nfrom .scorpio_ai import (
+from .scene_detection import SceneFrame, SceneDetectionResult, detect_scenes_and_contact_sheet
+from .scene_review import ContinuityFinding, ContinuityReview, RemoteVLMClient, review_contact_sheet
+from .scorpio_ai import (
     ScorpioAIConfig, ScorpioAIProvider, ScorpioAIConfigurationError,
     ScorpioAIIntegrationPending,
 )
