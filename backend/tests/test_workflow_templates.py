@@ -18,7 +18,11 @@ def test_import_comfyui_api_graph_as_inert_data_and_report_unknown_nodes():
     assert imported.source_format == "comfyui_api"
     assert imported.node_classes == ("CheckpointLoaderSimple", "CustomVideoNode")
     assert imported.unresolved_node_classes == ("CustomVideoNode",)
-    assert imported.dependencies[0].name == "CustomVideoNode"
+    custom_node = next(dep for dep in imported.dependencies if dep.dependency_type == "custom_node")
+    checkpoint = next(dep for dep in imported.dependencies if dep.dependency_type == "checkpoint")
+    assert custom_node.name == "CustomVideoNode"
+    assert checkpoint.name == "model.safetensors"
+    assert checkpoint.node_ids == ("1",)
     assert imported.graph["1"]["inputs"]["ckpt_name"] == "model.safetensors"
     assert len(imported.source_sha256) == 64
 
@@ -31,6 +35,47 @@ def test_import_comfyui_ui_format():
     )
     assert imported.node_classes == ("LoadImage",)
     assert imported.unresolved_node_classes == ()
+
+
+def test_extract_prompt_text_and_only_infer_polarity_from_explicit_cues():
+    raw = json.dumps({
+        "1": {"class_type": "CLIPTextEncode", "_meta": {"title": "Positive Prompt"},
+              "inputs": {"text": "A cinematic close-up, slow dolly in"}},
+        "2": {"class_type": "CLIPTextEncode", "_meta": {"title": "Negative Prompt"},
+              "inputs": {"text": "blur, artifacts, extra fingers"}},
+        "3": {"class_type": "CLIPTextEncode", "inputs": {"text": "unlabelled prompt text"}},
+    })
+    imported = import_comfyui_workflow(raw, workflow_id="prompt-demo", name="Prompt Demo")
+    assert [(field.node_id, field.polarity) for field in imported.prompt_fields] == [
+        ("1", "positive"), ("2", "negative"), ("3", "unknown")
+    ]
+    assert imported.prompt_fields[0].text.startswith("A cinematic close-up")
+
+
+def test_extract_model_and_lora_dependencies_without_executing_graph():
+    raw = json.dumps({
+        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "film-model.safetensors"}},
+        "2": {"class_type": "LoraLoader", "inputs": {"lora_name": "motion-style.safetensors"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": "vae.safetensors"}},
+    })
+    imported = import_comfyui_workflow(raw, workflow_id="deps", name="Dependencies")
+    pairs = {(dep.dependency_type, dep.name) for dep in imported.dependencies}
+    assert ("checkpoint", "film-model.safetensors") in pairs
+    assert ("lora", "motion-style.safetensors") in pairs
+    assert ("vae", "vae.safetensors") in pairs
+    assert all(dep.node_ids for dep in imported.dependencies if dep.dependency_type != "custom_node")
+
+
+def test_ui_prompt_widgets_are_retained_with_unknown_polarity():
+    raw = json.dumps({"nodes": [{
+        "id": 8, "type": "CLIPTextEncode", "widgets_values": ["A woman turns toward the window"]
+    }]})
+    imported = import_comfyui_workflow(
+        raw, workflow_id="ui-prompt", name="UI Prompt", source_format="comfyui_ui"
+    )
+    assert len(imported.prompt_fields) == 1
+    assert imported.prompt_fields[0].polarity == "unknown"
+    assert imported.prompt_fields[0].text == "A woman turns toward the window"
 
 
 def test_reject_invalid_json_and_non_object_root():
