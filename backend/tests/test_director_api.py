@@ -221,3 +221,109 @@ def test_configure_first_frame_composer_requires_prepare_contract():
     assert app.state.first_frame_composer is composer
     with pytest.raises(TypeError, match="prepare"):
         configure_first_frame_composer(create_app(), object())
+
+
+def test_first_frame_review_api_persists_and_requires_separate_approval_scope(tmp_path):
+    from cinestage.director.api import (
+        create_app, configure_first_frame_composer, configure_first_frame_approval_store,
+    )
+    from cinestage.execution.first_frame_approval_store import FirstFrameApprovalStore
+    from cinestage.execution.first_frame_composer import (
+        CompositeArtifact, MultiReferenceFirstFrameComposer,
+    )
+    from cinestage.execution.principal import ExecutionPrincipal
+
+    class Renderer:
+        renderer_id = "api-renderer"
+        renderer_version = "1"
+        workflow_version = "wf1"
+        def render(self, request):
+            return CompositeArtifact(
+                uri="https://media.example/first-frame.png", content_sha256="c" * 64,
+                mime_type="image/png", width=request.width, height=request.height,
+                renderer_id=self.renderer_id, renderer_version=self.renderer_version,
+                workflow_version=self.workflow_version,
+                source_reference_ids=tuple(x.reference_id for x in request.references),
+                source_reference_hashes=tuple(x.content_sha256 for x in request.references),
+            )
+
+    class Authenticator:
+        scopes = frozenset({"first_frame:compose"})
+        tenant_id = "tenant-a"
+        project_id = "project-a"
+        user_id = "creator-a"
+        def authenticate(self, request):
+            return ExecutionPrincipal(
+                user_id=self.user_id, tenant_id=self.tenant_id, project_id=self.project_id,
+                scopes=self.scopes,
+            )
+
+    app = create_app()
+    auth = Authenticator()
+    app.state.execution_authenticator = auth
+    configure_first_frame_composer(app, MultiReferenceFirstFrameComposer(Renderer()))
+    store = FirstFrameApprovalStore(tmp_path / "first-frame.sqlite3")
+    configure_first_frame_approval_store(app, store)
+    client = TestClient(app)
+
+    request = {
+        "project_id": "project-a", "episode_id": "episode-a", "shot_id": "shot-a",
+        "references": [
+            {"reference_id": "character", "asset_id": "char", "asset_version_id": "char-v1",
+             "role": "character", "content_sha256": "a" * 64,
+             "uri": "https://media.example/char.png", "approved": True},
+            {"reference_id": "scene", "asset_id": "scene", "asset_version_id": "scene-v1",
+             "role": "scene", "content_sha256": "b" * 64,
+             "uri": "https://media.example/scene.png", "approved": True},
+        ],
+        "composition_instruction": "Keep the character identity and scene layout consistent.",
+    }
+    created = client.post("/api/v1/first-frames/reviews", json=request)
+    assert created.status_code == 200, created.text
+    review = created.json()
+    review_id = review["review_id"]
+    assert review["status"] == "pending_review"
+    assert client.get(f"/api/v1/first-frames/reviews/{review_id}").status_code == 200
+
+    denied = client.post(f"/api/v1/first-frames/reviews/{review_id}/approve")
+    assert denied.status_code == 403
+
+    auth.scopes = frozenset({"first_frame:approve"})
+    approved = client.post(f"/api/v1/first-frames/reviews/{review_id}/approve")
+    assert approved.status_code == 200, approved.text
+    descriptor = approved.json()
+    assert descriptor["tenant_id"] == "tenant-a"
+    assert descriptor["project_id"] == "project-a"
+    assert descriptor["approval_token"]
+    assert store.verify_descriptor(descriptor)
+    assert client.get(f"/api/v1/first-frames/reviews/{review_id}").status_code == 404
+    assert client.post(f"/api/v1/first-frames/reviews/{review_id}/approve").status_code == 404
+
+
+def test_first_frame_review_api_enforces_project_and_tenant_isolation(tmp_path):
+    from cinestage.director.api import (
+        create_app, configure_first_frame_composer, configure_first_frame_approval_store,
+    )
+    from cinestage.execution.first_frame_approval_store import FirstFrameApprovalStore
+    from cinestage.execution.principal import ExecutionPrincipal
+
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(
+                user_id="u", tenant_id="tenant-a", project_id="project-a",
+                scopes=frozenset({"first_frame:compose", "first_frame:approve"}),
+            )
+
+    app = create_app()
+    app.state.execution_authenticator = Authenticator()
+    configure_first_frame_approval_store(app, FirstFrameApprovalStore(tmp_path / "reviews.sqlite3"))
+    class Composer:
+        def prepare(self, request, *, review_id):
+            raise AssertionError("composer must not run for a different project")
+    configure_first_frame_composer(app, Composer())
+    client = TestClient(app)
+    payload = {
+        "project_id": "project-b", "episode_id": "e", "shot_id": "s",
+        "references": [], "composition_instruction": "x",
+    }
+    assert client.post("/api/v1/first-frames/reviews", json=payload).status_code == 404
