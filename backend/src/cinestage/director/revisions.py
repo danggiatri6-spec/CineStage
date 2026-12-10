@@ -246,7 +246,9 @@ class RevisionStore:
             content = json.loads(row["content_json"])
             if shot_id is not None and content.get("shot_id") != shot_id:
                 continue
-            records.append(self.get_revision(row["revision_id"]))
+            records.append(self.get_revision(
+                row["revision_id"], tenant_id=tenant_id, project_id=project_id
+            ))
         return records
 
     def list_revisions(self, intent_id: str) -> list[RevisionRecord]:
