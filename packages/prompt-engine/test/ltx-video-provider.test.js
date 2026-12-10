@@ -93,3 +93,35 @@ test("LTX provider rejects model settings outside the official support matrix", 
     outputStore: { putFromUrl: async () => ({ uri: "unused" }) }
   }), { code: "LTX_MODEL_UNSUPPORTED" });
 });
+
+test("LTX provider uploads a private scene reference before image-to-video", async () => {
+  const calls = [];
+  const provider = new LtxVideoProvider({
+    apiKey: "test-key", pollIntervalMs: 1,
+    mediaResolver: async ref => ({ body: new Uint8Array([1, 2, 3]), filename: "scene.png", contentType: "image/png", referenceId: ref.reference_id }),
+    mediaUploader: { upload: async media => { calls.push({ upload: media }); return { uri: "ltx://bucket/uploads/scene-1" }; } },
+    outputStore: { putFromUrl: async () => ({ uri: "s3://cinestage/shot.mp4" }) },
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return init.method === "POST"
+        ? response({ id: "private-image-job" }, 202)
+        : response({ status: "completed", result: { video_url: "https://signed.example/video.mp4" } });
+    }
+  });
+  const privateTask = task({ image: true });
+  privateTask.payload.payload.references[0].uri = "asset://scene/room/v1";
+  await provider.generate({ task: privateTask });
+  assert.equal(calls[0].upload.referenceId, "location");
+  assert.equal(calls[1].url, "https://api.ltx.io/v2/image-to-video");
+  assert.equal(JSON.parse(calls[1].init.body).image_uri, "ltx://bucket/uploads/scene-1");
+});
+
+test("LTX provider refuses inaccessible private references without resolver", async () => {
+  const provider = new LtxVideoProvider({
+    apiKey: "test-key", outputStore: { putFromUrl: async () => ({ uri: "unused" }) },
+    fetchImpl: async () => response({})
+  });
+  const privateTask = task({ image: true });
+  privateTask.payload.payload.references[0].uri = "asset://scene/room/v1";
+  await assert.rejects(provider.generate({ task: privateTask }), { code: "LTX_IMAGE_REFERENCE_NOT_ACCESSIBLE" });
+});
