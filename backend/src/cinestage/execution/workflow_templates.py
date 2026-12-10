@@ -179,7 +179,9 @@ def _extract_prompt_fields(records: list[tuple[str, dict[str, Any], str]]) -> tu
     fields: list[WorkflowPromptField] = []
     for node_id, node, class_name in records:
         cls = class_name.casefold()
-        if not any(token in cls for token in ("cliptextencode", "textencode", "promptencode",\n                                      "image2video", "imagetovideo", "text2video",\n                                      "texttovideo", "reference")):
+        if not any(token in cls for token in ("cliptextencode", "textencode", "promptencode",
+                                      "image2video", "imagetovideo", "text2video",
+                                      "texttovideo", "reference")):
             continue
         meta = node.get("_meta") or {}
         title = str(meta.get("title", node.get("title", ""))).casefold() if isinstance(meta, dict) else ""
@@ -203,7 +205,9 @@ def _extract_prompt_fields(records: list[tuple[str, dict[str, Any], str]]) -> tu
         # Some provider nodes (for example LTX API nodes) expose their prompt
         # only in positional widgets. Keep such values explicitly unknown;
         # never infer polarity or silently treat arbitrary note text as prompt.
-        if not candidates and any(token in cls for token in ("cliptextencode", "textencode", "promptencode",\n                                                          "image2video", "imagetovideo",\n                                                          "text2video", "texttovideo", "reference")):
+        if not candidates and any(token in cls for token in ("cliptextencode", "textencode", "promptencode",
+                                                          "image2video", "imagetovideo",
+                                                          "text2video", "texttovideo", "reference")):
             widgets = node.get("widgets_values")
             if isinstance(widgets, list):
                 for index, value in enumerate(widgets):
