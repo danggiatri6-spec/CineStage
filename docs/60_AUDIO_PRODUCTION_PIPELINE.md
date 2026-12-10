@@ -147,7 +147,7 @@ This closes the client-forged-line gap for the native lip-sync import boundary. 
 
 A filesystem content-addressed speech media store is now available for the desktop/single-host runtime. It stores non-empty audio blobs under their SHA-256 digest, returns an `asset://sha256/<digest>` URI, refuses to overwrite an existing digest object, enforces a configurable byte limit, and re-hashes bytes on every verified read. The store rejects malformed digests, URI/digest mismatches, missing blobs, corrupted blobs, and symlink escapes from its configured root.
 
-This is a storage primitive, not yet the end-to-end trust boundary: the speech-take registration API still accepts a submitted media URI and digest and does not yet require that the URI resolve through this store. The next integration must upload bytes to this store, derive the URI and digest server-side, and make registration/import resolve and verify the stored bytes before review or lip-sync commit. Cloud deployment needs an object-storage adapter with equivalent immutable content-addressed semantics.
+This storage primitive is wired into the speech-take HTTP trust boundary: uploads derive the URI and digest server-side, and registration/import resolve and verify the stored bytes before review or lip-sync commit. Cloud deployment needs an object-storage adapter with equivalent immutable content-addressed semantics.
 
 
 ### HTTP integration and trusted media boundary
@@ -156,4 +156,4 @@ The desktop HTTP flow now exposes `POST /api/v1/celstudio/series/{series_id}/spe
 
 Speech-take registration now fails closed unless the configured media store can resolve the take URI and independently re-hash the stored bytes to the submitted digest. Lip-sync import repeats that byte-level verification immediately before using the approved take. A missing blob, URI/digest mismatch, or tampered file blocks registration/import.
 
-Application startup must configure `app.state.speech_media_store` with a `FileSystemSpeechMediaStore` rooted in a trusted writable directory for desktop use. The route deliberately returns 503 when it is absent. Cloud deployments must inject an object-store adapter implementing the same `put_bytes` and `read_verified` contract; do not mount a local filesystem store across distributed workers.
+Application bootstrap should call `configure_speech_media_store(app, store)` from `cinestage.director.api`. Desktop use should pass a `FileSystemSpeechMediaStore` rooted in a trusted writable directory. The helper validates the required `put_bytes` and `read_verified` methods; the route deliberately returns 503 when no store is configured. Cloud deployments must inject an object-store adapter implementing the same contract; do not mount a local filesystem store across distributed workers.
