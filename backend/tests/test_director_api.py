@@ -263,13 +263,19 @@ def test_first_frame_review_api_persists_and_requires_separate_approval_scope(tm
     auth = Authenticator()
     app.state.execution_authenticator = auth
     configure_first_frame_composer(app, MultiReferenceFirstFrameComposer(Renderer()))
-    configure_first_frame_reference_authorizer(
-        app, lambda principal, reference: reference.model_copy(update={
-            "content_sha256": "f" * 64,
-            "uri": "https://trusted-assets.example/canonical.png",
-            "approved": True,
-        })
-    )
+    from cinestage.execution.first_frame_composer import FrameReference
+    def resolve_reference(principal, selection):
+        # Simulate a tenant-scoped asset repository lookup. No client media fields exist.
+        return FrameReference(
+            reference_id=selection.reference_id,
+            asset_id=f"trusted-{selection.reference_id}",
+            asset_version_id="server-active-v7",
+            role="character" if selection.reference_id == "character" else "scene",
+            content_sha256=("f" if selection.reference_id == "character" else "e") * 64,
+            uri=f"https://trusted-assets.example/{selection.reference_id}.png",
+            approved=True,
+        )
+    configure_first_frame_reference_authorizer(app, resolve_reference)
     store = FirstFrameApprovalStore(tmp_path / "first-frame.sqlite3")
     configure_first_frame_approval_store(app, store)
     client = TestClient(app)
@@ -277,12 +283,8 @@ def test_first_frame_review_api_persists_and_requires_separate_approval_scope(tm
     request = {
         "project_id": "project-a", "episode_id": "episode-a", "shot_id": "shot-a",
         "references": [
-            {"reference_id": "character", "asset_id": "char", "asset_version_id": "char-v1",
-             "role": "character", "content_sha256": "a" * 64,
-             "uri": "https://media.example/char.png", "approved": True},
-            {"reference_id": "scene", "asset_id": "scene", "asset_version_id": "scene-v1",
-             "role": "scene", "content_sha256": "b" * 64,
-             "uri": "https://media.example/scene.png", "approved": True},
+            {"reference_id": "character"},
+            {"reference_id": "scene"},
         ],
         "composition_instruction": "Keep the character identity and scene layout consistent.",
     }
@@ -291,7 +293,8 @@ def test_first_frame_review_api_persists_and_requires_separate_approval_scope(tm
     review = created.json()
     review_id = review["review_id"]
     assert review["status"] == "pending_review"
-    assert review["source_reference_hashes"] == ["f" * 64, "f" * 64]
+    assert review["source_reference_hashes"] == ["f" * 64, "e" * 64]
+    assert review["source_reference_ids"] == ["character", "scene"]
     assert client.get(f"/api/v1/first-frames/reviews/{review_id}").status_code == 200
 
     denied = client.post(f"/api/v1/first-frames/reviews/{review_id}/approve")
@@ -337,16 +340,34 @@ def test_first_frame_review_api_enforces_project_and_tenant_isolation(tmp_path):
     payload = {
         "project_id": "project-b", "episode_id": "e", "shot_id": "s",
         "references": [
-            {"reference_id": "r1", "asset_id": "a1", "asset_version_id": "v1",
-             "role": "character", "content_sha256": "a" * 64,
-             "uri": "https://media.example/a.png", "approved": True},
-            {"reference_id": "r2", "asset_id": "a2", "asset_version_id": "v2",
-             "role": "scene", "content_sha256": "b" * 64,
-             "uri": "https://media.example/b.png", "approved": True},
+            {"reference_id": "r1"},
+            {"reference_id": "r2"},
         ],
         "composition_instruction": "x",
     }
     assert client.post("/api/v1/first-frames/reviews", json=payload).status_code == 404
+
+
+def test_first_frame_review_create_rejects_client_supplied_media_metadata(tmp_path):
+    from cinestage.director.api import create_app
+    from cinestage.execution.principal import ExecutionPrincipal
+
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(user_id="u", tenant_id="t", project_id="p",
+                scopes=frozenset({"first_frame:compose"}))
+
+    app = create_app()
+    app.state.execution_authenticator = Authenticator()
+    response = TestClient(app).post("/api/v1/first-frames/reviews", json={
+        "project_id": "p", "episode_id": "e", "shot_id": "s",
+        "references": [
+            {"reference_id": "r1", "uri": "https://attacker.example/a.png"},
+            {"reference_id": "r2"},
+        ],
+        "composition_instruction": "preserve the scene",
+    })
+    assert response.status_code == 422
 
 
 def test_approved_first_frame_video_authorization_binds_server_record_to_director_shot(tmp_path):
