@@ -48,6 +48,7 @@ class SceneVersion(SceneModel):
     scene_version_id: str = Field(min_length=1)
     scene_id: str = Field(min_length=1)
     version_number: int = Field(ge=1)
+    state_id: str | None = None
     master_reference_asset_id: str | None = None
     identity_anchors: tuple[str, ...] = ()
     fixed_elements: tuple[str, ...] = ()
@@ -63,6 +64,8 @@ class SceneVersion(SceneModel):
                 raise ValueError(f"{field_name} must not contain blank values")
         if self.change_reason is not None and not self.change_reason.strip():
             raise ValueError("change_reason must not be blank")
+        if self.state_id is not None and not self.state_id.strip():
+            raise ValueError("state_id must not be blank")
         if any(not key.strip() or not value.strip() for key, value in self.state.items()):
             raise ValueError("scene state keys and values must not be blank")
         return self
@@ -175,6 +178,8 @@ def preflight_scene_binding(
             blockers.append("bound scene version belongs to a different scene")
         if version.approval != "approved":
             blockers.append("bound scene version is not approved")
+        if binding.scene_state_id is not None and binding.scene_state_id != version.state_id:
+            blockers.append("bound scene state does not match the selected scene version state")
         if scene.active_version_id != binding.scene_version_id:
             warnings.append("shot is bound to a non-active scene version; historical take replay is allowed")
 
@@ -206,6 +211,12 @@ def preflight_scene_binding(
         warnings.append("master reference is approved but not explicitly selected for this shot")
     if not binding.selected_reference_asset_ids:
         warnings.append("no viewpoint-specific reference selected; master reference is the only spatial anchor")
+    if binding.required_viewpoint is not None:
+        if not any(
+            asset.approval == "approved" and asset.viewpoint == binding.required_viewpoint
+            for asset in selected
+        ):
+            blockers.append("required scene viewpoint is not present in the selected approved references")
 
     return ScenePreflightResult(
         ready=not blockers,
