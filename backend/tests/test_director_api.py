@@ -4,6 +4,14 @@ from copy import deepcopy
 from pathlib import Path
 from fastapi.testclient import TestClient
 from cinestage.director.api import app
+from cinestage.execution.principal import ExecutionPrincipal
+
+class _CompileTestAuthenticator:
+    def authenticate(self, request):
+        return ExecutionPrincipal(user_id="test-user", tenant_id="test-tenant",
+                                  project_id="test-project", scopes=frozenset({"director:compile"}))
+
+app.state.execution_authenticator = _CompileTestAuthenticator()
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures/director_intent_two_person_handoff.v1.json").read_text())
 FIXTURE["status"] = "approved"
