@@ -28,6 +28,8 @@ class FirstFrameApprovalStore:
                     episode_id TEXT NOT NULL,
                     shot_id TEXT NOT NULL,
                     artifact_sha256 TEXT NOT NULL,
+                    artifact_uri TEXT NOT NULL,
+                    mime_type TEXT NOT NULL,
                     reference_id TEXT NOT NULL UNIQUE,
                     approval_token_sha256 TEXT NOT NULL UNIQUE,
                     reviewer_id TEXT NOT NULL,
@@ -58,10 +60,11 @@ class FirstFrameApprovalStore:
             if existing:
                 raise ValueError("review already has an immutable approval record")
             db.execute("""
-                INSERT INTO first_frame_approvals VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO first_frame_approvals VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
             """, (
                 approved.review_id, approved.project_id, approved.episode_id,
                 approved.shot_id, approved.artifact.content_sha256,
+                approved.artifact.uri, approved.artifact.mime_type,
                 descriptor["reference_id"], token_hash, approved.reviewer_id,
                 approved.approved_at,
                 json.dumps(approved.source_reference_ids, separators=(",", ":")),
@@ -96,7 +99,11 @@ class FirstFrameApprovalStore:
             "shot_id": row["shot_id"],
             "artifact_sha256": row["artifact_sha256"],
             "content_sha256": row["artifact_sha256"],
+            "uri": row["artifact_uri"],
+            "mime_type": row["mime_type"],
             "reference_id": row["reference_id"],
+            "source_reference_ids": json.loads(row["source_reference_ids"]),
+            "source_reference_hashes": json.loads(row["source_reference_hashes"]),
             "role": "composite_first_frame",
         }
         return all(descriptor.get(key) == value for key, value in expected.items())
