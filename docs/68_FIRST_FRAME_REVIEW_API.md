@@ -14,7 +14,7 @@ The API intentionally returns 503 if the composer, trusted asset authorizer or a
 
 - `POST /api/v1/first-frames/reviews/{review_id}/video-authorization` requires both `first_frame:use` and `execution:create`.
 - The API retrieves the approved reference from the tenant/project-scoped approval ledger; it never accepts a client-provided approval descriptor as authoritative.
-- It checks that the approved frame's `shot_id` matches the immutable Director plan shot, and that the selected enabled video route targets a registered LTX model.
+- It checks that the approved frame's `shot_id` matches both the immutable Director plan and the content of the trusted, integrity-verified approved/locked Director revision, and that the selected enabled video route targets a registered LTX model.
 - It injects a non-secret, DB-verifiable `approved_first_frame` binding into the video prompt package, then calls the existing `ExecutionService.issue_authorization` to issue the standard receipt.
 - The response contains the exact bound `execution_plan` and authorization receipt. Submit that unchanged plan and receipt through the existing `POST /api/v1/execution/jobs` route with an idempotency key. The ordinary receipt/Director revision/Asset Bible/provider checks remain in force.
 - The approval bearer token is not copied into the execution snapshot. LTX verifies the internal binding against the approval database immediately before selecting the image-to-video endpoint.
