@@ -183,3 +183,39 @@ def test_cinestudio_layout_background_and_clip_handoff_methods_are_searchable():
     assert background[0]["template_id"] == "ai.workflow.background_backplate_camera_contract"
     assert handoff[0]["template_id"] == "ai.workflow.overlap_clip_motion_handoff"
     assert "not the exact 121/25 values" in handoff[0]["evidence"]["model_analysis"]["summary"]
+
+
+def test_template_recommendations_rank_by_explicit_tags_and_surface_missing_inputs():
+    repository = TemplateRepository.from_directory(ROOT)
+    results = repository.recommend_templates(
+        category="film.preproduction",
+        required_tags=("identity-lock",),
+        available_inputs=("character_id",),
+    )
+    assert results
+    best = results[0]
+    assert best["template"]["template_id"] == "film.character.identity_turnaround_sheet"
+    assert best["selection_status"] == "needs_inputs"
+    assert "canonical_physical_description" in best["missing_required_inputs"]
+    assert best["matched_tags"] == ["identity-lock"]
+
+
+def test_template_recommendations_mark_complete_inputs_without_executing_template():
+    repository = TemplateRepository.from_directory(ROOT)
+    results = repository.recommend_templates(
+        category="film.preproduction",
+        required_tags=("identity-lock",),
+        available_inputs=(
+            "character_id", "canonical_physical_description",
+            "wardrobe_state_id", "reference_views",
+        ),
+    )
+    assert results[0]["inputs_complete"] is True
+    assert results[0]["selection_status"] == "ready_for_review"
+    assert results[0]["template"]["validation"]["execution_test"] == "not_run"
+
+
+def test_template_recommendations_validate_limit_and_ignore_discovered_records():
+    repository = TemplateRepository.from_directory(ROOT)
+    with pytest.raises(TemplateHubError, match="limit"):
+        repository.recommend_templates(limit=0)
