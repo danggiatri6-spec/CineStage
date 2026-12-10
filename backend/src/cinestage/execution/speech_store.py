@@ -131,8 +131,8 @@ class SQLiteSpeechGenerationStore:
             db.execute("BEGIN IMMEDIATE")
             cursor = db.execute(
                 """UPDATE speech_generation_jobs SET lease_expires_at=?, updated_at=?
-                WHERE job_id=? AND status='running' AND lease_token=?""",
-                (expires, now.isoformat(), job_id, lease_token),
+                WHERE job_id=? AND status='running' AND lease_token=? AND lease_expires_at>?""",
+                (expires, now.isoformat(), job_id, lease_token, now.isoformat()),
             )
             if cursor.rowcount != 1:
                 db.rollback()
@@ -148,8 +148,8 @@ class SQLiteSpeechGenerationStore:
             cursor = db.execute(
                 """UPDATE speech_generation_jobs SET status='succeeded', take_json=?,
                 lease_token=NULL, lease_expires_at=NULL, error=NULL, updated_at=?
-                WHERE job_id=? AND status='running' AND lease_token=?""",
-                (payload, now, job_id, lease_token),
+                WHERE job_id=? AND status='running' AND lease_token=? AND lease_expires_at>?""",
+                (payload, now, job_id, lease_token, now),
             )
             if cursor.rowcount != 1:
                 db.rollback()
@@ -165,8 +165,8 @@ class SQLiteSpeechGenerationStore:
             cursor = db.execute(
                 """UPDATE speech_generation_jobs SET status='failed', error=?,
                 lease_token=NULL, lease_expires_at=NULL, updated_at=?
-                WHERE job_id=? AND status='running' AND lease_token=?""",
-                (error[:4000], now, job_id, lease_token),
+                WHERE job_id=? AND status='running' AND lease_token=? AND lease_expires_at>?""",
+                (error[:4000], now, job_id, lease_token, now),
             )
             if cursor.rowcount != 1:
                 db.rollback()
