@@ -206,3 +206,18 @@ def test_director_compile_requires_dedicated_scope():
     app.state.execution_authenticator = ReadOnlyAuthenticator()
     response = TestClient(app).post("/api/v1/director/compile", json=payload())
     assert response.status_code == 403
+
+
+def test_configure_first_frame_composer_requires_prepare_contract():
+    from cinestage.director.api import create_app, configure_first_frame_composer
+
+    class Composer:
+        def prepare(self, request, *, review_id):
+            return None
+
+    app = create_app()
+    composer = Composer()
+    configure_first_frame_composer(app, composer)
+    assert app.state.first_frame_composer is composer
+    with pytest.raises(TypeError, match="prepare"):
+        configure_first_frame_composer(create_app(), object())
