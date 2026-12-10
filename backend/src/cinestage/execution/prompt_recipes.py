@@ -1,7 +1,7 @@
 """Versioned, evidence-backed prompt recipes and per-model prompt compilation.
 
-Recipes are curated from vendor documentation and controlled experiments. This
-module never assumes that prompt syntax transfers unchanged between models.
+Prompt output remains structured until a provider adapter serializes it. Models may
+accept a separate negative prompt, inline negative guidance, or no negative prompt.
 """
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 PromptTask = Literal["text_to_video", "image_to_video", "video_to_video", "character_performance"]
 PromptInputMode = Literal["text", "image", "video", "image_video"]
+NegativePromptMode = Literal["separate", "inline", "unsupported"]
 
 
 class PromptRecipe(BaseModel):
@@ -23,6 +24,7 @@ class PromptRecipe(BaseModel):
     input_mode: PromptInputMode
     section_order: tuple[str, ...] = ("scene", "action", "camera", "lighting", "style", "dialogue", "sound", "continuity", "reference_visual_description")
     include_reference_visual_description: bool = True
+    negative_prompt_mode: NegativePromptMode = "unsupported"
     positive_instructions: tuple[str, ...] = ()
     negative_instructions: tuple[str, ...] = ()
     source_urls: tuple[str, ...] = ()
@@ -42,6 +44,8 @@ class PromptRecipe(BaseModel):
             raise ValueError("vendor-documented recipes require source_urls")
         if self.evidence_status == "experimentally_verified" and not (self.verified_at and self.experiment_id):
             raise ValueError("experimentally verified recipes require verified_at and experiment_id")
+        if self.negative_prompt_mode == "unsupported" and self.negative_instructions:
+            raise ValueError("negative instructions cannot be used when negative prompts are unsupported")
         return self
 
 
@@ -59,6 +63,7 @@ class PromptContext(BaseModel):
     sound: str | None = None
     continuity: str | None = None
     reference_visual_description: str | None = None
+    negative_prompt: str | None = None
 
     @model_validator(mode="after")
     def validate_minimum_intent(self):
@@ -68,6 +73,7 @@ class PromptContext(BaseModel):
 
 
 class CompiledPrompt(BaseModel):
+    """Provider-neutral prompt package; adapters map fields to vendor payloads."""
     model_config = ConfigDict(extra="forbid", frozen=True)
     recipe_id: str
     recipe_version: int
@@ -76,6 +82,8 @@ class CompiledPrompt(BaseModel):
     task: PromptTask
     input_mode: PromptInputMode
     prompt: str
+    negative_prompt: str | None = None
+    negative_prompt_mode: NegativePromptMode
     source_urls: tuple[str, ...]
     evidence_status: str
     omitted_sections: tuple[str, ...]
@@ -103,8 +111,13 @@ class PromptRecipeRegistry:
         ]
         if not candidates:
             raise LookupError(f"no prompt recipe for {provider_id}/{model_id} {task}/{input_mode}")
-        def specificity(recipe: PromptRecipe) -> tuple[int, int]:
-            return (int(recipe.provider_id is not None) + int(recipe.model_id is not None), recipe.priority)
+        def specificity(recipe: PromptRecipe) -> tuple[int, int, int]:
+            # Exact model match outranks provider-wide match; provider match
+            # outranks a global recipe. Priority only breaks ties at that scope.
+            scope = 2 if recipe.provider_id == provider_id and recipe.model_id == model_id else (
+                1 if recipe.provider_id == provider_id else 0
+            )
+            return (scope, int(recipe.model_id is not None), recipe.priority)
         best = max(specificity(recipe) for recipe in candidates)
         winners = [recipe for recipe in candidates if specificity(recipe) == best]
         if len(winners) != 1:
@@ -117,27 +130,39 @@ class PromptRecipeRegistry:
         values = context.model_dump()
         sections: list[str] = []
         omitted: list[str] = []
+        if context.reference_visual_description and not recipe.include_reference_visual_description:
+            omitted.append("reference_visual_description")
         for key in recipe.section_order:
-            value = values.get(key)
             if key == "reference_visual_description" and not recipe.include_reference_visual_description:
-                if value:
-                    omitted.append(key)
                 continue
-            if value and value.strip():
+            value = values.get(key)
+            if value and isinstance(value, str) and value.strip():
                 sections.append(f"{key.replace('_', ' ').title()}: {value.strip()}")
             elif key in {"scene", "action", "camera", "lighting", "style", "dialogue", "sound", "continuity"}:
                 omitted.append(key)
         prompt = "\n".join(sections)
         if recipe.positive_instructions:
             prompt += ("\n" if prompt else "") + "\n".join(recipe.positive_instructions)
-        if recipe.negative_instructions:
-            prompt += ("\n" if prompt else "") + "\n".join(recipe.negative_instructions)
+
+        negative_parts = []
+        if context.negative_prompt and context.negative_prompt.strip():
+            negative_parts.append(context.negative_prompt.strip())
+        negative_parts.extend(recipe.negative_instructions)
+        negative_prompt = "\n".join(negative_parts) or None
+        if recipe.negative_prompt_mode == "inline" and negative_prompt:
+            prompt += ("\n" if prompt else "") + "Avoid: " + negative_prompt
+            negative_prompt = None
+        elif recipe.negative_prompt_mode == "unsupported" and negative_prompt:
+            omitted.append("negative_prompt")
+            negative_prompt = None
+
         if not prompt.strip():
             raise ValueError("selected prompt recipe produced an empty prompt")
         return CompiledPrompt(
             recipe_id=recipe.recipe_id, recipe_version=recipe.version,
             provider_id=provider_id, model_id=model_id, task=context.task,
             input_mode=context.input_mode, prompt=prompt,
+            negative_prompt=negative_prompt, negative_prompt_mode=recipe.negative_prompt_mode,
             source_urls=recipe.source_urls, evidence_status=recipe.evidence_status,
-            omitted_sections=tuple(omitted),
+            omitted_sections=tuple(dict.fromkeys(omitted)),
         )
