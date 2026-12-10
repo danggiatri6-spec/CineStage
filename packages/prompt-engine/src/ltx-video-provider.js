@@ -59,9 +59,13 @@ export class LtxVideoProvider {
     if (typeof apiKey !== "string" || !apiKey.trim()) fail("LTX_API_KEY_REQUIRED", "LTX API key must be injected at runtime.");
     if (typeof fetchImpl !== "function") fail("LTX_FETCH_REQUIRED", "A fetch implementation is required.");
     if (!outputStore || typeof outputStore.putFromUrl !== "function") fail("LTX_OUTPUT_STORE_REQUIRED", "A durable outputStore.putFromUrl() adapter is required.");
-    if (!["ltx-2-5-fast", "ltx-2-5-pro", "ltx-2-3-fast", "ltx-2-3-pro"].includes(model)) fail("LTX_MODEL_UNSUPPORTED", "Unsupported documented LTX model.", { model });
-    if (!Number.isInteger(fps) || fps < 1) fail("LTX_FPS_INVALID", "fps must be a positive integer.");
-    if (!Number.isInteger(durationSeconds) || durationSeconds < 1) fail("LTX_DURATION_INVALID", "durationSeconds must be a positive integer.");
+    if (!["ltx-2-5-fast", "ltx-2-5-pro"].includes(model)) fail("LTX_MODEL_UNSUPPORTED", "This adapter currently supports documented LTX-2.5 Fast and Pro models only.", { model });
+    const resolutions = ["1280x720", "720x1280", "720x720", "1080x720", "720x1080", "1920x1080", "1080x1920", "1080x1080", "1620x1080", "1080x1620", "2560x1440", "1440x2560", "1440x1440", "2160x1440", "1440x2160", "3840x2160", "2160x3840", "2160x2160", "3240x2160", "2160x3240"];
+    if (!resolutions.includes(resolution)) fail("LTX_RESOLUTION_UNSUPPORTED", "Resolution is not in the documented LTX-2.5 support matrix.", { resolution });
+    const isHighResolution = ["2560x1440", "1440x2560", "1440x1440", "2160x1440", "1440x2160", "3840x2160", "2160x3840", "2160x2160", "3240x2160"].includes(resolution);
+    if (![24, 25, 48, 50].includes(fps)) fail("LTX_FPS_UNSUPPORTED", "LTX-2.5 supports 24, 25, 48, or 50 FPS.", { fps });
+    const supportedDurations = model === "ltx-2-5-pro" || isHighResolution || fps === 48 || fps === 50 ? [6, 8, 10] : [6, 8, 10, 12, 14, 16, 18, 20];
+    if (!supportedDurations.includes(durationSeconds)) fail("LTX_DURATION_UNSUPPORTED", "Duration is not supported for the selected LTX-2.5 model/resolution/FPS combination.", { model, resolution, fps, duration_seconds: durationSeconds });
     if (!Number.isFinite(pollIntervalMs) || pollIntervalMs < 1 || !Number.isFinite(timeoutMs) || timeoutMs < 1) fail("LTX_TIMING_INVALID", "Polling interval and timeout must be positive.");
     this.#apiKey = apiKey;
     this.#fetch = fetchImpl;
