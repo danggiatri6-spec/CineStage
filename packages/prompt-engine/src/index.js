@@ -46,3 +46,6 @@ export { SceneReferenceManager } from "./scene-reference-manager.js";
 export { enhanceCinematicShot } from "./cinematic-enhancer.js";
 
 export { adaptVideoPrompt, MODEL_PROFILES } from "./model-adapter.js";
+
+export { planKeyframes } from "./keyframe-director.js";
+export { normalizeAudioTimeline } from "./audio-visual-sync.js";
