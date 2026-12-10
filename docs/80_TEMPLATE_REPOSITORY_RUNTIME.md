@@ -52,7 +52,7 @@ print(repository.summary())
 
 ## Current baseline
 
-- 14 structured canonical method templates.
+- 17 structured canonical method templates.
 - 10 film shot presets.
 - 5 imported official ComfyUI workflow graphs.
 - 0 workflow graphs runtime-tested.
@@ -69,4 +69,15 @@ print(repository.summary())
 
 ## Test coverage added
 
-The template hub tests validate all 14 JSONL records, search newly extracted production methods, load all three catalog layers, verify unified cross-catalog search, and confirm imported ComfyUI workflows remain explicitly unexecuted.
+The template hub tests validate all 17 JSONL records, search newly extracted production methods, load all three catalog layers, verify unified cross-catalog search, and confirm imported ComfyUI workflows remain explicitly unexecuted.
+
+
+## Batch 04 — character and scene continuity methods
+
+Three templates were added from the pinned AI Cinematic Pipeline sources:
+
+- `film.character.identity_turnaround_sheet`: canonical physical identity, wardrobe state, seven role-labeled reference views, lock manifest and optional voice metadata. Source: `templates/character-reference-sheet-template.md`.
+- `film.scene.visual_bible_lock`: stable scene identity, master/viewpoint references, palette, lighting and fixed prop anchors, with shot-level mutable fields separated. Source: `docs/04-consistency-techniques.md`.
+- `film.continuity.generation_state_ledger`: character/scene versions, reference hashes, previous take end-frame handoff and optional provider seed metadata.
+
+Important correction: seed reuse is recorded only as provenance when a provider exposes it. It is not treated as a cross-provider identity or scene consistency guarantee. Stable approved references and explicit handoffs are primary.
