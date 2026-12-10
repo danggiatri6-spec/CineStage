@@ -14,9 +14,10 @@
 
 ## Remaining release blockers
 
-- JobStore idempotency still needs a verified SQLite table rebuild to remove the
-  legacy global UNIQUE constraint, with scoped lookup and foreign-key migration
-  tests. Do not treat an additive composite index as sufficient.
+- JobStore now rebuilds legacy SQLite jobs tables to remove the global UNIQUE
+  constraint, adds tenant/project/idempotency uniqueness, retains global
+  idempotency only for legacy unscoped local jobs, and checks foreign keys after
+  migration. A tenant-isolation regression test covers duplicate keys across tenants.
 - Cloud object storage must implement video_size/read_video_range or issue
   short-lived authenticated object-store redirects. A legacy read_video-only
   adapter still materializes the full object.
