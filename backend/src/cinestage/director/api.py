@@ -326,6 +326,14 @@ def create_app() -> FastAPI:
         director_plan = bound.get("plan") or {}
         if director_plan.get("shot_id") != approved["shot_id"]:
             raise HTTPException(status_code=409, detail="approved first frame belongs to a different Director shot")
+        try:
+            trusted_revision = revisions.get_revision(payload.revision_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Director revision not found") from exc
+        if trusted_revision.status not in {"approved", "locked"} or not revisions.verify_integrity(payload.revision_id):
+            raise HTTPException(status_code=409, detail="Director revision is not approved or its integrity check failed")
+        if trusted_revision.content.get("shot_id") != approved["shot_id"]:
+            raise HTTPException(status_code=409, detail="approved first frame does not belong to the trusted Director revision shot")
         service = getattr(app.state, "execution_service", None)
         revisions = getattr(app.state, "revision_store", None)
         if service is None or revisions is None:
