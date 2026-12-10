@@ -82,3 +82,14 @@ test("LTX provider rejects malformed tasks and missing durable output", async ()
   await assert.rejects(provider.generate({ task: { target: "image" } }), { code: "LTX_VIDEO_TASK_REQUIRED" });
   await assert.rejects(provider.generate({ task: task() }), { code: "LTX_OUTPUT_PERSIST_FAILED" });
 });
+
+test("LTX provider rejects model settings outside the official support matrix", () => {
+  assert.throws(() => new LtxVideoProvider({
+    apiKey: "test-key", durationSeconds: 12,
+    outputStore: { putFromUrl: async () => ({ uri: "unused" }) }
+  }), { code: "LTX_DURATION_UNSUPPORTED" });
+  assert.throws(() => new LtxVideoProvider({
+    apiKey: "test-key", model: "ltx-2-3-pro",
+    outputStore: { putFromUrl: async () => ({ uri: "unused" }) }
+  }), { code: "LTX_MODEL_UNSUPPORTED" });
+});
