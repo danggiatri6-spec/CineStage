@@ -130,6 +130,10 @@ function App() {
   const [keyframeImportResult, setKeyframeImportResult] = useState<Record<string, unknown> | null>(null);
 
   useEffect(() => () => {
+    if (firstFrameVideoUrl) URL.revokeObjectURL(firstFrameVideoUrl);
+  }, [firstFrameVideoUrl]);
+
+  useEffect(() => () => {
     for (const source of audioSourcesRef.current) {
       try { source.stop(); } catch { /* source may already have ended */ }
       try { source.disconnect(); } catch { /* already disconnected */ }
