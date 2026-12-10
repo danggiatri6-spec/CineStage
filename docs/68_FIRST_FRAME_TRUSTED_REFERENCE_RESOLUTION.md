@@ -43,3 +43,12 @@ This is an intentional request-contract tightening. Existing clients must send:
 ```
 
 The internal composer continues to consume complete `FrameReference` records. Only the public HTTP request uses the ID-only selection model.
+
+
+## Director revision picker and tenant isolation
+
+Director revisions now persist `tenant_id` and `project_id` as indexed columns. The store migrates older SQLite databases by adding these columns and backfilling `project_id` from the immutable revision content. Legacy records retain a NULL tenant binding and are intentionally excluded from tenant-facing lists and approval transitions until an administrator performs an explicit ownership migration.
+
+New revisions created through `POST /api/v1/director/revisions` are bound to the authenticated tenant and project. Approval through `POST /api/v1/director/revisions/{revision_id}/approve` requires `director:approve` and applies the same tenant/project predicate in the database update. The first-frame UI can list only approved/locked revisions for its exact tenant, project and shot via `GET /api/v1/director/revisions?shot_id=...`.
+
+The list endpoint returns metadata only. The existing execution-plan JSON remains a separate required input until the Director plan compiler is wired to the selected revision plus the project's approved asset snapshot and provider capability registry.
