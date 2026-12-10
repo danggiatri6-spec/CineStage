@@ -95,16 +95,15 @@ def test_template_asset_binding_requires_explicit_creator_decision_for_non_asset
     assert ready.available_inputs == ("emotional_turn",)
 
 
-def test_template_asset_binding_rejects_duplicate_asset_use_and_undeclared_inputs():
-    binding = sample_binding()
-    with pytest.raises(ValueError, match="does not permit multiple asset references"):
+def test_template_asset_binding_rejects_duplicate_reference_within_input_and_undeclared_inputs():
+    with pytest.raises(ValueError, match="repeats the same asset reference"):
         bind_template_inputs(
-            sample_bible(), required_input_names=("scene_reference", "master_scene_reference"),
-            asset_bindings=(binding, TemplateAssetInput(
-                input_name="master_scene_reference", entity_id="scene-kitchen",
-                reference_id="scene-front", expected_kind=AssetKind.ENVIRONMENT,
-            )),
-            media_uri_by_reference_id={"a" * 64: "https://media.example/ref"},
+            sample_bible(), required_input_names=("scene_reference",),
+            asset_bindings=(
+                TemplateAssetInput("scene_reference", "scene-kitchen", "scene-front", AssetKind.ENVIRONMENT, allow_multiple=True),
+                TemplateAssetInput("scene_reference", "scene-kitchen", "scene-front", AssetKind.ENVIRONMENT, allow_multiple=True),
+            ),
+            media_uri_by_reference_id={"scene-front": "https://media.example/ref"},
         )
     with pytest.raises(ValueError, match="undeclared input"):
         bind_template_inputs(
@@ -114,7 +113,6 @@ def test_template_asset_binding_rejects_duplicate_asset_use_and_undeclared_input
                 reference_id="scene-front", expected_kind=AssetKind.ENVIRONMENT,
             ),), media_uri_by_reference_id={},
         )
-
 
 
 def test_template_asset_binding_supports_multi_view_image_sets_and_opaque_reference_ids():
