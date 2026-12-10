@@ -42,3 +42,5 @@ This adapter only dispatches work to the worker queue. A worker must still execu
 Worker task IDs are stable per generation attempt. Enqueueing the same ID with the same immutable target/payload/attempt budget returns the existing task; reusing that ID with different immutable input fails with `TASK_ID_CONFLICT`. This makes an ambiguous repeat of the same dispatch safe without allowing payload replacement.
 
 The queue commit and orchestrator status write are two separate persistence operations, not a distributed transaction. If the second write fails, call bridge `reconcile(taskId)` to apply the already-committed terminal result. Production deployments should persist a result-outbox/reconciliation record and run a repair loop; do not claim exactly-once execution.
+
+Cancellation through WorkerQueueTransport now invalidates queued or leased worker tasks and removes their lease so a late worker cannot commit. Production stores must implement this operation transactionally; the in-memory store is only a reference implementation.
