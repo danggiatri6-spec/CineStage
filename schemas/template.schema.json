@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cinestage.local/schemas/template.schema.json",
+  "title": "CineStage Prompt Template",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "template_id",
+    "version",
+    "category",
+    "targets",
+    "parameters",
+    "source_record",
+    "review"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "template_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "parent_template_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "category": {
+      "enum": [
+        "camera",
+        "shot",
+        "character",
+        "location",
+        "lighting",
+        "motion",
+        "cinematography",
+        "editing",
+        "audio",
+        "workflow"
+      ]
+    },
+    "targets": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "image",
+          "video",
+          "native_animation"
+        ]
+      },
+      "uniqueItems": true,
+      "minItems": 1
+    },
+    "compatible_models": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "parameters": {
+      "type": "object"
+    },
+    "constraints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "operator",
+          "value"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "operator": {
+            "enum": [
+              "equals",
+              "one_of",
+              "requires",
+              "excludes",
+              "min",
+              "max"
+            ]
+          },
+          "value": {}
+        }
+      }
+    },
+    "source_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_id",
+        "original_text",
+        "source_url",
+        "license_status"
+      ],
+      "properties": {
+        "source_id": {
+          "type": "string"
+        },
+        "original_text": {
+          "type": "string"
+        },
+        "source_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uri"
+        },
+        "author": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commit_or_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "license_status": {
+          "enum": [
+            "known",
+            "unknown",
+            "restricted",
+            "not_applicable"
+          ]
+        },
+        "license_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "field_confidence": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "needs_review"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "unreviewed",
+            "approved",
+            "rejected"
+          ]
+        },
+        "needs_review": {
+          "type": "boolean"
+        },
+        "reviewer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
