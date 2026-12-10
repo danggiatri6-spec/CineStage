@@ -48,6 +48,8 @@ export class LtxVideoProvider {
   #generateAudio;
   #pollIntervalMs;
   #timeoutMs;
+  #pollRetryAttempts;
+  #pollRetryBaseMs;
   #baseUrl;
 
   constructor({
@@ -56,6 +58,7 @@ export class LtxVideoProvider {
     model = "ltx-2-5-fast", resolution = "1280x720", fps = 24,
     durationSeconds = 8, generateAudio = true,
     pollIntervalMs = 5_000, timeoutMs = 15 * 60_000,
+    pollRetryAttempts = 3, pollRetryBaseMs = 1_000,
     baseUrl = "https://api.ltx.io"
   } = {}) {
     if (typeof apiKey !== "string" || !apiKey.trim()) fail("LTX_API_KEY_REQUIRED", "LTX API key must be injected at runtime.");
@@ -68,7 +71,10 @@ export class LtxVideoProvider {
     if (![24, 25, 48, 50].includes(fps)) fail("LTX_FPS_UNSUPPORTED", "LTX-2.5 supports 24, 25, 48, or 50 FPS.", { fps });
     const supportedDurations = model === "ltx-2-5-pro" || isHighResolution || fps === 48 || fps === 50 ? [6, 8, 10] : [6, 8, 10, 12, 14, 16, 18, 20];
     if (!supportedDurations.includes(durationSeconds)) fail("LTX_DURATION_UNSUPPORTED", "Duration is not supported for the selected LTX-2.5 model/resolution/FPS combination.", { model, resolution, fps, duration_seconds: durationSeconds });
-    if (!Number.isFinite(pollIntervalMs) || pollIntervalMs < 1 || !Number.isFinite(timeoutMs) || timeoutMs < 1) fail("LTX_TIMING_INVALID", "Polling interval and timeout must be positive.");
+    if (!Number.isFinite(pollIntervalMs) || pollIntervalMs < 1 || !Number.isFinite(timeoutMs) || timeoutMs < 1 ||
+        !Number.isInteger(pollRetryAttempts) || pollRetryAttempts < 0 || !Number.isFinite(pollRetryBaseMs) || pollRetryBaseMs < 1) {
+      fail("LTX_TIMING_INVALID", "Polling interval, timeout, and retry settings must be positive (retry attempts may be zero).");
+    }
     this.#apiKey = apiKey;
     this.#fetch = fetchImpl;
     if (mediaResolver != null && typeof mediaResolver !== "function") fail("LTX_MEDIA_RESOLVER_INVALID", "mediaResolver must be a function.");
@@ -83,6 +89,8 @@ export class LtxVideoProvider {
     this.#generateAudio = Boolean(generateAudio);
     this.#pollIntervalMs = pollIntervalMs;
     this.#timeoutMs = timeoutMs;
+    this.#pollRetryAttempts = pollRetryAttempts;
+    this.#pollRetryBaseMs = pollRetryBaseMs;
     this.#baseUrl = baseUrl.replace(/\/$/, "");
   }
 
@@ -121,7 +129,18 @@ export class LtxVideoProvider {
     let status;
     while (Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, this.#pollIntervalMs));
-      status = await this.#request("/v2/" + endpoint + "/" + encodeURIComponent(submitted.id), { method: "GET" });
+      let pollAttempt = 0;
+      while (true) {
+        try {
+          status = await this.#request("/v2/" + endpoint + "/" + encodeURIComponent(submitted.id), { method: "GET" });
+          break;
+        } catch (error) {
+          if (error?.retryable !== true || pollAttempt >= this.#pollRetryAttempts || Date.now() >= deadline) throw error;
+          const delay = Math.min(this.#pollRetryBaseMs * (2 ** pollAttempt), Math.max(1, deadline - Date.now()));
+          pollAttempt += 1;
+          await new Promise(resolve => setTimeout(resolve, delay));
+        }
+      }
       if (status.status === "completed") break;
       if (status.status === "failed") {
         const detail = status.error ?? {};
