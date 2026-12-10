@@ -141,7 +141,10 @@ def configure_asset_services(
     # Install the default first-frame reference resolver when the signed provider
     # media gateway is configured. Deployments may replace it with a cloud-native
     # resolver, but browser-supplied media metadata is never accepted.
-    if app.state.provider_media_resolver is not None:
+    if app.state.provider_media_resolver is not None and (
+        app.state.first_frame_reference_authorizer is None
+        or getattr(app.state, "first_frame_reference_authorizer_is_default", False)
+    ):
         def resolve_first_frame_reference(principal, bible_id, selection):
             resolver = app.state.provider_media_resolver
             bible = repository.get(
@@ -181,6 +184,12 @@ def configure_asset_services(
                 approved=True,
             )
         app.state.first_frame_reference_authorizer = resolve_first_frame_reference
+        app.state.first_frame_reference_authorizer_is_default = True
+    elif app.state.provider_media_resolver is None and getattr(
+        app.state, "first_frame_reference_authorizer_is_default", False
+    ):
+        app.state.first_frame_reference_authorizer = None
+        app.state.first_frame_reference_authorizer_is_default = False
     # If execution services were installed first, wire the exact same resolver
     # into the worker-facing service. A worker process must configure its own
     # resolver with the same repository, media store, public origin, and secret.
@@ -239,6 +248,7 @@ def configure_first_frame_reference_authorizer(
     if not callable(authorizer):
         raise TypeError("authorizer must be callable")
     app.state.first_frame_reference_authorizer = authorizer
+    app.state.first_frame_reference_authorizer_is_default = False
 
 
 def configure_first_frame_approval_store(app: FastAPI, store: FirstFrameApprovalStore) -> None:
@@ -287,6 +297,7 @@ def create_app() -> FastAPI:
     app.state.first_frame_approval_store = None
     app.state.first_frame_composer = None
     app.state.first_frame_reference_authorizer = None
+    app.state.first_frame_reference_authorizer_is_default = False
     app.state.execution_authenticator = None
     app.state.generation_provider_registry = ProviderRegistry()
 
