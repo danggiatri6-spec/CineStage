@@ -227,3 +227,46 @@ test("LTX recovery rejects a changed caller idempotency key for the same task", 
   });
   assert.equal(submittedAgain, false);
 });
+
+
+test("LTX staged submit returns after acceptance without polling or downloading", async () => {
+  const calls = [];
+  const provider = new LtxVideoProvider({
+    apiKey: "test-key", pollIntervalMs: 1,
+    outputStore: { putFromUrl: async () => { throw new Error("must not download in submit stage"); } },
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return response({ id: "staged-job" }, 202);
+    }
+  });
+  const submitted = await provider.submit({ task: task(), idempotencyKey: "staged-key" });
+  assert.equal(submitted.provider_job_id, "staged-job");
+  assert.equal(submitted.status, "submitted");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].init.method, "POST");
+});
+
+test("LTX staged poll and result persistence are independently callable", async () => {
+  let polls = 0;
+  const stored = [];
+  const provider = new LtxVideoProvider({
+    apiKey: "test-key",
+    outputStore: { putFromUrl: async input => { stored.push(input); return { uri: "s3://cinestage/staged.mp4" }; } },
+    fetchImpl: async () => {
+      polls += 1;
+      return polls === 1
+        ? response({ status: "processing" })
+        : response({ status: "completed", result: { video_url: "https://signed.example/staged.mp4", duration: 8 } });
+    }
+  });
+  const pending = await provider.poll({ task: task(), providerJobId: "staged-job" });
+  assert.equal(pending.status, "processing");
+  assert.equal(stored.length, 0);
+  const completed = await provider.poll({ task: task(), providerJobId: "staged-job" });
+  assert.equal(completed.status, "completed");
+  const output = await provider.persistResult({
+    task: task(), providerJobId: "staged-job", result: completed.result
+  });
+  assert.equal(output.media_uri, "s3://cinestage/staged.mp4");
+  assert.equal(stored.length, 1);
+});
