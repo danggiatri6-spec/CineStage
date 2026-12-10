@@ -1,0 +1,48 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { WorkerCoordinator, InMemoryWorkerLeaseStore } from "../src/worker-coordinator.js";
+function setup() {
+  let now = 1000; const store = new InMemoryWorkerLeaseStore();
+  const coordinator = new WorkerCoordinator({ store, clock: () => now, leaseMs: 100, workerTtlMs: 250 });
+  return { coordinator, store, advance: ms => { now += ms; } };
+}
+test("claims only compatible tasks and completes with lease token", () => {
+  const { coordinator, store } = setup();
+  coordinator.registerWorker({ workerId: "gpu-a", capabilities: ["image"] });
+  coordinator.enqueue({ taskId: "v1", target: "video", payload: {} });
+  coordinator.enqueue({ taskId: "i1", target: "image", payload: {} });
+  const lease = coordinator.claimNext("gpu-a"); assert.equal(lease.task_id, "i1");
+  assert.equal(coordinator.claimNext("gpu-a"), null);
+  assert.equal(coordinator.complete({ taskId: "i1", workerId: "gpu-a", leaseToken: store.get("i1").lease.lease_token }).state, "succeeded");
+});
+test("reaps expired leases and rejects stale worker writes", () => {
+  const { coordinator, store, advance } = setup();
+  coordinator.registerWorker({ workerId: "w", capabilities: ["video"] });
+  coordinator.enqueue({ taskId: "v1", target: "video", payload: {}, maxAttempts: 2 });
+  const first = coordinator.claimNext("w"); advance(101);
+  assert.deepEqual(coordinator.reapExpired(), { requeued: ["v1"], exhausted: [] });
+  assert.throws(() => coordinator.complete({ taskId: "v1", workerId: "w", leaseToken: first.lease.lease_token }), { code: "LEASE_NOT_HELD" });
+  assert.equal(coordinator.claimNext("w").attempt_count, 2); advance(101);
+  assert.deepEqual(coordinator.reapExpired(), { requeued: [], exhausted: ["v1"] });
+  assert.equal(store.get("v1").state, "failed");
+});
+test("lease heartbeat extends expiry but cannot revive an expired lease", () => {
+  const { coordinator, advance } = setup();
+  coordinator.registerWorker({ workerId: "w", capabilities: ["native_animation"] });
+  coordinator.enqueue({ taskId: "a1", target: "native_animation", payload: {} });
+  const lease = coordinator.claimNext("w"); advance(60);
+  assert.equal(coordinator.heartbeatLease({ taskId: "a1", workerId: "w", leaseToken: lease.lease.lease_token }).state, "leased");
+  advance(101);
+  assert.throws(() => coordinator.heartbeatLease({ taskId: "a1", workerId: "w", leaseToken: lease.lease.lease_token }), { code: "LEASE_NOT_HELD" });
+});
+test("expired worker heartbeat blocks further operations", () => {
+  const { coordinator, advance } = setup();
+  coordinator.registerWorker({ workerId: "w", capabilities: ["image"] }); advance(251);
+  assert.throws(() => coordinator.claimNext("w"), { code: "WORKER_HEARTBEAT_EXPIRED" });
+});
+test("rejects invalid capabilities and duplicate task IDs", () => {
+  const { coordinator } = setup();
+  assert.throws(() => coordinator.registerWorker({ workerId: "bad", capabilities: ["audio"] }), { code: "INVALID_WORKER_CAPABILITIES" });
+  coordinator.enqueue({ taskId: "same", target: "image", payload: {} });
+  assert.throws(() => coordinator.enqueue({ taskId: "same", target: "image", payload: {} }), { code: "TASK_ALREADY_EXISTS" });
+});
