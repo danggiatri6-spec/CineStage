@@ -62,8 +62,8 @@ class ComfyUIFirstFrameRenderer:
             raise ValueError("first-frame request exceeds configured reference limit")
         logical: dict[str, Any] = {
             "composition_instruction": request.composition_instruction,
-            "locked_facts": "\\n".join(request.locked_facts),
-            "forbidden_changes": "\\n".join(request.forbidden_changes),
+            "locked_facts": "\n".join(request.locked_facts),
+            "forbidden_changes": "\n".join(request.forbidden_changes),
         }
         reference_ports = sorted(name for name in self.workflow.input_bindings if name.startswith("reference_"))
         if len(request.references) > len(reference_ports):
