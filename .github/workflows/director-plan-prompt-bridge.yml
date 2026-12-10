@@ -1,0 +1,30 @@
+name: DirectorPlan Prompt Bridge
+
+on:
+  push:
+    branches:
+      - work/director-plan-prompt-bridge
+  pull_request:
+    paths:
+      - "backend/src/cinestage/director/**"
+      - "backend/src/cinestage/execution/director_plan_prompt_compiler.py"
+      - "backend/tests/test_director_plan_prompt_compiler.py"
+      - ".github/workflows/director-plan-prompt-bridge.yml"
+
+jobs:
+  director-plan-prompt-bridge:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - name: Install package and test dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Run canonical DirectorPlan prompt bridge tests
+        run: python -m pytest tests/test_director_plan_prompt_compiler.py
