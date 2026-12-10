@@ -1,7 +1,7 @@
 """Transactional handoff from reviewed SpeechTake alignment into an Episode timeline."""
 from __future__ import annotations
 
-from cinestage.editorial.dialogue import DialogueLine, SpeechTake
+from cinestage.editorial.dialogue import DialogueLine, SpeechTake, TakeReviewStatus
 from cinestage.editorial.speech_performance import speech_take_actions_for_celstudio
 
 
@@ -29,6 +29,10 @@ def import_speech_take_lipsync_into_episode(
         raise TypeError("line and take must be DialogueLine and SpeechTake")
     if not isinstance(shot_id, str) or not shot_id.strip():
         raise ValueError("shot_id is required")
+    if line.shot_id is not None and line.shot_id != shot_id:
+        raise SpeechLipSyncImportRejected("dialogue line is bound to a different shot")
+    if take.review_status != TakeReviewStatus.APPROVED:
+        raise SpeechLipSyncImportRejected("speech take must be explicitly approved before native lip-sync import")
     if not isinstance(actor_id, str) or not actor_id.strip():
         raise ValueError("actor_id is required")
     if not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 0:
