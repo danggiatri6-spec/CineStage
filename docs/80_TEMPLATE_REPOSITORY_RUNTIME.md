@@ -142,3 +142,12 @@ This is still an intermediate guard: `available_inputs` is a caller-supplied set
 Added `template_asset_binding.py` to convert template input requirements into verifiable bindings. Visual inputs require an explicit entity ID, expected asset kind and reference ID; the resolver checks active version, approval, continuity lock, content-addressed SHA-256 and a provider-resolved HTTPS media URI. Text/decision inputs are satisfied only by a non-empty explicit creator decision. Duplicate asset reuse, undeclared inputs, mismatched asset kinds and unapproved references fail closed.
 
 The result returns `available_inputs` only after validation, plus a typed record of the bound asset/version/reference/hash and unresolved input names. This adapter is not yet wired into `compose_for_shot()` or the generation worker; that integration must consume this result rather than arbitrary caller-provided input-name strings.
+
+
+### Batch 10 — Asset Bible-gated composition and multi-view references
+
+compose_for_shot_with_assets() now provides the safe composition entry point: it drafts the role stack, derives required input names from the selected canonical templates, resolves those names through the Asset Bible binder, and recomposes using only the binder-produced available-input set. Missing evidence remains needs_inputs; the result includes bound asset/version/reference/hash/provider-URI records and explicit creator decisions. It still does not execute generation.
+
+The binder supports multi-view image-set inputs through explicit allow_multiple bindings, while rejecting repeated references within one input. Stable reference_id values are treated as opaque identifiers; SHA-256 remains a separate integrity field. A single asset/reference may legitimately serve more than one named template input when the composition requires it.
+
+Important limitation: template input kinds are currently validated by explicit caller-supplied AssetKind bindings. A follow-up should compile each template's declared input kind (image, image_set, stable_id, seconds, story_intent, etc.) into typed binding requirements so callers cannot accidentally bind an environment image where a character image is expected or satisfy a non-media field with an arbitrary string.
