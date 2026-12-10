@@ -103,12 +103,16 @@ class SpeechAlignment(DialogueModel):
     start_sample: int = Field(ge=0)
     end_sample: int = Field(gt=0)
     label: str = Field(min_length=1, max_length=32)
+    phoneme: str | None = Field(default=None, min_length=1, max_length=32)
+    viseme: str | None = Field(default=None, min_length=1, max_length=32)
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
 
     @model_validator(mode="after")
     def validate_interval(self):
         if self.end_sample <= self.start_sample:
             raise ValueError("alignment end_sample must exceed start_sample")
+        if (self.phoneme is None) != (self.viseme is None):
+            raise ValueError("phoneme and viseme labels must be supplied together")
         return self
 
 
