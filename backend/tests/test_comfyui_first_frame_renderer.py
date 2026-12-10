@@ -115,3 +115,21 @@ def test_renderer_rejects_empty_asset_resolution():
     )
     with pytest.raises(RuntimeError, match="no ComfyUI image handle"):
         renderer.render(make_request())
+
+
+def test_renderer_rejects_non_contiguous_reference_ports_at_startup():
+    workflow = make_workflow().model_copy(update={
+        "input_bindings": {
+            "reference_0": "1.image",
+            "reference_2": "2.image",
+            "composition_instruction": "3.instruction",
+            "locked_facts": "3.locks",
+            "forbidden_changes": "3.negative",
+        }
+    })
+    with pytest.raises(ValueError, match="contiguous reference_0"):
+        ComfyUIFirstFrameRenderer(
+            workflow=workflow, known_node_classes=frozenset({"LoadImage", "ImageComposer", "SaveImage"}),
+            execute_and_persist=lambda **kwargs: {},
+            resolve_reference=lambda ref: "uploaded.png",
+        )
