@@ -85,3 +85,16 @@ def test_only_current_lease_owner_can_renew_or_fail(tmp_path):
         store.fail(job_id=job["job_id"], lease_token="stale-token", error="no")
     failed = store.fail(job_id=job["job_id"], lease_token=claim["lease_token"], error="provider failed")
     assert failed["status"] == "failed"
+
+
+
+def test_expired_lease_cannot_be_renewed_or_commit(tmp_path):
+    store = SQLiteSpeechGenerationStore(tmp_path / "speech.sqlite3", lease_seconds=10)
+    job = make_job(store)
+    claim = store.claim(job["job_id"])
+    with sqlite3.connect(store.database_path) as db:
+        expired = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        db.execute("UPDATE speech_generation_jobs SET lease_expires_at=? WHERE job_id=?", (expired, job["job_id"]))
+    assert not store.renew_lease(job_id=job["job_id"], lease_token=claim["lease_token"])
+    with pytest.raises(SpeechJobStateError):
+        store.complete(job_id=job["job_id"], lease_token=claim["lease_token"], take=make_take())
