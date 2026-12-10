@@ -39,7 +39,7 @@ def make_review():
 def test_persisted_approval_is_verified_and_bound_to_exact_artifact(tmp_path):
     store = FirstFrameApprovalStore(tmp_path / "approvals.sqlite3")
     descriptor = store.approve(
-        make_review(), reviewer_id="creator-7", approved_at="2026-12-10T12:00:00Z"
+        make_review(), tenant_id="tenant-a", reviewer_id="creator-7", approved_at="2026-12-10T12:00:00Z"
     )
     assert store.verify_descriptor(descriptor)
     changed = dict(descriptor, content_sha256="d" * 64)
@@ -57,7 +57,7 @@ def test_persisted_approval_is_verified_and_bound_to_exact_artifact(tmp_path):
 def test_review_can_only_be_approved_once(tmp_path):
     store = FirstFrameApprovalStore(tmp_path / "approvals.sqlite3")
     review = make_review()
-    store.approve(review, reviewer_id="creator-7", approved_at="2026-12-10T12:00:00Z")
+    store.approve(review, tenant_id="tenant-a", reviewer_id="creator-7", approved_at="2026-12-10T12:00:00Z")
     with pytest.raises(ValueError, match="immutable"):
         store.approve(review, reviewer_id="creator-8", approved_at="2026-12-10T12:01:00Z")
 
@@ -68,3 +68,11 @@ def test_approval_timestamp_must_be_timezone_aware_iso8601():
         MultiReferenceFirstFrameComposer.approve(review, reviewer_id="creator", approved_at="yesterday")
     with pytest.raises(ValueError, match="timezone"):
         MultiReferenceFirstFrameComposer.approve(review, reviewer_id="creator", approved_at="2026-12-10T12:00:00")
+
+
+def test_approval_records_are_tenant_scoped(tmp_path):
+    store = FirstFrameApprovalStore(tmp_path / "approvals.sqlite3")
+    descriptor = store.approve(make_review(), tenant_id="tenant-a", reviewer_id="creator", approved_at="2026-12-10T12:00:00Z")
+    assert store.verify_descriptor(descriptor)
+    other_tenant = dict(descriptor, tenant_id="tenant-b")
+    assert not store.verify_descriptor(other_tenant)
