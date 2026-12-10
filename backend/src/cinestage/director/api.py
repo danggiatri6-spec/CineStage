@@ -36,6 +36,26 @@ def require_director_compile_principal(
 
 
 
+class FirstFrameReferenceSelection(BaseModel):
+    """Untrusted browser selection; the server resolves every media/security field."""
+    model_config = ConfigDict(extra="forbid")
+    reference_id: str = Field(min_length=1, max_length=256)
+
+
+class FirstFrameReviewCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project_id: str = Field(min_length=1)
+    episode_id: str = Field(min_length=1)
+    shot_id: str = Field(min_length=1)
+    references: tuple[FirstFrameReferenceSelection, ...] = Field(min_length=2)
+    composition_instruction: str = Field(min_length=1, max_length=8000)
+    locked_facts: tuple[str, ...] = ()
+    forbidden_changes: tuple[str, ...] = ()
+    aspect_ratio: str = "16:9"
+    width: int = Field(default=1280, ge=256, le=4096)
+    height: int = Field(default=720, ge=256, le=4096)
+
+
 class FirstFrameVideoAuthorizationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     execution_plan: dict
@@ -169,7 +189,7 @@ def configure_first_frame_composer(app: FastAPI, composer) -> None:
 
 
 def configure_first_frame_reference_authorizer(
-    app: FastAPI, authorizer: Callable[[ExecutionPrincipal, FrameReference], FrameReference],
+    app: FastAPI, authorizer: Callable[[ExecutionPrincipal, FirstFrameReferenceSelection], FrameReference],
 ) -> None:
     """Install a trusted resolver for approved, version-pinned source references."""
     if not callable(authorizer):
@@ -232,7 +252,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/v1/first-frames/reviews")
     def create_first_frame_review(
-        payload: FirstFrameRequest,
+        payload: FirstFrameReviewCreateRequest,
         principal: ExecutionPrincipal = Depends(require_execution_principal),
     ):
         if "first_frame:compose" not in principal.scopes:
@@ -247,18 +267,29 @@ def create_app() -> FastAPI:
         review_id = str(uuid.uuid4())
         try:
             trusted_references = []
-            for supplied in payload.references:
-                trusted = FrameReference.model_validate(authorizer(principal, supplied))
-                if (
-                    trusted.reference_id != supplied.reference_id
-                    or trusted.asset_id != supplied.asset_id
-                    or trusted.asset_version_id != supplied.asset_version_id
-                    or trusted.role != supplied.role
-                    or not trusted.approved
-                ):
+            selected_ids = [item.reference_id for item in payload.references]
+            if len(selected_ids) != len(set(selected_ids)):
+                raise ValueError("reference_id values must be unique")
+            for selection in payload.references:
+                # The authorizer receives only an opaque reference ID. It must resolve
+                # tenant/project ownership, active version, approval, URI and digest
+                # from trusted server-side asset records, never from browser metadata.
+                trusted = FrameReference.model_validate(authorizer(principal, selection))
+                if trusted.reference_id != selection.reference_id or not trusted.approved:
                     raise ValueError("source reference is not authorized for this project")
                 trusted_references.append(trusted)
-            trusted_payload = payload.model_copy(update={"references": tuple(trusted_references)})
+            trusted_payload = FirstFrameRequest(
+                project_id=payload.project_id,
+                episode_id=payload.episode_id,
+                shot_id=payload.shot_id,
+                references=tuple(trusted_references),
+                composition_instruction=payload.composition_instruction,
+                locked_facts=payload.locked_facts,
+                forbidden_changes=payload.forbidden_changes,
+                aspect_ratio=payload.aspect_ratio,
+                width=payload.width,
+                height=payload.height,
+            )
             review = composer.prepare(trusted_payload, review_id=review_id)
             store.save_pending_review(
                 review, tenant_id=principal.tenant_id,
