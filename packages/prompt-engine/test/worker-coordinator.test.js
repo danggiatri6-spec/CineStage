@@ -141,3 +141,18 @@ test("worker result bridge records retryable failures on the generation job", as
   assert.equal(result.job.state, "failed");
   assert.equal(engine.getJob(job.job_id).error.code, "PROVIDER_TIMEOUT");
 });
+
+test("orchestrator cancellation propagates to a queued worker task", async () => {
+  const store = new InMemoryWorkerLeaseStore();
+  const coordinator = new WorkerCoordinator({ store });
+  const engine = new GenerationOrchestrator({ transport: new WorkerQueueTransport({ coordinator }) });
+  const job = engine.createJob({
+    compiled: { payload: { prompt: "Cancel me" }, validation: { status: "passed", findings: [] }, provenance: { shot_id: "cancel-shot" } },
+    target: "image", idempotencyKey: "cancel-key"
+  });
+  engine.validateJob(job.job_id);
+  await engine.submitJob(job.job_id);
+  const cancelled = await engine.cancelJob(job.job_id);
+  assert.equal(cancelled.state, "cancelled");
+  assert.equal(store.get(job.job_id + ":attempt:1").state, "cancelled");
+});
