@@ -236,7 +236,7 @@ class RevisionStore:
         child = dict(intent)
         child["intent_id"] = parent.intent_id
         child["parent_revision_id"] = parent.revision_id
-        return self.create_revision(child, created_by=created_by)
+        return self.create_revision(child, created_by=created_by, tenant_id=parent.tenant_id)
 
     def diff_revisions(self, before_revision_id: str, after_revision_id: str) -> list[RevisionChange]:
         """Return a deterministic leaf-level JSON diff between two revisions."""
