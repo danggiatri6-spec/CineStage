@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveAssets, ImageCompiler, VideoCompiler, NativeAnimationCompiler, detectDirectionConflicts, PromptEngineError, compileShot } from "../src/index.js";
+import { resolveAssets, ImageCompiler, VideoCompiler, NativeAnimationCompiler, detectDirectionConflicts, PromptEngineError, compileShot, TemplateRegistry, auditAssetContinuity } from "../src/index.js";
 
 const shot = {
   shot_id: "s1", scene_id: "sc1", sequence: 1,
@@ -11,7 +11,7 @@ const shot = {
 };
 const store = Object.fromEntries([
   ["c1","character"],["l1","location"],["w1","wardrobe"],["p1","prop"]
-].map(([id,type]) => [id, { asset_type:type, current_version:1, versions:[{ version:1, status:"approved", facts:{ label:id }, references:[], continuity_locks:{ identity:true } }] }]));
+].map(([id,type]) => [id, { asset_type:type, current_version:1, versions:[{ version:1, status:"approved", facts:{ label:id }, references: type === "location" ? [{ reference_id: "loc-ref", kind: "image", uri: "refs/location.png", status: "approved" }] : [], continuity_locks:{ identity:true, appearance:true, wardrobe:true } }] }]));
 
 test("resolves exact asset versions and injects facts", () => {
   const resolved = resolveAssets(shot, store);
@@ -72,4 +72,26 @@ test("compileShot blocks unresolved overlapping direction conflicts", () => {
     { start_seconds:1, end_seconds:3, action:"back to camera" }
   ] } };
   assert.throws(() => compileShot({ shot: conflicting, assetStore: store, target: "video" }), e => e.code === "SHOT_CONFLICT");
+});
+
+
+test("template registry composes approved parent and child parameters", () => {
+  const registry = new TemplateRegistry();
+  registry.register({ template_id:"base", version:1, category:"camera", targets:["video"], parameters:{ lens:"50mm", motion:"static" }, constraints:[], review:{status:"approved",needs_review:false} });
+  registry.register({ template_id:"push", version:1, parent_template_id:"base", category:"camera", targets:["video"], parameters:{ motion:"slow push-in" }, constraints:[], review:{status:"approved",needs_review:false} });
+  const merged = registry.resolve("push", 1);
+  assert.equal(merged.parameters.lens, "50mm");
+  assert.equal(merged.parameters.motion, "slow push-in");
+});
+
+test("template registry refuses unreviewed templates", () => {
+  const registry = new TemplateRegistry();
+  assert.throws(() => registry.register({ template_id:"draft", version:1, review:{status:"unreviewed",needs_review:true} }), e => e.code === "TEMPLATE_NOT_APPROVED");
+});
+
+test("locked location without approved reference is blocked by continuity audit", () => {
+  const noReferenceStore = structuredClone(store);
+  noReferenceStore.l1.versions[0].references = [];
+  const assets = resolveAssets(shot, noReferenceStore);
+  assert.equal(auditAssetContinuity(shot, assets)[0].rule_id, "LOC-001");
 });
