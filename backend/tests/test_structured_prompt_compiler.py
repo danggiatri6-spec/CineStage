@@ -55,7 +55,7 @@ def test_i2v_compiler_focuses_on_motion_and_preserves_reference_locks():
     assert "navy jacket remains unchanged" in result.compiled.prompt
     assert "Unified semi-realistic" in result.compiled.prompt
     assert result.compiled.style_bible_version == 2
-    assert any("not been invented" in warning for warning in result.warnings)
+    assert any("intentionally not invented" in warning for warning in result.warnings)
 
 
 def test_t2v_compiler_includes_scene_and_subject_description():
