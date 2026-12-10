@@ -66,7 +66,7 @@ claimed = repository.claim_next("cpu-worker-01", lease_seconds=300)
 ```
 
 This is a single-node SQLite implementation, not a distributed SaaS queue.
-The worker should renew its lease during long CPU/VLM operations; the current
-worker orchestration does not yet run a lease-heartbeat thread. Production cloud
+The worker renews its lease during long CPU/VLM operations using the shared
+lease-heartbeat guard; final state transitions still verify lease ownership transactionally. Production cloud
 deployment still needs a shared transactional repository, authenticated enqueue
 API, project-authorized media publisher, and concrete remote VLM adapter.
