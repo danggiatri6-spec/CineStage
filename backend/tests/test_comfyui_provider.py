@@ -44,7 +44,7 @@ def test_submit_uses_approved_workflow_and_explicit_bindings():
         route="video",
         prompt_package={"comfyui_workflow": {
             "workflow_id": "ltx-i2v", "version": 1,
-            "bindings": {"image": "approved-scene-reference"},
+            "bindings": {},
             "node_bindings": {"1.image": "approved-scene-reference", "2.prompt": "A cinematic shot"},
         }},
         idempotency_key="job-attempt-1",
