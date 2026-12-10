@@ -27,10 +27,26 @@ export class GenerationOrchestrator {
   #idempotency = new Map();
   #transport;
   #clock;
+  #store;
 
-  constructor({ transport = null, clock = () => new Date().toISOString() } = {}) {
+  constructor({ transport = null, clock = () => new Date().toISOString(), store = null } = {}) {
     this.#transport = transport;
     this.#clock = clock;
+    this.#store = store;
+    if (store) {
+      if (typeof store.load !== "function" || typeof store.save !== "function") {
+        fail("INVALID_JOB_STORE", "Job store must implement load() and save(snapshot).");
+      }
+      const snapshot = store.load();
+      for (const job of snapshot.jobs ?? []) {
+        this.#jobs.set(job.job_id, clone(job));
+        this.#idempotency.set(job.idempotency_key, job.job_id);
+      }
+    }
+  }
+
+  #persist() {
+    if (this.#store) this.#store.save({ jobs: [...this.#jobs.values()].map(clone) });
   }
 
   createJob({ compiled, target, modelProfile, modelVersion = null, idempotencyKey, retryPolicy = {} }) {
@@ -60,6 +76,7 @@ export class GenerationOrchestrator {
     };
     this.#jobs.set(jobId, job);
     this.#idempotency.set(idempotencyKey, jobId);
+    this.#persist();
     return clone(job);
   }
 
@@ -81,6 +98,7 @@ export class GenerationOrchestrator {
     job.state = next;
     job.updated_at = at;
     job.events.push({ type: "state_changed", state: next, at, ...clone(metadata) });
+    this.#persist();
   }
 
   validateJob(jobId) {
@@ -103,6 +121,7 @@ export class GenerationOrchestrator {
     job.events.push({ type: "review_approved", reviewer, at: this.#clock() });
     job.validation.review_approved = true;
     job.updated_at = this.#clock();
+    this.#persist();
     return clone(job);
   }
 
