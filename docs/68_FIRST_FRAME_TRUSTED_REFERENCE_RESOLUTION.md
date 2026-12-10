@@ -52,3 +52,17 @@ Director revisions now persist `tenant_id` and `project_id` as indexed columns. 
 New revisions created through `POST /api/v1/director/revisions` are bound to the authenticated tenant and project. Approval through `POST /api/v1/director/revisions/{revision_id}/approve` requires `director:approve` and applies the same tenant/project predicate in the database update. The first-frame UI can list only approved/locked revisions for its exact tenant, project and shot via `GET /api/v1/director/revisions?shot_id=...`.
 
 The list endpoint returns metadata only. The existing execution-plan JSON remains a separate required input until the Director plan compiler is wired to the selected revision plus the project's approved asset snapshot and provider capability registry.
+
+
+## Automatic Director execution-plan compilation
+
+The review workspace no longer needs the creator to paste a Director execution-plan JSON when the required services are configured:
+
+1. `GET /api/v1/director/revisions?shot_id=...` lists approved/locked revisions scoped to the authenticated tenant, project and shot.
+2. `GET /api/v1/director/provider-capabilities` exposes only the server-registered capability catalogue.
+3. `POST /api/v1/director/revisions/{revision_id}/execution-plan` loads the tenant-scoped approved revision and project Asset Bible, freezes the approved Asset Bible into an `AssetSnapshot`, selects the exact registered provider/model capability declaration, and compiles the Director plan.
+4. The UI displays the compiled JSON for inspection; the creator can review it before asking the server to issue the first-frame-bound execution receipt.
+
+Compilation reads approval state from the revision ledger. The authored revision payload and its content hash remain immutable even though the authored JSON may still contain its original `draft` status. The compiler accepts the separately verified ledger status for this purpose.
+
+This route fails closed if the revision is not approved/locked, the revision integrity check fails, the Asset Bible is not generation-ready, the requested provider/model is not registered, or asset bindings/capabilities block compilation. It does not submit a provider job.
