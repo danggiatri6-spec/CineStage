@@ -210,8 +210,10 @@ def _extract_prompt_fields(records: list[tuple[str, dict[str, Any], str]]) -> tu
                                                           "text2video", "texttovideo", "reference")):
             widgets = node.get("widgets_values")
             if isinstance(widgets, list):
+                text_encoder = any(token in cls for token in ("cliptextencode", "textencode", "promptencode"))
+                minimum_length = 1 if text_encoder else 40
                 for index, value in enumerate(widgets):
-                    if isinstance(value, str) and value.strip() and len(value.strip()) >= 40:
+                    if isinstance(value, str) and value.strip() and len(value.strip()) >= minimum_length:
                         candidates.append((f"widgets_values[{index}]", value.strip()))
         for input_name, value in candidates:
             cue = f"{title} {input_name}".casefold()
