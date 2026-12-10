@@ -115,6 +115,8 @@ function App() {
   const [firstFramePlan, setFirstFramePlan] = useState("");
   const [firstFrameRevisionId, setFirstFrameRevisionId] = useState("");
   const [firstFrameAuthorization, setFirstFrameAuthorization] = useState<Record<string, unknown> | null>(null);
+  const [firstFrameJob, setFirstFrameJob] = useState<Record<string, unknown> | null>(null);
+  const [firstFrameJobKey, setFirstFrameJobKey] = useState("");
 
   useEffect(() => () => {
     for (const source of audioSourcesRef.current) {
@@ -157,7 +159,7 @@ function App() {
         .map((reference) => ({ asset, version, reference }));
     });
     if (candidates.length < 2) { setError("至少選擇兩張已批准的角色／場景／道具參考圖。"); return; }
-    setFirstFrameBusy(true); setError(""); setFirstFrameAuthorization(null);
+    setFirstFrameBusy(true); setError(""); setFirstFrameAuthorization(null); setFirstFrameJob(null); setFirstFrameJobKey("");
     try {
       const response = await request("/api/v1/first-frames/reviews", {
         method: "POST",
@@ -226,7 +228,49 @@ function App() {
           body: JSON.stringify({ execution_plan: executionPlan, revision_id: firstFrameRevisionId.trim() }) },
       );
       setFirstFrameAuthorization(await response.json());
+      setFirstFrameJob(null);
+      setFirstFrameJobKey("");
     } catch (err) { setError(err instanceof Error ? err.message : "影片授權建立失敗"); }
+    finally { setFirstFrameBusy(false); }
+  };
+
+  const submitFirstFrameVideoJob = async () => {
+    const authorization = firstFrameAuthorization;
+    const executionPlan = authorization?.execution_plan;
+    const receipt = authorization?.receipt;
+    if (!authorization || !executionPlan || typeof receipt !== "string" || !receipt || !firstFrameRevisionId.trim()) {
+      setError("請先取得有效的伺服器影片授權收據。"); return;
+    }
+    const idempotencyKey = firstFrameJobKey || crypto.randomUUID();
+    setFirstFrameJobKey(idempotencyKey);
+    setFirstFrameBusy(true); setError("");
+    try {
+      const response = await request("/api/v1/execution/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          execution_plan: executionPlan,
+          revision_id: firstFrameRevisionId.trim(),
+          receipt,
+          route: "video",
+          idempotency_key: idempotencyKey,
+        }),
+      });
+      const result = await response.json() as { job?: Record<string, unknown> };
+      if (!result.job) throw new Error("伺服器未返回 execution job");
+      setFirstFrameJob(result.job);
+    } catch (err) { setError(err instanceof Error ? err.message : "提交影片生成任務失敗"); }
+    finally { setFirstFrameBusy(false); }
+  };
+
+  const refreshFirstFrameVideoJob = async () => {
+    const jobId = firstFrameJob?.job_id;
+    if (typeof jobId !== "string" || !jobId) return;
+    setFirstFrameBusy(true); setError("");
+    try {
+      const response = await request(`/api/v1/execution/jobs/${encodeURIComponent(jobId)}`);
+      setFirstFrameJob(await response.json() as Record<string, unknown>);
+    } catch (err) { setError(err instanceof Error ? err.message : "讀取影片生成狀態失敗"); }
     finally { setFirstFrameBusy(false); }
   };
 
@@ -1173,6 +1217,16 @@ function App() {
                   <button className="primary-button" onClick={() => void authorizeFirstFrameVideo()} disabled={firstFrameBusy}>驗證並簽發 LTX 影片授權</button>
                 </div>
               </>}
+              {firstFrameAuthorization && <div className="first-frame-execution">
+                <div><strong>伺服器授權已簽發</strong><small>收據只由服務端產生；提交時原樣回傳綁定的 execution plan 與 receipt。</small></div>
+                <button className="primary-button" onClick={() => void submitFirstFrameVideoJob()} disabled={firstFrameBusy || !!firstFrameJob}>
+                  {firstFrameBusy ? "處理中…" : firstFrameJob ? "任務已提交" : "提交 LTX 影片生成任務"}
+                </button>
+                {firstFrameJob && <>
+                  <div className="first-frame-meta"><span>JOB <strong>{String(firstFrameJob.job_id ?? "—")}</strong></span><span>STATUS <strong>{String(firstFrameJob.status ?? "—")}</strong></span></div>
+                  <button className="small-button" onClick={() => void refreshFirstFrameVideoJob()} disabled={firstFrameBusy}>刷新任務狀態</button>
+                </>}
+              </div>}
               {firstFrameAuthorization && <pre className="first-frame-result">{JSON.stringify(firstFrameAuthorization, null, 2)}</pre>}
             </> : <div className="empty-shots">首幀合成由後端工作流建立；在此貼入 review ID，可查看實際合成圖、來源證據並執行人工批准。批准後可綁定可信 Director revision 簽發影片執行授權。</div>}
           </section>
