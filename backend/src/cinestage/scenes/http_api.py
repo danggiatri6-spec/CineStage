@@ -81,7 +81,7 @@ def create_scene(payload: CreateSceneRequest, request: Request,
 def get_scene(scene_id: str, request: Request,
               principal: ExecutionPrincipal = Depends(require_execution_principal)):
     _scope(principal, "scenes:read")
-    repository, _ = _services(request)
+    repository = _repository(request)
     package, revision = _get(repository, principal, scene_id)
     return {"revision": revision, "package": package.model_dump(mode="json")}
 
@@ -146,7 +146,7 @@ def review_scene_reference(scene_id: str, version_id: str, asset_id: str,
         payload: ReviewSceneReferenceRequest, request: Request,
         principal: ExecutionPrincipal = Depends(require_execution_principal)):
     _scope(principal, "scenes:review")
-    repository, _ = _services(request)
+    repository = _repository(request)
     package, revision = _get(repository, principal, scene_id)
     if revision != payload.expected_revision:
         raise HTTPException(status_code=409, detail=f"scene revision conflict: expected {payload.expected_revision}, found {revision}")
@@ -179,7 +179,7 @@ def review_scene_reference(scene_id: str, version_id: str, asset_id: str,
 def scene_preflight(scene_id: str, shot_id: str, request: Request,
         principal: ExecutionPrincipal = Depends(require_execution_principal)):
     _scope(principal, "scenes:read")
-    repository, _ = _services(request)
+    repository = _repository(request)
     package, revision = _get(repository, principal, scene_id)
     return {"scene_revision": revision, "status": package.scene.reference_status,
             "approved": package.scene.reference_status == "approved",
