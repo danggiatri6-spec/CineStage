@@ -98,3 +98,14 @@ provider = LtxVideoProvider(
 ```
 
 Do not guess or wildcard the CDN host. Configure the exact host(s) observed in the LTX account's result delivery contract. The local store is suitable for desktop/single-node deployments; cloud deployments should provide an object-store implementation with the same durable, idempotent contract. The `asset://video/<sha256>` scheme is a stable storage identifier; a production API media-serving route and authorization layer must resolve it before clients can stream or download the bytes. This implementation does not yet mutate Asset Bible reference metadata or the native CelStudio asset index: generated outputs remain execution artifacts until a user explicitly promotes a selected take into the project library.
+
+
+## Authenticated generated-video retrieval
+
+The Director app can install the same `LocalGeneratedVideoStore` instance used by `LtxOutputPersister` with `configure_generated_video_store(app, store)`. A completed execution job exposes its durable video at:
+
+```http
+GET /api/v1/execution/jobs/{job_id}/video
+```
+
+The route first loads the job through `ExecutionService.get_job(..., principal=...)`, so the existing tenant/project execution authorization is applied before resolving the content-addressed URI. It only serves succeeded jobs with a strictly validated `asset://video/<64-char-sha256>` identifier, verifies the stored bytes through the store's SHA-256 check, and responds as private, non-cacheable MP4 with `nosniff`. It does not expose a public digest-only URL. The route currently returns a complete MP4 response rather than HTTP byte-range streaming; range support is a later playback optimization.
