@@ -36,7 +36,7 @@ def test_seed_jsonl_records_validate_against_canonical_schema():
     schema = json.loads((ROOT / "schemas/cinematic-template.schema.json").read_text())
     records = load_jsonl_records((ROOT / "data/template-catalog.seed.jsonl").read_text())
     validated = validate_template_records(records, schema)
-    assert len(validated) == 17
+    assert len(validated) == 20
 
 
 def test_shot_preset_catalog_contains_ten_extracted_presets():
@@ -125,7 +125,7 @@ def test_storyboard_asset_and_review_templates_are_discoverable():
 def test_template_repository_loads_all_catalog_layers():
     repository = TemplateRepository.from_directory(ROOT)
     assert repository.summary() == {
-        "structured_templates": 17,
+        "structured_templates": 20,
         "shot_presets": 10,
         "imported_workflows": 5,
         "workflow_execution_tested": 0,
@@ -172,3 +172,14 @@ def test_character_and_scene_templates_preserve_creator_approved_asset_roles():
     assert {item["name"] for item in scene["inputs"]} >= {
         "scene_id", "master_scene_reference", "palette_and_lighting_contract"
     }
+
+
+def test_cinestudio_layout_background_and_clip_handoff_methods_are_searchable():
+    repository = TemplateRepository.from_directory(ROOT)
+    layout = repository.search(category="ai.workflow", tags=("layout", "look-reference"))
+    background = repository.search(category="ai.workflow", tags=("backplate", "camera"))
+    handoff = repository.search(category="ai.workflow", tags=("clip-segmentation", "overlap"))
+    assert layout[0]["template_id"] == "ai.workflow.layout_look_reference_split"
+    assert background[0]["template_id"] == "ai.workflow.background_backplate_camera_contract"
+    assert handoff[0]["template_id"] == "ai.workflow.overlap_clip_motion_handoff"
+    assert "not the exact 121/25 values" in handoff[0]["evidence"]["model_analysis"]["summary"]
