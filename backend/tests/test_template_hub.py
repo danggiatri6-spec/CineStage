@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from cinestage.execution.structured_prompt_compiler import CameraPlan, StructuredShotIntent
+from cinestage.execution.structured_prompt_compiler import CameraPlan, SoundPlan, StructuredShotIntent
 from cinestage.execution.template_hub import (
     TemplateHubError,
     apply_shot_preset,
@@ -238,7 +238,7 @@ def test_recommend_for_shot_uses_only_explicit_structured_intent_fields():
             "action": "turns toward the doorway",
         },),
         camera=CameraPlan(framing="medium close-up", movement="slow push in"),
-        sound=__import__("cinestage.execution.structured_prompt_compiler", fromlist=["SoundPlan"]).SoundPlan(
+        sound=SoundPlan(
             effects=("footsteps",)
         ),
         locked_visual_facts=("red coat remains unchanged",),
