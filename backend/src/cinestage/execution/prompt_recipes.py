@@ -64,6 +64,9 @@ class PromptContext(BaseModel):
     continuity: str | None = None
     reference_visual_description: str | None = None
     negative_prompt: str | None = None
+    project_style_directive: str | None = None
+    style_bible_id: str | None = None
+    style_bible_version: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def validate_minimum_intent(self):
@@ -84,6 +87,8 @@ class CompiledPrompt(BaseModel):
     prompt: str
     negative_prompt: str | None = None
     negative_prompt_mode: NegativePromptMode
+    style_bible_id: str | None = None
+    style_bible_version: int | None = None
     source_urls: tuple[str, ...]
     evidence_status: str
     omitted_sections: tuple[str, ...]
@@ -163,6 +168,7 @@ class PromptRecipeRegistry:
             provider_id=provider_id, model_id=model_id, task=context.task,
             input_mode=context.input_mode, prompt=prompt,
             negative_prompt=negative_prompt, negative_prompt_mode=recipe.negative_prompt_mode,
+            style_bible_id=context.style_bible_id, style_bible_version=context.style_bible_version,
             source_urls=recipe.source_urls, evidence_status=recipe.evidence_status,
             omitted_sections=tuple(dict.fromkeys(omitted)),
         )
