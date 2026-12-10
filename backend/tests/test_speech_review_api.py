@@ -204,3 +204,13 @@ def test_dialogue_http_registry_rejects_client_edits_to_existing_line_id(tmp_pat
         json={"line": changed.model_dump(mode="json")},
     )
     assert conflict.status_code == 409
+
+
+def test_speech_take_cannot_be_registered_without_authoritative_dialogue_line(tmp_path):
+    client, auth, _ = configured_client(tmp_path)
+    auth.scopes = frozenset({"speech:write", "dialogue:read"})
+    response = client.post(
+        "/api/v1/celstudio/series/project-1/speech-takes",
+        json={"take": make_take().model_dump(mode="json")},
+    )
+    assert response.status_code == 404
