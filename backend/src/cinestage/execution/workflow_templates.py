@@ -1,22 +1,29 @@
-"""Safe import boundary for external ComfyUI workflow JSON.
+"""Safe import boundary and metadata extraction for external ComfyUI workflows.
 
-Imported graphs are parsed as data only. This module never imports custom nodes,
-downloads model files, evaluates expressions, or executes workflow code.
+Graphs remain inert JSON. This module extracts reviewable dependency and prompt
+metadata; it never imports custom nodes, downloads models, evaluates expressions,
+or executes a workflow.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+DependencyType = Literal["custom_node", "checkpoint", "lora", "vae", "controlnet", "clip", "unet", "other"]
+PromptPolarity = Literal["positive", "negative", "unknown"]
+
+
 class WorkflowDependency(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-    dependency_type: Literal["custom_node", "checkpoint", "lora", "vae", "controlnet", "other"]
+    dependency_type: DependencyType
     name: str = Field(min_length=1)
     required: bool = True
+    node_ids: tuple[str, ...] = ()
     notes: str | None = None
 
 
@@ -26,6 +33,16 @@ class WorkflowPort(BaseModel):
     data_type: str = "unknown"
     required: bool = False
     description: str | None = None
+
+
+class WorkflowPromptField(BaseModel):
+    """Text found on a prompt-encoding node; polarity is conservative."""
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    node_id: str = Field(min_length=1)
+    node_class: str = Field(min_length=1)
+    input_name: str = Field(min_length=1)
+    polarity: PromptPolarity = "unknown"
+    text: str = Field(min_length=1)
 
 
 class WorkflowTemplate(BaseModel):
@@ -42,6 +59,7 @@ class WorkflowTemplate(BaseModel):
     inputs: tuple[WorkflowPort, ...] = ()
     outputs: tuple[WorkflowPort, ...] = ()
     dependencies: tuple[WorkflowDependency, ...] = ()
+    prompt_fields: tuple[WorkflowPromptField, ...] = ()
     parameter_schema: dict[str, Any] = Field(default_factory=dict)
     source_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     node_classes: tuple[str, ...] = ()
@@ -66,6 +84,122 @@ class WorkflowImportError(ValueError):
     """External workflow data is malformed or outside safe import limits."""
 
 
+_MODEL_KEY_TYPES = {
+    "ckpt_name": "checkpoint",
+    "checkpoint": "checkpoint",
+    "lora_name": "lora",
+    "vae_name": "vae",
+    "control_net_name": "controlnet",
+    "controlnet_name": "controlnet",
+    "clip_name": "clip",
+    "unet_name": "unet",
+}
+
+
+def _node_records(document: dict[str, Any], source_format: str) -> list[tuple[str, dict[str, Any], str]]:
+    records: list[tuple[str, dict[str, Any], str]] = []
+    if source_format == "comfyui_api":
+        if "nodes" in document and isinstance(document["nodes"], list):
+            raise WorkflowImportError("UI-format nodes list requires source_format='comfyui_ui'")
+        for node_id, node in document.items():
+            if not isinstance(node, dict):
+                raise WorkflowImportError(f"node {node_id!r} must be an object")
+            class_name = node.get("class_type")
+            if not isinstance(class_name, str) or not class_name.strip():
+                raise WorkflowImportError(f"node {node_id!r} has no valid class_type")
+            if not isinstance(node.get("inputs", {}), dict):
+                raise WorkflowImportError(f"node {node_id!r} inputs must be an object")
+            records.append((str(node_id), node, class_name))
+        return records
+
+    raw_nodes = document.get("nodes")
+    if not isinstance(raw_nodes, list):
+        raise WorkflowImportError("ComfyUI UI workflow must contain a nodes list")
+    for index, node in enumerate(raw_nodes):
+        if not isinstance(node, dict):
+            raise WorkflowImportError(f"nodes[{index}] must be an object")
+        class_name = node.get("type")
+        if not isinstance(class_name, str) or not class_name.strip():
+            raise WorkflowImportError(f"nodes[{index}] has no valid type")
+        records.append((str(node.get("id", index)), node, class_name))
+    return records
+
+
+def _dependency_type(class_name: str, input_name: str) -> str | None:
+    key = input_name.casefold()
+    if key in _MODEL_KEY_TYPES:
+        return _MODEL_KEY_TYPES[key]
+    cls = class_name.casefold()
+    if "loraloader" in cls:
+        return "lora"
+    if "checkpointloader" in cls:
+        return "checkpoint"
+    if "vaeloader" in cls:
+        return "vae"
+    if "controlnetloader" in cls:
+        return "controlnet"
+    if "cliploader" in cls:
+        return "clip"
+    if "unetloader" in cls:
+        return "unet"
+    return None
+
+
+def _extract_dependencies(records: list[tuple[str, dict[str, Any], str]],
+                          unresolved: tuple[str, ...]) -> tuple[WorkflowDependency, ...]:
+    grouped: dict[tuple[str, str], set[str]] = {}
+    for node_id, node, class_name in records:
+        inputs = node.get("inputs", {})
+        if isinstance(inputs, dict):
+            for key, value in inputs.items():
+                kind = _dependency_type(class_name, str(key))
+                if kind and isinstance(value, str) and value.strip():
+                    grouped.setdefault((kind, value.strip()), set()).add(node_id)
+    result = [
+        WorkflowDependency(dependency_type=kind, name=name, node_ids=tuple(sorted(node_ids)),
+                           notes="Extracted from a named workflow input; verify file availability locally.")
+        for (kind, name), node_ids in sorted(grouped.items())
+    ]
+    for class_name in unresolved:
+        result.append(WorkflowDependency(
+            dependency_type="custom_node", name=class_name,
+            notes="Node class is not in the supplied known-node catalogue; review before execution.",
+        ))
+    return tuple(result)
+
+
+def _extract_prompt_fields(records: list[tuple[str, dict[str, Any], str]]) -> tuple[WorkflowPromptField, ...]:
+    fields: list[WorkflowPromptField] = []
+    for node_id, node, class_name in records:
+        cls = class_name.casefold()
+        if not any(token in cls for token in ("cliptextencode", "textencode", "promptencode")):
+            continue
+        meta = node.get("_meta") or {}
+        title = str(meta.get("title", node.get("title", ""))).casefold() if isinstance(meta, dict) else ""
+        inputs = node.get("inputs", {})
+        candidates: list[tuple[str, str]] = []
+        if isinstance(inputs, dict):
+            for key, value in inputs.items():
+                if isinstance(value, str) and value.strip() and key.casefold() in {"text", "prompt", "positive", "negative"}:
+                    candidates.append((str(key), value.strip()))
+        # UI exports may store widget text positionally. Preserve it as unknown
+        # rather than guessing which widget corresponds to the text field.
+        if not candidates and isinstance(node.get("widgets_values"), list):
+            for index, value in enumerate(node["widgets_values"]):
+                if isinstance(value, str) and value.strip() and len(value.strip()) >= 8:
+                    candidates.append((f"widgets_values[{index}]", value.strip()))
+        for input_name, value in candidates:
+            cue = f"{title} {input_name}".casefold()
+            polarity: PromptPolarity = "negative" if re.search(r"negative|uncond", cue) else (
+                "positive" if re.search(r"positive|cond", cue) else "unknown"
+            )
+            fields.append(WorkflowPromptField(
+                node_id=node_id, node_class=class_name, input_name=input_name,
+                polarity=polarity, text=value,
+            ))
+    return tuple(fields)
+
+
 def import_comfyui_workflow(
     raw_json: str,
     *,
@@ -77,7 +211,7 @@ def import_comfyui_workflow(
     max_bytes: int = 20_000_000,
     max_nodes: int = 5_000,
 ) -> WorkflowTemplate:
-    """Parse a ComfyUI graph as inert JSON and report unresolved custom nodes."""
+    """Parse a ComfyUI graph as inert JSON and extract reviewable metadata."""
     if not isinstance(raw_json, str) or not raw_json.strip():
         raise WorkflowImportError("workflow JSON must be a non-empty string")
     encoded = raw_json.encode("utf-8")
@@ -90,48 +224,13 @@ def import_comfyui_workflow(
     if not isinstance(document, dict):
         raise WorkflowImportError("workflow root must be a JSON object")
 
-    # ComfyUI API exports use node-id -> {class_type, inputs}; UI exports use
-    # nodes: [{type, ...}]. Preserve the original graph without executing it.
-    if source_format == "comfyui_api":
-        raw_nodes = document
-        if "nodes" in document and isinstance(document["nodes"], list):
-            raise WorkflowImportError("UI-format nodes list requires source_format='comfyui_ui'")
-        node_records = []
-        for node_id, node in raw_nodes.items():
-            if not isinstance(node, dict):
-                raise WorkflowImportError(f"node {node_id!r} must be an object")
-            class_name = node.get("class_type")
-            if not isinstance(class_name, str) or not class_name.strip():
-                raise WorkflowImportError(f"node {node_id!r} has no valid class_type")
-            if not isinstance(node.get("inputs", {}), dict):
-                raise WorkflowImportError(f"node {node_id!r} inputs must be an object")
-            node_records.append(class_name)
-    else:
-        raw_nodes = document.get("nodes")
-        if not isinstance(raw_nodes, list):
-            raise WorkflowImportError("ComfyUI UI workflow must contain a nodes list")
-        node_records = []
-        for index, node in enumerate(raw_nodes):
-            if not isinstance(node, dict):
-                raise WorkflowImportError(f"nodes[{index}] must be an object")
-            class_name = node.get("type")
-            if not isinstance(class_name, str) or not class_name.strip():
-                raise WorkflowImportError(f"nodes[{index}] has no valid type")
-            node_records.append(class_name)
-
-    if len(node_records) > max_nodes:
+    records = _node_records(document, source_format)
+    if len(records) > max_nodes:
         raise WorkflowImportError("workflow exceeds the configured node-count limit")
-    classes = tuple(sorted(set(node_records)))
-    unresolved = tuple(name for name in classes if name not in known_node_classes)
-    dependencies = tuple(
-        WorkflowDependency(
-            dependency_type="custom_node",
-            name=class_name,
-            required=True,
-            notes="Node class not present in the local known-node catalogue; review before execution.",
-        )
-        for class_name in unresolved
-    )
+    classes = tuple(sorted({class_name for _, _, class_name in records}))
+    unresolved = tuple(class_name for class_name in classes if class_name not in known_node_classes)
+    dependencies = _extract_dependencies(records, unresolved)
+    prompt_fields = _extract_prompt_fields(records)
     return WorkflowTemplate(
         workflow_id=workflow_id,
         version=version,
@@ -139,6 +238,7 @@ def import_comfyui_workflow(
         name=name,
         graph=document,
         dependencies=dependencies,
+        prompt_fields=prompt_fields,
         source_sha256=hashlib.sha256(encoded).hexdigest(),
         node_classes=classes,
         unresolved_node_classes=unresolved,
