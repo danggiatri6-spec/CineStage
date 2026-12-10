@@ -49,3 +49,18 @@ def test_scene_master_reference_upload_and_human_approval(tmp_path):
     assert version.status_code == 201, version.text
     assert version.json()["version"]["state"] == {"time_of_day": "night", "weather": "rain"}
     assert version.json()["version"]["approval"] == "draft"
+
+    second_version_id = version.json()["version"]["scene_version_id"]
+    second_upload = client.post(
+        f"/api/v1/scenes/scene-new/versions/{second_version_id}/references?role=master_establishing",
+        content=b"\x89PNG\r\n\x1a\n" + b"second-version-image",
+        headers={"content-type":"image/png"},
+    )
+    assert second_upload.status_code == 201, second_upload.text
+    second_reference = second_upload.json()["reference"]
+    rejected = client.post(
+        f"/api/v1/scenes/scene-new/versions/{second_version_id}/references/{second_reference['asset_id']}/review",
+        json={"expected_revision": 5, "approved": False},
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["package"]["scene"]["active_version_id"] == "scene-new-v1"
