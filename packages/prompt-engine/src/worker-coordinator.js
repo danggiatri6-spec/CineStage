@@ -3,6 +3,16 @@ import { PromptEngineError } from "./errors.js";
 
 const TARGETS = new Set(["image", "video", "native_animation"]);
 const clone = value => structuredClone(value);
+const stable = value => {
+  if (Array.isArray(value)) return value.map(stable);
+  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])]));
+  return value;
+};
+const sameTask = (a, b) => JSON.stringify(stable({
+  task_id: a.task_id, target: a.target, payload: a.payload, max_attempts: a.max_attempts
+})) === JSON.stringify(stable({
+  task_id: b.task_id, target: b.target, payload: b.payload, max_attempts: b.max_attempts
+}));
 const fail = (code, message, details = {}) => { throw new PromptEngineError(code, message, details); };
 
 export class WorkerCoordinator {
@@ -56,7 +66,11 @@ export class WorkerCoordinator {
 export class InMemoryWorkerLeaseStore {
   #tasks = new Map();
   enqueue(task) {
-    if (this.#tasks.has(task.task_id)) fail("TASK_ALREADY_EXISTS", "Task ID already exists.", { task_id: task.task_id });
+    const existing = this.#tasks.get(task.task_id);
+    if (existing) {
+      if (!sameTask(existing, task)) fail("TASK_ID_CONFLICT", "Task ID was reused with a different immutable payload.", { task_id: task.task_id });
+      return clone(existing);
+    }
     this.#tasks.set(task.task_id, clone(task)); return clone(task);
   }
   claimNext({ worker_id, capabilities, now, lease_expires_at, lease_token }) {
