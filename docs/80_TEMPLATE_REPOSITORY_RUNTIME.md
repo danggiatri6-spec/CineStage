@@ -21,6 +21,7 @@ The original source files remain under `template-sources/`; the facade indexes m
 - `search_shot_presets(query=None, tags=())` and `search_workflows(query=None, task=None)`: specialized catalog search.
 - `search_all(query=None)`: unified search over all three catalogs; every result carries a `record_type`.
 - `recommend_templates(category, required_tags, available_inputs, limit)`: deterministic ranking for explicit shot requirements, with missing required inputs surfaced before human review.
+- `recommend_for_shot(intent, available_inputs, limit)`: derives retrieval tags only from explicit fields in a validated `StructuredShotIntent`, then calls the same deterministic recommender.
 - `summary()`: counts structured templates, shot presets, imported workflows and workflows marked runtime-tested.
 
 Example:
@@ -109,3 +110,6 @@ CineStudio's documented 121-frame clips and 25-frame overlaps at 24fps are retai
 - It never executes a workflow or applies a template to a shot.
 
 The caller must obtain the requirements from creator instructions, screenplay/shot metadata or reviewed AI interpretation. It must not fabricate available inputs or silently mark missing references as satisfied.
+
+
+The shot-intent adapter does not infer that an asset exists. It can identify that a shot has a scene description, subject, action beat, camera instruction, dialogue or reference IDs; the caller still supplies the separately verified `available_inputs` set. Every candidate returns missing required input names and requires review before application.
