@@ -18,7 +18,7 @@ const fail = (code, message, details = {}) => { throw new PromptEngineError(code
 export class WorkerCoordinator {
   #store; #clock; #leaseMs; #workerTtlMs; #workers = new Map();
   constructor({ store, clock = () => Date.now(), leaseMs = 60_000, workerTtlMs = 30_000 } = {}) {
-    for (const method of ["enqueue", "claimNext", "heartbeatLease", "finish", "reapExpired", "get"]) {
+    for (const method of ["enqueue", "claimNext", "heartbeatLease", "finish", "reapExpired", "get", "cancelTask"]) {
       if (typeof store?.[method] !== "function") fail("INVALID_WORKER_STORE", "Worker store must implement " + method + "().");
     }
     if (!Number.isFinite(leaseMs) || leaseMs < 1 || !Number.isFinite(workerTtlMs) || workerTtlMs < 1) fail("INVALID_WORKER_TIMING", "Lease and worker TTL must be positive finite milliseconds.");
@@ -56,6 +56,7 @@ export class WorkerCoordinator {
   }
   reapExpired() { return this.#store.reapExpired({ now: this.#clock() }); }
   getTask(taskId) { return this.#store.get(taskId); }
+  cancelTask(taskId) { return this.#store.cancelTask(taskId, this.#clock()); }
   #requireLiveWorker(workerId) {
     const w = this.#workers.get(workerId);
     if (!w) fail("WORKER_NOT_REGISTERED", "Worker must register before performing work.", { worker_id: workerId });
@@ -101,6 +102,14 @@ export class InMemoryWorkerLeaseStore {
     return { requeued, exhausted };
   }
   get(taskId) { const task = this.#tasks.get(taskId); return task ? clone(task) : null; }
+  cancelTask(taskId, now) {
+    const task = this.#tasks.get(taskId);
+    if (!task) fail("TASK_NOT_FOUND", "Worker task does not exist.", { task_id: taskId });
+    if (task.state === "cancelled") return clone(task);
+    if (!["queued", "leased"].includes(task.state)) fail("TASK_NOT_CANCELLABLE", "Only queued or leased tasks can be cancelled.", { task_id: taskId, state: task.state });
+    task.state = "cancelled"; task.cancelled_at = now; delete task.lease;
+    return clone(task);
+  }
   #requireLease(taskId, workerId, token, now) {
     const task = this.#tasks.get(taskId);
     if (!task) fail("TASK_NOT_FOUND", "Worker task does not exist.", { task_id: taskId });
@@ -130,5 +139,11 @@ export class WorkerQueueTransport {
       payload: { generation_job_id: job_id, attempt_count, idempotency_key, target, model_profile, model_version, payload: clone(payload), asset_version_pins: clone(asset_version_pins) }
     });
     return { providerJobId: "worker:" + task.task_id };
+  }
+  async cancel({ providerJobId } = {}) {
+    if (typeof providerJobId !== "string" || !providerJobId.startsWith("worker:")) {
+      fail("INVALID_PROVIDER_JOB_ID", "WorkerQueueTransport requires a worker provider job ID.");
+    }
+    return this.#coordinator.cancelTask(providerJobId.slice("worker:".length));
   }
 }
