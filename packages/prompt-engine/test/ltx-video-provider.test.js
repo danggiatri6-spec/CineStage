@@ -284,3 +284,23 @@ test("LTX staged polling rejects a provider job not bound to the supplied task",
   });
   assert.equal(requests, 0);
 });
+
+
+test("LTX staged polling rejects a changed shot payload even when the task ID is reused", async () => {
+  let requests = 0;
+  const provider = new LtxVideoProvider({
+    apiKey: "test-key",
+    outputStore: { putFromUrl: async () => ({ uri: "unused" }) },
+    fetchImpl: async (_url, init) => {
+      requests += 1;
+      return init.method === "POST" ? response({ id: "bound-job" }, 202) : response({ status: "processing" });
+    }
+  });
+  await provider.submit({ task: task() });
+  const changed = task();
+  changed.payload.payload.performance.action = "Walks away from the window";
+  await assert.rejects(provider.poll({ task: changed, providerJobId: "bound-job" }), {
+    code: "LTX_PROVIDER_JOB_NOT_BOUND"
+  });
+  assert.equal(requests, 1);
+});
