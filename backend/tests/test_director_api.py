@@ -76,3 +76,37 @@ def test_configure_celstudio_series_rejects_non_series_directory(tmp_path):
     app = create_app()
     with pytest.raises(ValueError, match="Not a CelStudio Series directory"):
         configure_celstudio_series(app, {"demo": tmp_path}, adapter=object())
+
+
+
+def test_configure_generation_provider_registers_exact_model_in_app_registry():
+    from cinestage.director.api import create_app, configure_generation_provider
+    from cinestage.director.compiler_models import ProviderCapabilities
+    from cinestage.execution.providers import MockGenerationProvider
+
+    app = create_app()
+    provider = MockGenerationProvider(provider_id="comfyui", model_id="ltx-2.5")
+    capabilities = ProviderCapabilities(
+        provider_id="comfyui", model_id="ltx-2.5", capability_version="workflow-v1",
+        supported_modes=("video",), supported_fields=("scene_reference", "camera_movement"),
+        max_duration_seconds=10, min_duration_seconds=1,
+        supported_fps=(24,), supported_aspect_ratios=("16:9",), max_reference_images=1,
+    )
+    configure_generation_provider(app, provider, capabilities)
+    registry = app.state.generation_provider_registry
+    assert registry.provider_for("comfyui", "ltx-2.5") is provider
+    assert registry.capabilities_for("comfyui", "ltx-2.5") == capabilities
+
+
+def test_configure_generation_provider_rejects_mismatched_capability_identity():
+    from cinestage.director.api import create_app, configure_generation_provider
+    from cinestage.director.compiler_models import ProviderCapabilities
+    from cinestage.execution.providers import MockGenerationProvider
+
+    app = create_app()
+    provider = MockGenerationProvider(provider_id="comfyui", model_id="ltx-2.5")
+    capabilities = ProviderCapabilities(
+        provider_id="comfyui", model_id="wan-2.2", capability_version="v1",
+    )
+    with pytest.raises(ValueError, match="does not match"):
+        configure_generation_provider(app, provider, capabilities)
