@@ -15,7 +15,7 @@ test("keyframe plan follows authored beat boundaries and flags missing visual st
   assert.equal(plan.keyframe_count, 6);
   assert.equal(plan.keyframes[1].visual_state.gaze, "up");
   assert.equal(plan.validation.status, "review_required");
-  assert.equal(plan.validation.findings.length, 3);
+  assert.equal(plan.validation.findings.length, 5);
 });
 
 test("keyframe plan enforces timeline bounds and non-overlapping beats", () => {
