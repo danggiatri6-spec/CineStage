@@ -67,7 +67,7 @@ The current adapter uses explicit configured duration and output settings. It do
     mediaResolver: async reference => localAssetStore.read(reference.uri)
   });
   ```
-- It currently polls within one worker call. For very long jobs, a production deployment should split submit and poll into durable workflow steps so a worker lease is not held for the entire generation.
+- The provider now exposes separate `submit()`, `poll()`, and `persistResult()` methods so a workflow coordinator can schedule each phase independently. The existing `GenerationWorkerRuntime` compatibility path still calls `generate()`, which composes those methods and polls within one worker call; worker-lease release between stages is not yet wired into the queue runtime.
 - The provider's resolver is an application boundary: it must authorize asset access and return bytes from the local/project asset store. Do not accept arbitrary filesystem paths from untrusted job payloads.
 - Worker lease loss or local queue cancellation now passes an `AbortSignal` into the provider and stops local polling/delays. The LTX API's documented generation flow exposes submit/status/download; no remote cancel operation is documented here, so aborting locally does **not** cancel the upstream generation or guarantee billing stops. The worker result is fenced and cannot be committed after cancellation. Persisted provider job IDs now allow the same worker task to resume polling after a restart; the worker lease is still occupied while polling.
 - `FileSystemOutputStore` is a desktop/single-machine option. Cloud deployments should inject an object-storage adapter and return a durable cloud URI.
@@ -94,3 +94,16 @@ const provider = new LtxVideoProvider({
 - Cloud workers must inject a shared transactional implementation with a unique key constraint and atomic insert-if-absent semantics. Do not share a JSON file between cloud workers.
 - This protects recovery after the provider job ID has been persisted. If the process crashes after the remote submit response but before local persistence, the stable LTX idempotency key is the secondary protection; verify provider-side idempotency retention against the deployed API contract.
 - The adapter still polls within a Worker execution. Splitting submission and polling into separate durable queue stages is a later optimization; current recovery prevents duplicate submission but does not yet release the worker lease during generation.
+
+
+## Staged provider lifecycle (new)
+
+The adapter exposes three independently callable operations:
+
+1. `submit({ task, idempotencyKey, signal })` submits the generation request, persists the upstream job ID in `jobStore`, and returns `{ provider_job_id, task_key, status: "submitted" }`. If the same immutable task is resumed, it reuses the persisted upstream ID and does not submit again.
+2. `poll({ task, providerJobId, signal })` performs exactly one status query. It returns `pending`, `processing`, or `completed`; terminal provider failures throw a typed error. It does not sleep, retry, or download media.
+3. `persistResult({ task, providerJobId, result, signal })` transfers the completed temporary URL into the configured durable output store and returns the CineStage media descriptor.
+
+A future durable workflow coordinator should enqueue a poll-due record after `submit()`, release the submit worker immediately, and schedule the next poll with backoff when the result remains pending. A result-persistence task should be enqueued only after completion. The current worker runtime has not yet been changed to perform this orchestration; its `generate()` compatibility method still holds a lease while polling.
+
+The staged methods are useful now for integration tests and for a forthcoming provider-job scheduler, but they are not by themselves a durable scheduler. The existing `jobStore` persists provider identity only; it does not yet persist poll due-times, poll attempts, result-download state, or cross-worker leases. Cloud deployment still requires a transactional provider-job queue/store with atomic claim and recovery semantics.
