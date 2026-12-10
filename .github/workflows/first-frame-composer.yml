@@ -43,6 +43,7 @@ on:
       - 'backend/tests/test_ltx_provider.py'
       - '.github/workflows/first-frame-composer.yml'
       - 'docs/66_MULTI_REFERENCE_FIRST_FRAME.md'
+      - 'docs/68_FIRST_FRAME_REVIEW_API.md'
 jobs:
   first-frame-tests:
     runs-on: ubuntu-latest
