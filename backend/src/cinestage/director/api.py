@@ -81,6 +81,9 @@ def configure_asset_services(
     from cinestage.assets.signed_media import SignedAssetMediaResolver
     if (provider_media_public_base_url is None) != (provider_media_signing_secret is None):
         raise ValueError("provider media public URL and signing secret must be configured together")
+    scene_media_store = getattr(app.state, "scene_media_store", None)
+    if scene_media_store is not None and scene_media_store is not media_store:
+        raise ValueError("scene references and Asset Bible references must share the same media store")
     app.state.asset_bible_repository = repository
     if celstudio_manifest_repository is not None:
         app.state.celstudio_asset_manifest_repository = celstudio_manifest_repository
