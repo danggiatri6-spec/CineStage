@@ -14,7 +14,7 @@ def sample_bible(*, approved=True, locked=True, reference_approved=True, kind=As
         version_id="scene-v1", version_number=1, approved=approved, locked=locked,
         reference_images=(
             AssetReferenceImage(
-                reference_id=digest, asset_version_id="scene-v1", role=ReferenceRole.ENVIRONMENT,
+                reference_id="scene-front", asset_version_id="scene-v1", role=ReferenceRole.ENVIRONMENT,
                 content_sha256=digest, approved=reference_approved,
             ),
         ),
@@ -29,7 +29,7 @@ def sample_bible(*, approved=True, locked=True, reference_approved=True, kind=As
 def sample_binding(kind=AssetKind.ENVIRONMENT):
     return TemplateAssetInput(
         input_name="scene_reference", entity_id="scene-kitchen",
-        reference_id="a" * 64, expected_kind=kind,
+        reference_id="scene-front", expected_kind=kind,
     )
 
 
@@ -37,7 +37,7 @@ def test_template_asset_binding_uses_only_approved_content_addressed_active_asse
     result = bind_template_inputs(
         sample_bible(), required_input_names=("scene_reference",),
         asset_bindings=(sample_binding(),),
-        media_uri_by_reference_id={"a" * 64: "https://media.example/signed/ref"},
+        media_uri_by_reference_id={"scene-front": "https://media.example/signed/ref"},
     )
     assert result.ready is True
     assert result.available_inputs == ("scene_reference",)
@@ -97,12 +97,12 @@ def test_template_asset_binding_requires_explicit_creator_decision_for_non_asset
 
 def test_template_asset_binding_rejects_duplicate_asset_use_and_undeclared_inputs():
     binding = sample_binding()
-    with pytest.raises(ValueError, match="more than one template input"):
+    with pytest.raises(ValueError, match="does not permit multiple asset references"):
         bind_template_inputs(
             sample_bible(), required_input_names=("scene_reference", "master_scene_reference"),
             asset_bindings=(binding, TemplateAssetInput(
                 input_name="master_scene_reference", entity_id="scene-kitchen",
-                reference_id="a" * 64, expected_kind=AssetKind.ENVIRONMENT,
+                reference_id="scene-front", expected_kind=AssetKind.ENVIRONMENT,
             )),
             media_uri_by_reference_id={"a" * 64: "https://media.example/ref"},
         )
@@ -111,6 +111,45 @@ def test_template_asset_binding_rejects_duplicate_asset_use_and_undeclared_input
             sample_bible(), required_input_names=("scene_reference",),
             asset_bindings=(TemplateAssetInput(
                 input_name="not_declared", entity_id="scene-kitchen",
-                reference_id="a" * 64, expected_kind=AssetKind.ENVIRONMENT,
+                reference_id="scene-front", expected_kind=AssetKind.ENVIRONMENT,
             ),), media_uri_by_reference_id={},
         )
+
+
+
+def test_template_asset_binding_supports_multi_view_image_sets_and_opaque_reference_ids():
+    digest = "b" * 64
+    version = AssetVersion(
+        version_id="scene-v1", version_number=1, approved=True, locked=True,
+        reference_images=(
+            AssetReferenceImage(
+                reference_id="scene-front", asset_version_id="scene-v1",
+                role=ReferenceRole.ENVIRONMENT, content_sha256="a" * 64, approved=True,
+            ),
+            AssetReferenceImage(
+                reference_id="scene-side", asset_version_id="scene-v1",
+                role=ReferenceRole.DETAIL, content_sha256=digest, approved=True,
+            ),
+        ),
+    )
+    asset = AssetRecord(
+        asset_id="asset-scene-1", entity_id="scene-kitchen", kind=AssetKind.ENVIRONMENT,
+        canonical_name="Kitchen", versions=(version,), active_version_id="scene-v1",
+    )
+    bible = AssetBible(project_id="project-1", bible_id="bible-1", assets=(asset,))
+    result = bind_template_inputs(
+        bible, required_input_names=("scene_viewpoints",),
+        asset_bindings=(
+            TemplateAssetInput("scene_viewpoints", "scene-kitchen", "scene-front", AssetKind.ENVIRONMENT, allow_multiple=True),
+            TemplateAssetInput("scene_viewpoints", "scene-kitchen", "scene-side", AssetKind.ENVIRONMENT, allow_multiple=True),
+        ),
+        media_uri_by_reference_id={
+            "scene-front": "https://media.example/front",
+            "scene-side": "https://media.example/side",
+        },
+    )
+    assert result.ready is True
+    assert result.available_inputs == ("scene_viewpoints",)
+    assert len(result.bound_assets) == 2
+    assert {item.reference_id for item in result.bound_assets} == {"scene-front", "scene-side"}
+    assert {item.content_sha256 for item in result.bound_assets} == {"a" * 64, "b" * 64}
