@@ -18,6 +18,8 @@ from cinestage.celstudio.manifest_repository import CelStudioAssetManifestReposi
 from cinestage.execution.providers import ProviderRegistry, GenerationProvider
 from cinestage.execution.comfyui_provider import ComfyUIProvider
 from cinestage.execution.ltx_provider import LtxVideoProvider
+from cinestage.execution.ltx_output import LocalGeneratedVideoStore
+from cinestage.execution.generated_video_api import router as generated_video_router
 
 
 class CompileDirectorRequest(BaseModel):
@@ -104,6 +106,14 @@ def configure_asset_services(
 
 
 
+
+def configure_generated_video_store(app: FastAPI, store: LocalGeneratedVideoStore) -> None:
+    """Install the durable generated-video store used by the scoped retrieval API."""
+    if not isinstance(store, LocalGeneratedVideoStore):
+        raise TypeError("store must be a LocalGeneratedVideoStore")
+    app.state.generated_video_store = store
+
+
 def configure_generation_provider(
     app: FastAPI, provider: GenerationProvider, capabilities: ProviderCapabilities,
 ) -> None:
@@ -157,6 +167,7 @@ def create_app() -> FastAPI:
     app.state.celstudio_asset_manifest_repository = None
     app.state.asset_media_service = None
     app.state.provider_media_resolver = None
+    app.state.generated_video_store = None
     app.state.execution_authenticator = None
     app.state.generation_provider_registry = ProviderRegistry()
 
@@ -178,6 +189,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     app.include_router(execution_router)
+    app.include_router(generated_video_router)
     app.include_router(celstudio_router)
     app.include_router(celstudio_series_router)
     app.include_router(assets_router)
