@@ -111,7 +111,8 @@ export class ProviderJobCoordinator {
   }
 
   failPhase({ jobId, workerId, leaseToken, error, retryable = false, retryDelayMs = 0 } = {}) {
-    if (retryable && (!Number.isFinite(retryDelayMs) || retryDelayMs < 0)) fail("PROVIDER_RETRY_DELAY_INVALID", "retryDelayMs must be non-negative.");\n    return this.#withLease(jobId, workerId, leaseToken, ["poll_leased", "persist_leased"], job => ({
+    if (retryable && (!Number.isFinite(retryDelayMs) || retryDelayMs < 0)) fail("PROVIDER_RETRY_DELAY_INVALID", "retryDelayMs must be non-negative.");
+    return this.#withLease(jobId, workerId, leaseToken, ["poll_leased", "persist_leased"], job => ({
       ...job,
       state: retryable ? (job.phase === "poll" ? "poll_queued" : "persist_queued") : "failed",
       next_run_at: this.#clock() + retryDelayMs,
