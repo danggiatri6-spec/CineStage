@@ -5,6 +5,7 @@ import hashlib
 import json
 import secrets
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,7 @@ class FirstFrameApprovalStore:
         if self.database_path == ":memory:":
             raise ValueError("use a file-backed database for durable approval records")
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS first_frame_approvals (
                     review_id TEXT PRIMARY KEY,
