@@ -104,3 +104,31 @@ def test_same_name_does_not_make_two_scenes_the_same_entity():
     first = SceneEntity(scene_id="scene-a", canonical_name="The Cafe")
     second = SceneEntity(scene_id="scene-b", canonical_name="The Cafe")
     assert first.scene_id != second.scene_id
+
+
+def test_required_viewpoint_must_be_selected_and_approved():
+    package = approved_package()
+    result = preflight_scene_binding(
+        package,
+        binding(
+            selected_reference_asset_ids=("asset-kitchen-angle",),
+            required_viewpoint="kitchen looking toward entrance",
+        ),
+    )
+    assert result.ready
+    blocked = preflight_scene_binding(
+        package,
+        binding(selected_reference_asset_ids=("asset-master",),
+                required_viewpoint="kitchen looking toward entrance"),
+    )
+    assert not blocked.ready
+    assert any("required scene viewpoint" in item for item in blocked.blockers)
+
+
+def test_scene_state_binding_must_match_version_state():
+    package = approved_package()
+    version = package.versions[0].model_copy(update={"state_id": "state-night"})
+    package = package.model_copy(update={"versions": (version,)})
+    result = preflight_scene_binding(package, binding(scene_state_id="state-day"))
+    assert not result.ready
+    assert any("scene state does not match" in item for item in result.blockers)
