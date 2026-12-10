@@ -516,11 +516,29 @@ class TemplateRepository:
             item.name: item.expected_asset_kind
             for item in contracts if item.media and item.expected_asset_kind is not None
         }
+        contract_by_name = {item.name: item for item in contracts}
+        binding_counts: dict[str, int] = {}
         for asset_binding in asset_bindings:
+            contract = contract_by_name.get(asset_binding.input_name)
+            if contract is None or not contract.media:
+                raise TemplateHubError(
+                    f"asset binding {asset_binding.input_name!r} is not a declared media input"
+                )
+            binding_counts[asset_binding.input_name] = binding_counts.get(asset_binding.input_name, 0) + 1
+            if asset_binding.allow_multiple != contract.allow_multiple:
+                raise TemplateHubError(
+                    f"asset binding multiplicity for {asset_binding.input_name!r} "
+                    f"must match template kind {contract.kind!r}"
+                )
             expected = expected_kinds.get(asset_binding.input_name)
             if expected is not None and asset_binding.expected_kind != expected:
                 raise TemplateHubError(
                     f"asset binding for {asset_binding.input_name!r} must use asset kind {expected.value!r}"
+                )
+        for input_name, count in binding_counts.items():
+            if count > 1 and not contract_by_name[input_name].allow_multiple:
+                raise TemplateHubError(
+                    f"template input {input_name!r} does not permit multiple references"
                 )
         binding = bind_template_inputs(
             bible,
