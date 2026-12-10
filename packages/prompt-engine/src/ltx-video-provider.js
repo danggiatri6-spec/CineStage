@@ -169,10 +169,9 @@ export class LtxVideoProvider {
           break;
         } catch (error) {
           if (error?.retryable !== true || pollAttempt >= this.#pollRetryAttempts || Date.now() >= deadline) throw error;
-          const delay = Math.min(this.#pollRetryBaseMs * (2 ** pollAttempt), Math.max(1, deadline - Date.now()));
+          const retryDelayMs = Math.min(this.#pollRetryBaseMs * (2 ** pollAttempt), Math.max(1, deadline - Date.now()));
           pollAttempt += 1;
-          await globalThis.setTimeout(() => {}, 0);
-          await delay(Math.min(this.#pollRetryBaseMs * (2 ** (pollAttempt - 1)), Math.max(1, deadline - Date.now())), signal);
+          await delay(retryDelayMs, signal);
         }
       }
       if (status.status === "completed") break;
