@@ -236,6 +236,17 @@ export class LtxVideoProvider {
       fail("LTX_VIDEO_URL_MISSING", "Completed LTX job did not return a secure video_url.");
     }
     const payload = task.payload.payload;
+    const taskKey = "ltx:" + createHash("sha256").update(String(task.task_id)).digest("hex");
+    const persisted = await this.#jobStore.get(taskKey);
+    const taskFingerprint = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+    const imageReference = findApprovedImageReference(payload);
+    const expectedEndpoint = imageReference ? "image-to-video" : "text-to-video";
+    if (!persisted || persisted.provider_job_id !== providerJobId ||
+        persisted.task_fingerprint !== taskFingerprint || persisted.endpoint !== expectedEndpoint) {
+      fail("LTX_PROVIDER_JOB_NOT_BOUND", "Result persistence requires the provider job bound to this immutable CineStage task.", {
+        task_id: task.task_id, provider_job_id: providerJobId
+      });
+    }
     const stored = await this.#outputStore.putFromUrl({
       url: videoUrl,
       filename: task.task_id + ".mp4",
