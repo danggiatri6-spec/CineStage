@@ -123,3 +123,12 @@ Production import gate: the Episode lip-sync commit endpoint now requires the Sp
 
 
 Multi-line shots: lip-sync commits are scoped to the DialogueLine frame interval. Replacing keys for one line removes only that actor's mouth keys inside the line's half-open interval; mouth keys belonging to other dialogue lines in the same shot are preserved. Neutral start boundaries from a preceding line can be safely replaced, while an already-authored next-line key at the exclusive end boundary is preserved. Each line receives neutral boundary keys where no adjacent line owns that boundary, preventing mouth poses from leaking into silence.
+
+
+## Server-authoritative speech review
+
+A local SQLite review ledger now stores SpeechTakes under authenticated tenant/project scope. Registration always rewrites any client-provided review status to `needs_review`; the submitted `approved` value is never trusted. A separate reviewer endpoint requires the `speech:review` scope, records the authenticated reviewer user ID, decision, note and optimistic revision, and permits only a single transition out of `needs_review`.
+
+The native lip-sync import endpoint no longer trusts the request body's review flag. It loads the take from this ledger, requires the stored status to be approved, and verifies that the submitted content hash matches the registered immutable take. New scopes are `speech:write` for registration, `speech:review` for review, and `speech:read` for importing an approved take. The ledger must be installed with `configure_speech_review_store`; without it, registration/import fail closed with service unavailable.
+
+The ledger is local/single-host SQLite, matching the current desktop MVP. Cloud deployment must use a shared transactional implementation with the same tenant/project isolation, compare-and-swap review transition, immutable content binding and reviewer audit fields. The dialogue line itself is still supplied by the caller and checked against the native shot/actor; a server-authoritative screenplay/dialogue-line registry is a subsequent hardening step.
