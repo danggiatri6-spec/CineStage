@@ -1,11 +1,7 @@
-"""Bind template inputs to approved, versioned Asset Bible references.
-
-Fail-closed adapter: available input names are produced only after resolving
-approved active-version references with SHA-256 and provider media URI. Textual
-inputs require an explicit creator decision.
-"""
+"""Bind template inputs to approved, versioned Asset Bible references."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Mapping
 from urllib.parse import urlparse
@@ -53,9 +49,9 @@ def bind_template_inputs(
 ) -> TemplateInputBindingResult:
     """Resolve inputs from approved active assets or explicit creator decisions.
 
-    expected_kind is explicit to prevent guessing whether a reference is a
-    character, scene, wardrobe or prop. Media URIs must come from the configured
-    ProviderMediaResolver; only HTTPS URLs are accepted.
+    expected_kind prevents guessing whether a reference is a character, scene,
+    wardrobe or prop. Multi-view image-set inputs can set allow_multiple=True.
+    Media URIs must be supplied by the configured ProviderMediaResolver.
     """
     if not isinstance(bible, AssetBible):
         raise TypeError("bible must be an AssetBible")
@@ -106,12 +102,18 @@ def bind_template_inputs(
             if asset is None:
                 raise ValueError(f"asset entity {binding.entity_id!r} does not exist in Asset Bible")
             if asset.kind != binding.expected_kind:
-                raise ValueError(f"asset {binding.entity_id!r} has kind {asset.kind.value}, not {binding.expected_kind.value}")
+                raise ValueError(
+                    f"asset {binding.entity_id!r} has kind {asset.kind.value}, "
+                    f"not {binding.expected_kind.value}"
+                )
             version = asset.active_version
             if version is None or not version.approved:
                 raise ValueError(f"asset {binding.entity_id!r} has no approved active version")
             if asset.locks.continuity and not version.locked:
-                raise ValueError(f"asset {binding.entity_id!r} is continuity-locked but active version is not locked")
+                raise ValueError(
+                    f"asset {binding.entity_id!r} is continuity-locked "
+                    "but active version is not locked"
+                )
             matches = [
                 ref for ref in version.reference_images
                 if ref.reference_id == binding.reference_id
@@ -119,34 +121,49 @@ def bind_template_inputs(
                 and ref.approved
             ]
             if len(matches) != 1:
-                raise ValueError(f"reference {binding.reference_id!r} is not approved on active version {version.version_id!r}")
+                raise ValueError(
+                    f"reference {binding.reference_id!r} is not approved "
+                    f"on active version {version.version_id!r}"
+                )
             reference = matches[0]
-        # reference_id is an opaque stable identifier; the digest is a separate
-        # integrity field and must not be assumed to equal that identifier.
-        import re
-        if not isinstance(reference.content_sha256, str) or re.fullmatch(r"[a-f0-9]{64}", reference.content_sha256) is None:
-            raise ValueError(f"reference {reference.reference_id!r} has no valid content SHA-256")
-        uri = media_uri_by_reference_id.get(reference.reference_id)
-        if not isinstance(uri, str) or not uri.strip():
-            raise ValueError(f"reference {reference.reference_id!r} has no resolved provider media URI")
-        parsed = urlparse(uri)
-        if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
-            raise ValueError("provider media URIs must be HTTPS URLs without embedded credentials")
+            if not isinstance(reference.content_sha256, str) or re.fullmatch(
+                r"[a-f0-9]{64}", reference.content_sha256
+            ) is None:
+                raise ValueError(
+                    f"reference {reference.reference_id!r} has no valid content SHA-256"
+                )
+            uri = media_uri_by_reference_id.get(reference.reference_id)
+            if not isinstance(uri, str) or not uri.strip():
+                raise ValueError(
+                    f"reference {reference.reference_id!r} has no resolved provider media URI"
+                )
+            parsed = urlparse(uri)
+            if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+                raise ValueError("provider media URIs must be HTTPS URLs without embedded credentials")
             identity = (input_name, asset.entity_id, reference.reference_id)
             if identity in used_bindings:
-                raise ValueError(f"asset reference {reference.reference_id!r} is bound more than once to {input_name!r}")
+                raise ValueError(
+                    f"asset reference {reference.reference_id!r} is bound more than once "
+                    f"to {input_name!r}"
+                )
             used_bindings.add(identity)
             resolved.append(BoundTemplateAsset(
-                input_name=input_name, asset_id=asset.asset_id, entity_id=asset.entity_id,
-                asset_version_id=version.version_id, reference_id=reference.reference_id,
-                content_sha256=reference.content_sha256, provider_uri=uri,
+                input_name=input_name,
+                asset_id=asset.asset_id,
+                entity_id=asset.entity_id,
+                asset_version_id=version.version_id,
+                reference_id=reference.reference_id,
+                content_sha256=reference.content_sha256,
+                provider_uri=uri,
                 asset_kind=asset.kind.value,
             ))
         available.append(input_name)
 
     return TemplateInputBindingResult(
-        ready=not missing, available_inputs=tuple(available),
-        missing_inputs=tuple(missing), bound_assets=tuple(resolved),
+        ready=not missing,
+        available_inputs=tuple(available),
+        missing_inputs=tuple(missing),
+        bound_assets=tuple(resolved),
         creator_decisions=tuple(sorted(
             (name, value.strip()) for name, value in decisions.items()
             if isinstance(value, str) and value.strip()
