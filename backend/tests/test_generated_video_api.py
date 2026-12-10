@@ -35,7 +35,7 @@ def _client(tmp_path, *, output=None, status=JobStatus.SUCCEEDED, error=None):
     app = create_app()
     app.state.execution_authenticator = _Authenticator()
     store = LocalGeneratedVideoStore(tmp_path / "generated")
-    data = b"\\x00\\x00\\x00\\x18ftypisom\\x00\\x00\\x02\\x00"
+    data = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00"
     stored = store.put_video(data, provider_id="ltx", provider_job_id="job-1")
     app.state.execution_service = _ExecutionService(
         job=SimpleNamespace(status=status, output=output or {
