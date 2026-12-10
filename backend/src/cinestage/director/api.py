@@ -19,7 +19,7 @@ from cinestage.execution.providers import ProviderRegistry, GenerationProvider
 from cinestage.execution.comfyui_provider import ComfyUIProvider
 from cinestage.execution.ltx_provider import LtxVideoProvider
 from cinestage.execution.ltx_output import LocalGeneratedVideoStore
-from cinestage.execution.generated_video_api import router as generated_video_router
+from cinestage.execution.generated_video_api import GeneratedVideoReader, router as generated_video_router
 
 
 class CompileDirectorRequest(BaseModel):
@@ -107,10 +107,10 @@ def configure_asset_services(
 
 
 
-def configure_generated_video_store(app: FastAPI, store: LocalGeneratedVideoStore) -> None:
-    """Install the durable generated-video store used by the scoped retrieval API."""
-    if not isinstance(store, LocalGeneratedVideoStore):
-        raise TypeError("store must be a LocalGeneratedVideoStore")
+def configure_generated_video_store(app: FastAPI, store: GeneratedVideoReader) -> None:
+    """Install a local or cloud durable video reader for scoped retrieval."""
+    if not callable(getattr(store, "read_video", None)):
+        raise TypeError("store must implement read_video(content_sha256)")
     app.state.generated_video_store = store
 
 
