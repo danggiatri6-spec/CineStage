@@ -1,0 +1,28 @@
+name: First Frame Composer
+on:
+  push:
+    branches: [work/multi-reference-first-frame]
+    paths:
+      - 'backend/src/cinestage/execution/first_frame_composer.py'
+      - 'backend/tests/test_first_frame_composer.py'
+      - '.github/workflows/first-frame-composer.yml'
+      - 'docs/66_MULTI_REFERENCE_FIRST_FRAME.md'
+  pull_request:
+    paths:
+      - 'backend/src/cinestage/execution/first_frame_composer.py'
+      - 'backend/tests/test_first_frame_composer.py'
+      - '.github/workflows/first-frame-composer.yml'
+      - 'docs/66_MULTI_REFERENCE_FIRST_FRAME.md'
+jobs:
+  first-frame-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -e '.[dev]'
+      - run: pytest -q tests/test_first_frame_composer.py
