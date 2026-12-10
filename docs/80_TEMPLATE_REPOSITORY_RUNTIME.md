@@ -52,7 +52,7 @@ print(repository.summary())
 
 ## Current baseline
 
-- 17 structured canonical method templates.
+- 20 structured canonical method templates.
 - 10 film shot presets.
 - 5 imported official ComfyUI workflow graphs.
 - 0 workflow graphs runtime-tested.
@@ -69,7 +69,7 @@ print(repository.summary())
 
 ## Test coverage added
 
-The template hub tests validate all 17 JSONL records, search newly extracted production methods, load all three catalog layers, verify unified cross-catalog search, and confirm imported ComfyUI workflows remain explicitly unexecuted.
+The template hub tests validate all 20 JSONL records, search newly extracted production methods, load all three catalog layers, verify unified cross-catalog search, and confirm imported ComfyUI workflows remain explicitly unexecuted.
 
 
 ## Batch 04 — character and scene continuity methods
@@ -81,3 +81,16 @@ Three templates were added from the pinned AI Cinematic Pipeline sources:
 - `film.continuity.generation_state_ledger`: character/scene versions, reference hashes, previous take end-frame handoff and optional provider seed metadata.
 
 Important correction: seed reuse is recorded only as provenance when a provider exposes it. It is not treated as a cross-provider identity or scene consistency guarantee. Stable approved references and explicit handoffs are primary.
+
+
+## Batch 05 — CineStudio layout-to-video workflow methods
+
+Pinned source: `MachineLearningAmateur/cinestudio@4837bc96c66228f03c5cc3427d655b8071f7b9eb`, preserved at `template-sources/cinestudio/docs__TEMPLATE_GUIDE.md`.
+
+Three additional methods:
+
+- `ai.workflow.layout_look_reference_split`: distinct typed roles for spatial layout, look image, character identity sheet and scene background.
+- `ai.workflow.background_backplate_camera_contract`: preflight still backplate vs 360 panorama against static/moving camera.
+- `ai.workflow.overlap_clip_motion_handoff`: overlap-aware clip segmentation, motion-safe join windows and held end states.
+
+CineStudio's documented 121-frame clips and 25-frame overlaps at 24fps are retained as source-specific evidence only. The reusable template explicitly requires provider capability negotiation; those exact values are not universal model settings. CineStudio is a Blender/LTX pipeline and these templates are not declared CelStudio-native compatible.
