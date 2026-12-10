@@ -40,10 +40,19 @@ class ComfyUIFirstFrameRenderer:
             raise ValueError("first-frame workflow lacks required logical inputs: " + ", ".join(sorted(missing)))
         if not required_ports.issubset(workflow.input_bindings):
             raise ValueError("first-frame workflow is missing server-declared node bindings")
+        reference_ports = {
+            name for name in workflow.input_bindings if name.startswith("reference_")
+        }
+        try:
+            reference_indexes = sorted(int(name.removeprefix("reference_")) for name in reference_ports)
+        except ValueError as exc:
+            raise ValueError("reference input ports must use reference_<zero-based-index> names") from exc
+        if reference_indexes != list(range(len(reference_indexes))) or len(reference_indexes) < 2:
+            raise ValueError("first-frame workflow must map contiguous reference_0..reference_N ports")
         self.workflow = workflow
         self.execute_and_persist = execute_and_persist
         self.resolve_reference = resolve_reference
-        self.max_references = max_references
+        self.max_references = min(max_references, len(reference_indexes))
         self.renderer_id = "comfyui"
         self.renderer_version = "1"
         self.workflow_version = f"{workflow.workflow_id}:{workflow.version}"
