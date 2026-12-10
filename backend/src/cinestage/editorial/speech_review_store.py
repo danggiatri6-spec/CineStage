@@ -133,7 +133,7 @@ class SQLiteSpeechReviewStore:
         record = self.get(take_id, tenant_id=tenant_id, project_id=project_id)
         if record["status"] != "approved":
             raise SpeechReviewConflict("speech take has not been approved by an authorized reviewer")
-        take = SpeechTake.model_validate_json(record["take_json"])
+        take = record["take"]
         return take.model_copy(update={"review_status": TakeReviewStatus.APPROVED})
 
     @staticmethod
