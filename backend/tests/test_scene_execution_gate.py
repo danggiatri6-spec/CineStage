@@ -37,7 +37,7 @@ def test_execution_preflight_resolves_project_scene_and_snapshots_it(tmp_path):
     )
     snapshots = service._verify_scene_bindings(
         {"scene_bindings": [binding.model_dump(mode="json")],
-         "shot_control_manifests": [{"shot_id": "shot-1"}]},
+         "shot_control_manifests": [{"project_id": "p1", "episode_id": "e1", "shot_id": "shot-1", "duration_seconds": 3, "prompt": "A person enters the cafe."}]},
         tenant_id="t1", project_id="p1",
     )
     assert len(snapshots) == 1
@@ -87,6 +87,6 @@ def test_scene_binding_must_match_shot_control_manifest(tmp_path):
     with pytest.raises(ExecutionRejectedError, match="does not match"):
         service._verify_scene_bindings(
             {"scene_bindings": [binding.model_dump(mode="json")],
-             "shot_control_manifests": [{"shot_id": "shot-1"}]},
+             "shot_control_manifests": [{"project_id": "p1", "episode_id": "e1", "shot_id": "shot-1", "duration_seconds": 3, "prompt": "A person enters the cafe."}]},
             tenant_id="t1", project_id="p1",
         )
