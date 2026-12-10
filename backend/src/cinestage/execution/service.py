@@ -422,7 +422,8 @@ class ExecutionService:
         package = selected["prompt_package"]
         self._require_media_resolver(package)
         self._verify_authoritative_asset_snapshot(package, principal)
-        self._verify_scene_bindings(package, tenant_id=principal.tenant_id, project_id=principal.project_id)
+        scene_context = self._verify_scene_bindings(package, tenant_id=principal.tenant_id, project_id=principal.project_id)
+        scene_context_sha256 = self._canonical_hash(list(scene_context)) if scene_context else None
         self._verify_provider_capabilities(package, route)
         provider_id, model_id = package.get("provider_id"), package.get("model_id")
         provider = self._provider_for(provider_id, model_id)
@@ -438,8 +439,10 @@ class ExecutionService:
             revision_sha256=revision.content_sha256, plan_sha256=plan_hash,
             route=route, provider_id=provider_id, model_id=model_id,
             estimated_cost=estimated_cost, expires_at=expires_at,
-            tenant_id=principal.tenant_id, project_id=principal.project_id)
+            tenant_id=principal.tenant_id, project_id=principal.project_id,
+            scene_context_sha256=scene_context_sha256)
         return {"receipt": receipt, "expires_at": expires_at.isoformat(),
+            "scene_context_sha256": scene_context_sha256,
                 "plan_sha256": plan_hash, "estimated_cost": estimated_cost,
                 "route": route, "provider_id": provider_id, "model_id": model_id}
 
@@ -462,6 +465,7 @@ class ExecutionService:
         scene_context = self._verify_scene_bindings(
             package, tenant_id=principal.tenant_id, project_id=principal.project_id
         )
+        scene_context_sha256 = self._canonical_hash(list(scene_context)) if scene_context else None
         self._verify_provider_capabilities(package, route)
         provider_id, model_id = package.get("provider_id"), package.get("model_id")
         provider = self._provider_for(provider_id, model_id)
@@ -483,7 +487,7 @@ class ExecutionService:
             idempotency_key=idempotency_key, route=route, provider_id=provider_id,
             model_id=model_id, input_snapshot=snapshot, max_attempts=max_attempts,
             estimated_cost=package.get("estimated_cost"), tenant_id=principal.tenant_id,
-            project_id=principal.project_id)
+            project_id=principal.project_id, scene_context_sha256=scene_context_sha256)
 
     def cancel_job(self, job_id: str, *, principal: ExecutionPrincipal) -> ExecutionJob:
         self._require_scope(principal, "execution:cancel")
