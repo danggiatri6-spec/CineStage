@@ -8,6 +8,7 @@ tenant/project authorization and durable storage.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -24,6 +25,19 @@ class SceneReviewTask:
     shot_ids: tuple[str, ...]
     asset_snapshot_id: str
     asset_snapshot_sha256: str
+
+    def __post_init__(self) -> None:
+        if not all(isinstance(value, str) and value.strip() for value in (
+            self.task_id, self.tenant_id, self.project_id, self.video_path,
+            self.asset_snapshot_id, self.asset_snapshot_sha256,
+        )):
+            raise ValueError("scene-review task identity and scope fields must be non-empty")
+        if len(self.asset_snapshot_sha256) != 64 or any(
+            char not in "0123456789abcdef" for char in self.asset_snapshot_sha256
+        ):
+            raise ValueError("asset_snapshot_sha256 must be a lowercase SHA-256 digest")
+        if not self.shot_ids or any(not isinstance(item, str) or not item.strip() for item in self.shot_ids):
+            raise ValueError("scene-review task requires non-empty shot IDs")
 
 
 class SceneReviewTaskRepository(Protocol):
@@ -80,8 +94,11 @@ class SceneReviewWorker:
             size = video_path.stat().st_size
             if size < 1 or size > self.limits.max_video_bytes:
                 raise ValueError("scene-review video exceeds configured byte limits")
+            task_output_dir = Path(self.limits.output_directory) / hashlib.sha256(
+                task.task_id.encode("utf-8")
+            ).hexdigest()[:24]
             result: SceneDetectionResult = self.detector(
-                video_path, self.limits.output_directory, max_scenes=self.limits.max_scenes,
+                video_path, task_output_dir, max_scenes=self.limits.max_scenes,
                 samples_per_scene=3,
             )
             image_uri = self.publisher.publish(
