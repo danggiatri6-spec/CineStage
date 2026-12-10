@@ -35,7 +35,7 @@ def test_seed_jsonl_records_validate_against_canonical_schema():
     schema = json.loads((ROOT / "schemas/cinematic-template.schema.json").read_text())
     records = load_jsonl_records((ROOT / "data/template-catalog.seed.jsonl").read_text())
     validated = validate_template_records(records, schema)
-    assert len(validated) == 10
+    assert len(validated) == 14
 
 
 def test_shot_preset_catalog_contains_ten_extracted_presets():
@@ -104,3 +104,15 @@ def test_search_finds_visual_contract_and_video_task_card_methods():
     task_cards = search_templates(records, category="ai.workflow", tags=("task-card",))
     assert [item["template_id"] for item in visual] == ["film.preproduction.visual_contract"]
     assert [item["template_id"] for item in task_cards] == ["film.workflow.video_task_card"]
+
+
+def test_storyboard_asset_and_review_templates_are_discoverable():
+    records = load_jsonl_records((ROOT / "data/template-catalog.seed.jsonl").read_text())
+    storyboard = search_templates(records, category="film.preproduction", query="director storyboard")
+    asset = search_templates(records, category="film.preproduction", query="static visual asset")
+    review = search_templates(records, category="film.shot", query="generated clip review")
+    beat = search_templates(records, category="film.shot", query="one-beat prompt")
+    assert storyboard[0]["template_id"] == "film.preproduction.director_storyboard"
+    assert asset[0]["template_id"] == "film.asset.static_asset_brief"
+    assert review[0]["template_id"] == "film.review.execution_review"
+    assert beat[0]["template_id"] == "film.shot.beat_prompt_structure"
