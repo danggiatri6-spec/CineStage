@@ -23,7 +23,8 @@ def take():
         take_id="take-api", line_id="line-api",
         media_uri="asset://speech/take-api.wav", content_sha256="d" * 64,
         duration_samples=48000, sample_rate=48000, channels=1,
-        voice_profile_revision=1, alignment_status=AlignmentStatus.MANUAL,\n        review_status=TakeReviewStatus.APPROVED,
+        voice_profile_revision=1, alignment_status=AlignmentStatus.MANUAL,
+        review_status=TakeReviewStatus.APPROVED,
         alignment=(
             SpeechAlignment(start_sample=0, end_sample=12000, label="AA",
                             phoneme="a", viseme="AA"),
