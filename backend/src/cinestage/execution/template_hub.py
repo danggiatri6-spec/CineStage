@@ -362,6 +362,77 @@ class TemplateRepository:
             limit=limit,
         )
 
+    def compose_for_shot(
+        self,
+        intent: StructuredShotIntent,
+        *,
+        available_inputs: tuple[str, ...] = (),
+        limit_per_role: int = 10,
+    ) -> dict[str, Any]:
+        """Compose a deterministic, reviewable template stack for one shot.
+
+        The composition is a recommendation plan only. It does not mutate the
+        intent, create assets, execute ComfyUI graphs, or generate media.
+        """
+        candidates = self.recommend_for_shot(
+            intent, available_inputs=available_inputs, limit=limit_per_role
+        )
+        role_tags = {
+            "continuity": {"continuity", "previous-frame", "state-ledger", "shot-handoff"},
+            "scene": {"scene", "location", "lighting-lock", "scene-assets"},
+            "character": {"character", "identity-lock", "reference-sheet"},
+            "performance": {"physical-action", "micro-action", "acting", "expression", "gaze"},
+            "camera": {"camera", "cinematography", "lens"},
+            "sound": {"sound", "dialogue"},
+            "shot_structure": {"beat", "timecode", "task-card"},
+        }
+        roles: dict[str, dict[str, Any] | None] = {}
+        selected_ids: set[str] = set()
+        missing_inputs: set[str] = set()
+        for role, tags in role_tags.items():
+            eligible = [
+                item for item in candidates
+                if tags.intersection(item["matched_tags"])
+            ]
+            choice = next(
+                (item for item in eligible if item["template"]["template_id"] not in selected_ids),
+                None,
+            )
+            if choice is None:
+                roles[role] = None
+                continue
+            template = choice["template"]
+            template_id = template["template_id"]
+            selected_ids.add(template_id)
+            missing_inputs.update(choice["missing_required_inputs"])
+            roles[role] = {
+                "template_id": template_id,
+                "version": template["version"],
+                "title": template["title"],
+                "matched_tags": choice["matched_tags"],
+                "missing_required_inputs": choice["missing_required_inputs"],
+                "selection_status": choice["selection_status"],
+                "source_url": template["provenance"]["source_url"],
+                "source_commit": template["provenance"].get("commit_sha"),
+            }
+        selected = [value for value in roles.values() if value is not None]
+        return {
+            "shot_id": intent.source_shot_id,
+            "schema_version": 1,
+            "status": "needs_inputs" if missing_inputs else ("ready_for_review" if selected else "no_match"),
+            "roles": roles,
+            "selected_template_ids": [item["template_id"] for item in selected],
+            "missing_required_inputs": sorted(missing_inputs),
+            "creator_locks": {
+                "locked_visual_facts": list(intent.locked_visual_facts),
+                "creator_constraints": list(intent.creator_constraints),
+                "forbidden_changes": list(intent.forbidden_changes),
+                "source_reference_ids": list(intent.source_reference_ids),
+            },
+            "execution_performed": False,
+            "review_required": True,
+        }
+
     def summary(self) -> dict[str, int]:
         return {
             "structured_templates": len(self.templates),
