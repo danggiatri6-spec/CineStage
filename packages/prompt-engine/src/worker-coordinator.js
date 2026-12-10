@@ -109,7 +109,7 @@ export class WorkerQueueTransport {
   }
   async submit({ job_id, attempt_count = 1, idempotency_key, target, model_profile, model_version, payload, asset_version_pins }) {
     const task = this.#coordinator.enqueue({
-      taskId: job_id,
+      taskId: job_id + ":attempt:" + attempt_count,
       target,
       maxAttempts: this.#maxAttempts,
       payload: { generation_job_id: job_id, attempt_count, idempotency_key, target, model_profile, model_version, payload: clone(payload), asset_version_pins: clone(asset_version_pins) }
