@@ -80,3 +80,11 @@ test("records provider-confirmed success and rejects changes after terminal stat
   assert.deepEqual(done.output, { mediaId: "media-1" });
   assert.throws(() => engine.recordProviderStatus(job.job_id, { status: "failed" }), { code: "INVALID_STATE_TRANSITION" });
 });
+
+test("different idempotency keys do not collide for identical inputs", () => {
+  const engine = new GenerationOrchestrator();
+  const first = engine.createJob({ compiled: compiled(), target: "image", idempotencyKey: "key-a" });
+  const second = engine.createJob({ compiled: compiled(), target: "image", idempotencyKey: "key-b" });
+  assert.notEqual(first.job_id, second.job_id);
+  assert.equal(engine.listJobs().length, 2);
+});
