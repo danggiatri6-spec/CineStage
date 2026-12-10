@@ -5,8 +5,8 @@ import pytest
 from cinestage.execution.video_keyframes import FFmpegKeyframeExtractor
 
 
-MP4 = b"\\x00\\x00\\x00\\x18ftypisom" + b"\\x00" * 24
-JPEG = b"\\xff\\xd8\\xffframe\\xff\\xd9"
+MP4 = b"\x00\x00\x00\x18ftypisom" + b"\x00" * 24
+JPEG = b"\xff\xd8\xffframe\xff\xd9"
 
 
 def test_ffmpeg_extractor_returns_a_complete_bounded_jpeg(monkeypatch):
@@ -30,7 +30,7 @@ def test_ffmpeg_extractor_returns_a_complete_bounded_jpeg(monkeypatch):
 def test_ffmpeg_extractor_rejects_invalid_or_oversized_inputs():
     extractor = FFmpegKeyframeExtractor(max_input_bytes=8)
     with pytest.raises(ValueError, match="MP4"):
-        extractor.extract_jpeg(b"not a video", timestamp_seconds=0)
+        extractor.extract_jpeg(b"bad", timestamp_seconds=0)
     with pytest.raises(ValueError, match="limit"):
         extractor.extract_jpeg(MP4, timestamp_seconds=0)
 
