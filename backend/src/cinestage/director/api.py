@@ -18,6 +18,7 @@ from cinestage.assets.media import AssetMediaStore
 from cinestage.assets.repository import AssetBibleRepository
 from cinestage.celstudio.manifest_repository import CelStudioAssetManifestRepository
 from cinestage.execution.providers import ProviderRegistry
+from cinestage.editorial.speech_review_store import SQLiteSpeechReviewStore
 
 
 class PlanScreenplayRequest(BaseModel):
@@ -116,6 +117,13 @@ def configure_asset_services(
 
 
 
+def configure_speech_review_store(app: FastAPI, store: SQLiteSpeechReviewStore) -> None:
+    """Install the authoritative take-review ledger before enabling lip-sync imports."""
+    if not isinstance(store, SQLiteSpeechReviewStore):
+        raise TypeError("store must be a SQLiteSpeechReviewStore")
+    app.state.speech_review_store = store
+
+
 def configure_generation_providers(app: FastAPI, registry: ProviderRegistry) -> None:
     """Install the same server-side provider registry used by compilation and execution."""
     if not isinstance(registry, ProviderRegistry):
@@ -136,6 +144,7 @@ def create_app() -> FastAPI:
     app.state.provider_media_resolver = None
     app.state.execution_authenticator = None
     app.state.generation_provider_registry = ProviderRegistry()
+    app.state.speech_review_store = None
 
     @app.get("/health")
     def health() -> dict[str, str]:
