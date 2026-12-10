@@ -107,6 +107,8 @@ class LtxVideoProvider:
                     if isinstance(item, dict) and isinstance(item.get("reference_id"), str)}
         if not references:
             return None
+        if len(references) > 1:
+            raise ProviderConfigurationError("LTX adapter currently accepts exactly one approved first-frame reference")
         # Use the first approved reference only; multi-reference conditioning is not
         # claimed by this API adapter until the vendor contract explicitly supports it.
         media = resolved.get(references[0])
@@ -171,7 +173,7 @@ class LtxVideoProvider:
         descriptor = self.output_persister({
             "provider_id": self.provider_id, "model_id": self.model_id,
             "provider_job_id": upstream_id, "video_url": video_url,
-            "content_type": "video/mp4", "filename": f"{provider_job_id}.mp4",
+            "content_type": "video/mp4", "filename": f"{upstream_id}.mp4",
             "duration_seconds": result.get("duration", self.duration_seconds),
             "resolution": self.resolution, "fps": self.fps,
         })
