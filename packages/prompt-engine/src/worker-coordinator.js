@@ -18,7 +18,7 @@ const fail = (code, message, details = {}) => { throw new PromptEngineError(code
 export class WorkerCoordinator {
   #store; #clock; #leaseMs; #workerTtlMs; #workers = new Map();
   constructor({ store, clock = () => Date.now(), leaseMs = 60_000, workerTtlMs = 30_000 } = {}) {
-    for (const method of ["enqueue", "claimNext", "heartbeatLease", "finish", "reapExpired"]) {
+    for (const method of ["enqueue", "claimNext", "heartbeatLease", "finish", "reapExpired", "get"]) {
       if (typeof store?.[method] !== "function") fail("INVALID_WORKER_STORE", "Worker store must implement " + method + "().");
     }
     if (!Number.isFinite(leaseMs) || leaseMs < 1 || !Number.isFinite(workerTtlMs) || workerTtlMs < 1) fail("INVALID_WORKER_TIMING", "Lease and worker TTL must be positive finite milliseconds.");
@@ -55,6 +55,7 @@ export class WorkerCoordinator {
     return this.#store.finish({ task_id: taskId, worker_id: workerId, lease_token: leaseToken, now: this.#clock(), state: "failed", error: clone(error ?? { code: "WORKER_FAILED", retryable: false }) });
   }
   reapExpired() { return this.#store.reapExpired({ now: this.#clock() }); }
+  getTask(taskId) { return this.#store.get(taskId); }
   #requireLiveWorker(workerId) {
     const w = this.#workers.get(workerId);
     if (!w) fail("WORKER_NOT_REGISTERED", "Worker must register before performing work.", { worker_id: workerId });
