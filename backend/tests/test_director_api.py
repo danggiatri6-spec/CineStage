@@ -173,3 +173,17 @@ def test_configure_ltx_provider_registers_exact_model_and_rejects_wrong_identity
     )
     with pytest.raises(ValueError, match="identify the same model"):
         configure_ltx_provider(create_app(), provider, wrong)
+
+
+def test_director_compile_requires_authenticated_identity():
+    from cinestage.director.api import create_app
+    response = TestClient(create_app()).post("/api/v1/director/compile", json=payload())
+    assert response.status_code == 401
+
+
+def test_production_app_factory_fails_closed_without_oidc(monkeypatch):
+    from cinestage.director.api import create_app_from_env
+    for key in ("CINESTAGE_OIDC_ISSUER", "CINESTAGE_OIDC_AUDIENCE", "CINESTAGE_OIDC_JWKS_URL"):
+        monkeypatch.delenv(key, raising=False)
+    with pytest.raises(RuntimeError, match="required for production startup"):
+        create_app_from_env()
