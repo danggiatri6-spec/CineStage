@@ -110,15 +110,23 @@ class FirstFrameApprovalStore:
             ))
             db.commit()
 
-    def get_pending_review(self, *, tenant_id: str, review_id: str) -> FirstFrameReview | None:
+    def get_review(self, *, tenant_id: str, review_id: str) -> FirstFrameReview | None:
+        """Return the review in its current durable state, including approved reviews."""
         with closing(self._connect()) as db:
             row = db.execute("""
                 SELECT review_json, status FROM first_frame_reviews
                 WHERE tenant_id=? AND review_id=?
             """, (tenant_id, review_id)).fetchone()
-        if row is None or row["status"] != "pending_review":
+        if row is None:
             return None
-        return FirstFrameReview.model_validate_json(row["review_json"])
+        review = FirstFrameReview.model_validate_json(row["review_json"])
+        return review.model_copy(update={"status": row["status"]})
+
+    def get_pending_review(self, *, tenant_id: str, review_id: str) -> FirstFrameReview | None:
+        review = self.get_review(tenant_id=tenant_id, review_id=review_id)
+        if review is None or review.status != "pending_review":
+            return None
+        return review
 
     def approve(self, review: FirstFrameReview, *, tenant_id: str, reviewer_id: str,
                 approved_at: str) -> dict[str, Any]:
