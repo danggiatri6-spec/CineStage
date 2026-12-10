@@ -336,6 +336,9 @@ def test_director_compiler_output_validates_and_renders_in_pinned_runtime(real_c
 
     root = real_celstudio_project
     base = project.load(root)
+    # CelStudio v2 requires integer project FPS; keep the fixture canonical even
+    # if a loader or upstream fixture revision exposes it as a numeric float.
+    base["fps"] = int(base["fps"])
     character_id = next(iter(base.get("characters", {})), None)
     set_id = next(iter(base.get("sets", {})), None)
     assert character_id is not None, "Pinned fixture must contain at least one character"
