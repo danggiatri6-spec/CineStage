@@ -205,7 +205,7 @@ function App() {
     setFirstFrameBusy(true); setError("");
     try {
       const response = await request(`/api/v1/first-frames/reviews/${encodeURIComponent(firstFrameReview.review_id)}/approve`, { method: "POST" });
-      const descriptor = await response.json();
+      await response.json(); // server confirms the approval; the UI reads current state below.
       const refreshed = await request(`/api/v1/first-frames/reviews/${encodeURIComponent(firstFrameReview.review_id)}`);
       setFirstFrameReview(await refreshed.json());
       // Approval is a separate review state, not a video execution receipt.
