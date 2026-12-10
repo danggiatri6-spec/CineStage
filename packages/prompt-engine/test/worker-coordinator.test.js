@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { WorkerCoordinator, InMemoryWorkerLeaseStore } from "../src/worker-coordinator.js";
+import { WorkerCoordinator, InMemoryWorkerLeaseStore, WorkerQueueTransport } from "../src/worker-coordinator.js";
+import { GenerationOrchestrator } from "../src/generation-orchestrator.js";
 function setup() {
   let now = 1000; const store = new InMemoryWorkerLeaseStore();
   const coordinator = new WorkerCoordinator({ store, clock: () => now, leaseMs: 100, workerTtlMs: 250 });
@@ -45,4 +46,27 @@ test("rejects invalid capabilities and duplicate task IDs", () => {
   assert.throws(() => coordinator.registerWorker({ workerId: "bad", capabilities: ["audio"] }), { code: "INVALID_WORKER_CAPABILITIES" });
   coordinator.enqueue({ taskId: "same", target: "image", payload: {} });
   assert.throws(() => coordinator.enqueue({ taskId: "same", target: "image", payload: {} }), { code: "TASK_ALREADY_EXISTS" });
+});
+
+test("GenerationOrchestrator submits jobs into the capability-aware worker queue", async () => {
+  const store = new InMemoryWorkerLeaseStore();
+  const coordinator = new WorkerCoordinator({ store });
+  coordinator.registerWorker({ workerId: "video-worker", capabilities: ["video"] });
+  const engine = new GenerationOrchestrator({ transport: new WorkerQueueTransport({ coordinator }) });
+  const job = engine.createJob({
+    compiled: {
+      payload: { prompt: "A slow dolly-in", duration_seconds: 5 },
+      validation: { status: "passed", findings: [] },
+      provenance: { shot_id: "shot-bridge-1", asset_versions: [{ asset_id: "loc-1", version: 3 }] }
+    },
+    target: "video", modelProfile: "generic-video", idempotencyKey: "bridge-1"
+  });
+  engine.validateJob(job.job_id);
+  const submitted = await engine.submitJob(job.job_id);
+  assert.equal(submitted.state, "submitted");
+  assert.equal(submitted.provider_job_id, "worker:" + job.job_id);
+  const task = coordinator.claimNext("video-worker");
+  assert.equal(task.task_id, job.job_id);
+  assert.equal(task.payload.generation_job_id, job.job_id);
+  assert.deepEqual(task.payload.asset_version_pins, [{ asset_id: "loc-1", version: 3 }]);
 });
