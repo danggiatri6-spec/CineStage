@@ -5,7 +5,7 @@ from cinestage.execution.scene_continuity import (
     SceneEntity, ScenePackage, SceneReferenceAsset, SceneVersion, ShotSceneBinding,
 )
 from cinestage.execution.service import ExecutionRejectedError, ExecutionService
-from cinestage.execution.store import JobStore
+from cinestage.execution.store import JobStore, JobConflictError
 from cinestage.scenes.repository import SQLiteSceneRepository
 
 
@@ -135,3 +135,37 @@ def test_worker_package_contains_signed_master_and_selected_scene_reference(tmp_
     assert resolved["resolved_scene_references"][0]["scene_id"] == "scene-1"
     assert resolved["resolved_scene_references"][0]["references"][0]["uri"].startswith("https://")
     assert resolved["resolved_media"][0]["content_sha256"] == HASH
+
+
+def test_authorization_receipt_binds_exact_scene_context_hash(tmp_path):
+    store = JobStore(tmp_path / "receipts.sqlite3")
+    common = dict(
+        user_id="u1", revision_id="rev-1", revision_sha256="d" * 64,
+        plan_sha256="e" * 64, route="video", provider_id="provider",
+        model_id="model", estimated_cost=None,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        tenant_id="t1", project_id="p1",
+    )
+    wrong_receipt = store.issue_authorization_receipt(
+        **common, scene_context_sha256="a" * 64
+    )
+    job_args = dict(
+        user_id="u1", revision_id="rev-1", revision_sha256="d" * 64,
+        plan_sha256="e" * 64, idempotency_key="wrong-scene-context",
+        route="video", provider_id="provider", model_id="model",
+        input_snapshot={"prompt_package": {}}, tenant_id="t1", project_id="p1",
+    )
+    with pytest.raises(JobConflictError, match="scene context"):
+        store.create_job_with_receipt(
+            receipt=wrong_receipt, **job_args, scene_context_sha256="b" * 64
+        )
+    good_receipt = store.issue_authorization_receipt(
+        **common, scene_context_sha256="a" * 64
+    )
+    job, created = store.create_job_with_receipt(
+        receipt=good_receipt,
+        **{**job_args, "idempotency_key": "matching-scene-context"},
+        scene_context_sha256="a" * 64,
+    )
+    assert created is True
+    assert job.status == JobStatus.QUEUED
