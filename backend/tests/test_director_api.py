@@ -599,3 +599,28 @@ def test_director_revision_listing_is_tenant_project_and_shot_scoped(tmp_path):
     assert revisions[0]["shot_id"] == "shot-a"
     assert revisions[0]["project_id"] == "project-a"
     assert revisions[0]["status"] == "approved"
+
+
+def test_director_revision_approval_endpoint_is_tenant_project_scoped(tmp_path):
+    import json
+    from pathlib import Path
+    from uuid import uuid4
+    from cinestage.director.api import create_app, configure_revision_store
+    from cinestage.director.revisions import RevisionStore
+    from cinestage.execution.principal import ExecutionPrincipal
+
+    intent = json.loads((Path(__file__).parent / "fixtures/director_intent_two_person_handoff.v1.json").read_text())
+    intent.update(revision_id=str(uuid4()), project_id="project-a", status="draft")
+    store = RevisionStore(tmp_path / "revisions.sqlite3")
+    record = store.create_revision(intent, created_by="director", tenant_id="tenant-a")
+
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(user_id="reviewer", tenant_id="tenant-b", project_id="project-a",
+                scopes=frozenset({"director:approve"}))
+    app = create_app()
+    app.state.execution_authenticator = Authenticator()
+    configure_revision_store(app, store)
+    denied = TestClient(app).post(f"/api/v1/director/revisions/{record.revision_id}/approve")
+    assert denied.status_code == 404
+    assert store.get_revision(record.revision_id).status == "draft"
