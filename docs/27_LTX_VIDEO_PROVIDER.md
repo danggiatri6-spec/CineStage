@@ -54,7 +54,20 @@ The current adapter uses explicit configured duration and output settings. It do
 ## Limitations / next work
 
 - This adapter currently supports video only; image and native-animation providers remain separate.
-- It does not upload local files to LTX. Image references must already be reachable by LTX (HTTPS or an LTX-supported URI). Add a dedicated LTX upload adapter before using private/local reference files.
+- `LtxMediaUploader` now implements the documented signed upload flow: request a signed URL from `POST /v1/upload`, PUT the bytes with every returned `required_headers` value, and pass the returned `storage_uri` to generation.
+- For private/local scene references, inject `mediaResolver(reference)` to return `{ body, filename, contentType }` and inject `mediaUploader` (an `LtxMediaUploader` instance). Public HTTPS, data URIs, and existing `ltx://` URIs are passed through without uploading.
+- The upload adapter enforces the 200 MB upload cap, 15 MB image input cap, and documented MIME types. LTX storage inputs remain available for 24 hours; the signed upload URL expires after one hour.
+- Example:
+  
+  ```js
+  const mediaUploader = new LtxMediaUploader({ apiKey: process.env.LTX_API_KEY });
+  const provider = new LtxVideoProvider({
+    apiKey: process.env.LTX_API_KEY,
+    mediaUploader,
+    mediaResolver: async reference => localAssetStore.read(reference.uri)
+  });
+  ```
 - It currently polls within one worker call. For very long jobs, a production deployment should split submit and poll into durable workflow steps so a worker lease is not held for the entire generation.
+- The provider's resolver is an application boundary: it must authorize asset access and return bytes from the local/project asset store. Do not accept arbitrary filesystem paths from untrusted job payloads.
 - Cancellation of an in-flight LTX provider job is not implemented; cancelling the CineStage queue task fences local result writes but may not stop remote billing/work.
 - API credentials, output storage, provider job recovery, and account quota management are deployment responsibilities.
