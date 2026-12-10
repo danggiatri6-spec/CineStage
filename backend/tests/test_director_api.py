@@ -462,6 +462,7 @@ def test_approved_first_frame_video_authorization_rejects_revision_shot_mismatch
             return {"shot_id": "shot-1"}
     class Revision:
         status = "approved"
+        tenant_id = "t"
         content = {"project_id": "p", "shot_id": "shot-other"}
     class RevisionStore:
         def get_revision(self, revision_id):
