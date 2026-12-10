@@ -2,7 +2,7 @@ import pytest
 
 from cinestage.execution.comfyui_provider import ComfyUIProvider
 from cinestage.execution.providers import ProviderConfigurationError, ProviderStatus
-from cinestage.execution.workflow_templates import import_comfyui_workflow
+from cinestage.execution.workflow_templates import WorkflowPort, import_comfyui_workflow
 
 
 class FakeComfyClient:
@@ -28,6 +28,11 @@ def make_provider(*, client=None, persist=None, unresolved=False):
     template = import_comfyui_workflow(
         __import__("json").dumps(graph), workflow_id="ltx-i2v", name="LTX I2V",
         known_node_classes=frozenset({"LoadImage", "SaveVideo"}) if unresolved else classes,
+        inputs=(
+            WorkflowPort(name="reference_image", data_type="image", required=True),
+            WorkflowPort(name="positive_prompt", data_type="text", required=True),
+        ),
+        input_bindings={"reference_image": "1.image", "positive_prompt": "2.prompt"},
     )
     return ComfyUIProvider(
         model_id="ltx-2.5", workflows={template.workflow_id: template},
@@ -45,8 +50,7 @@ def test_submit_uses_approved_workflow_and_explicit_bindings():
         route="video",
         prompt_package={"comfyui_workflow": {
             "workflow_id": "ltx-i2v", "version": 1,
-            "bindings": {},
-            "node_bindings": {"1.image": "approved-scene-reference", "2.prompt": "A cinematic shot"},
+            "bindings": {"reference_image": "approved-scene-reference", "positive_prompt": "A cinematic shot"},
         }},
         idempotency_key="job-attempt-1",
     )
@@ -112,3 +116,16 @@ def test_cancel_fails_closed_instead_of_interrupting_an_unrelated_job():
     provider = make_provider()
     with pytest.raises(ProviderConfigurationError, match="job-scoped"):
         provider.cancel("p1")
+
+
+
+def test_submit_rejects_required_input_without_server_mapping():
+    provider = make_provider()
+    workflow = next(iter(provider.workflows.values())).model_copy(update={"input_bindings": {}})
+    provider.workflows = {workflow.workflow_id: workflow}
+    with pytest.raises(ProviderConfigurationError, match="no server-declared node mapping"):
+        provider.submit(route="video", prompt_package={"comfyui_workflow": {
+            "workflow_id": "ltx-i2v", "version": 1,
+            "bindings": {"reference_image": "x", "positive_prompt": "y"},
+            "node_bindings": {},
+        }}, idempotency_key="k")
