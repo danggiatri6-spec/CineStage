@@ -169,7 +169,7 @@ def test_configure_ltx_provider_registers_exact_model_and_rejects_wrong_identity
     )
     configure_ltx_provider(app, provider, capabilities)
     assert app.state.generation_provider_registry.provider_for("ltx", "ltx-2-5-fast") is provider
-    assert provider.first_frame_approval_verifier == approval_store.verify_descriptor
+    assert provider.first_frame_approval_verifier == approval_store.verify_approved_reference
 
     wrong = ProviderCapabilities(
         provider_id="other", model_id="ltx-2-5-fast", capability_version="v1",
@@ -344,3 +344,73 @@ def test_first_frame_review_api_enforces_project_and_tenant_isolation(tmp_path):
         "composition_instruction": "x",
     }
     assert client.post("/api/v1/first-frames/reviews", json=payload).status_code == 404
+
+
+def test_approved_first_frame_video_authorization_binds_server_record_to_director_shot(tmp_path):
+    from cinestage.director.api import create_app
+    from cinestage.execution.first_frame_approval_store import FirstFrameApprovalStore
+    from cinestage.execution.first_frame_composer import CompositeArtifact, FirstFrameReview
+    from cinestage.execution.principal import ExecutionPrincipal
+
+    store = FirstFrameApprovalStore(tmp_path / "approvals.sqlite3")
+    review = FirstFrameReview(
+        review_id="review-1", project_id="project-a", episode_id="episode-a", shot_id="shot-a",
+        artifact=CompositeArtifact(uri="https://media.example/frame.png", content_sha256="c" * 64,
+            mime_type="image/png", width=1280, height=720, renderer_id="r",
+            renderer_version="1", workflow_version="1",
+            source_reference_ids=("char", "scene"), source_reference_hashes=("a" * 64, "b" * 64)),
+        source_reference_ids=("char", "scene"), source_reference_hashes=("a" * 64, "b" * 64),
+        composition_instruction="compose", locked_facts=(), forbidden_changes=(),
+    )
+    store.save_pending_review(review, tenant_id="tenant-a", created_at="2026-12-10T00:00:00Z")
+    store.approve(review, tenant_id="tenant-a", reviewer_id="creator", approved_at="2026-12-10T00:01:00Z")
+
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(user_id="u", tenant_id="tenant-a", project_id="project-a",
+                scopes=frozenset({"first_frame:use", "execution:create"}))
+    class Service:
+        def issue_authorization(self, plan, **kwargs):
+            self.plan = plan
+            return {"receipt": "receipt-1", "plan_sha256": "hash-1", "route": "video"}
+
+    app = create_app()
+    app.state.execution_authenticator = Authenticator()
+    app.state.first_frame_approval_store = store
+    app.state.execution_service = Service()
+    app.state.revision_store = object()
+    client = TestClient(app)
+    plan = {"plan": {"shot_id": "shot-a"}, "routes": [{
+        "route": "video", "enabled": True, "prompt_package": {
+            "provider_id": "ltx", "model_id": "ltx-2-5-fast", "positive_prompt": "actor turns"
+        }
+    }]}
+    response = client.post("/api/v1/first-frames/reviews/review-1/video-authorization", json={
+        "execution_plan": plan, "revision_id": "revision-1"
+    })
+    assert response.status_code == 200, response.text
+    data = response.json()
+    bound = data["execution_plan"]["routes"][0]["prompt_package"]["approved_first_frame"]
+    assert bound["review_id"] == "review-1"
+    assert bound["content_sha256"] == "c" * 64
+    assert "approval_token" not in bound
+    assert data["receipt"] == "receipt-1"
+
+
+def test_approved_first_frame_video_authorization_rejects_wrong_shot(tmp_path):
+    from cinestage.director.api import create_app
+    from cinestage.execution.principal import ExecutionPrincipal
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(user_id="u", tenant_id="t", project_id="p",
+                scopes=frozenset({"first_frame:use", "execution:create"}))
+    app = create_app()
+    app.state.execution_authenticator = Authenticator()
+    class Store:
+        def get_approved_reference(self, **kwargs):
+            return {"shot_id": "shot-1"}
+    app.state.first_frame_approval_store = Store()
+    response = TestClient(app).post("/api/v1/first-frames/reviews/r/video-authorization", json={
+        "execution_plan": {"plan": {"shot_id": "shot-2"}, "routes": []}, "revision_id": "rev"
+    })
+    assert response.status_code == 409
