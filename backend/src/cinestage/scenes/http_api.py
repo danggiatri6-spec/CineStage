@@ -203,7 +203,8 @@ def review_scene_reference(scene_id: str, version_id: str, asset_id: str,
         approved_version = version.model_copy(update={"approval": "approved"})
         versions = tuple(approved_version if v.scene_version_id == version_id else v for v in versions)
         scene = scene.model_copy(update={"reference_status": "approved", "active_version_id": version_id})
-    elif not payload.approved and version.master_reference_asset_id == asset_id:
+    elif (not payload.approved and version.master_reference_asset_id == asset_id
+          and scene.active_version_id == version_id):
         scene = scene.model_copy(update={"reference_status": "needs_review", "active_version_id": None})
     updated = package.model_copy(update={"scene": scene, "versions": versions, "reference_assets": refs})
     try:
