@@ -252,13 +252,15 @@ test("LTX staged poll and result persistence are independently callable", async 
   const provider = new LtxVideoProvider({
     apiKey: "test-key",
     outputStore: { putFromUrl: async input => { stored.push(input); return { uri: "s3://cinestage/staged.mp4" }; } },
-    fetchImpl: async () => {
+    fetchImpl: async (_url, init) => {
+      if (init.method === "POST") return response({ id: "staged-job" }, 202);
       polls += 1;
       return polls === 1
         ? response({ status: "processing" })
         : response({ status: "completed", result: { video_url: "https://signed.example/staged.mp4", duration: 8 } });
     }
   });
+  await provider.submit({ task: task() });
   const pending = await provider.poll({ task: task(), providerJobId: "staged-job" });
   assert.equal(pending.status, "processing");
   assert.equal(stored.length, 0);
@@ -303,4 +305,19 @@ test("LTX staged polling rejects a changed shot payload even when the task ID is
     code: "LTX_PROVIDER_JOB_NOT_BOUND"
   });
   assert.equal(requests, 1);
+});
+
+
+test("LTX result persistence rejects an unbound provider job before downloading", async () => {
+  let downloads = 0;
+  const provider = new LtxVideoProvider({
+    apiKey: "test-key",
+    outputStore: { putFromUrl: async () => { downloads += 1; return { uri: "s3://unused" }; } },
+    fetchImpl: async () => response({})
+  });
+  await assert.rejects(provider.persistResult({
+    task: task(), providerJobId: "foreign-job",
+    result: { video_url: "https://signed.example/foreign.mp4" }
+  }), { code: "LTX_PROVIDER_JOB_NOT_BOUND" });
+  assert.equal(downloads, 0);
 });
