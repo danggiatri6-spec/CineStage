@@ -1,7 +1,9 @@
 """HTTP boundary for Director Core, CelStudio, and project assets."""
 from __future__ import annotations
 from pathlib import Path
+from datetime import datetime, timezone
 import os
+import uuid
 from typing import Mapping
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,6 +23,7 @@ from cinestage.execution.providers import ProviderRegistry, GenerationProvider
 from cinestage.execution.comfyui_provider import ComfyUIProvider
 from cinestage.execution.ltx_provider import LtxVideoProvider
 from cinestage.execution.first_frame_approval_store import FirstFrameApprovalStore
+from cinestage.execution.first_frame_composer import FirstFrameRequest
 from cinestage.execution.generated_video_api import GeneratedVideoReader, router as generated_video_router
 from cinestage.execution.principal import ExecutionPrincipal, require_execution_principal
 
@@ -209,6 +212,67 @@ def create_app() -> FastAPI:
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "service": "cinestage-director-core"}
+
+    @app.post("/api/v1/first-frames/reviews")
+    def create_first_frame_review(
+        payload: FirstFrameRequest,
+        principal: ExecutionPrincipal = Depends(require_execution_principal),
+    ):
+        if "first_frame:compose" not in principal.scopes:
+            raise HTTPException(status_code=403, detail="missing required scope: first_frame:compose")
+        if payload.project_id != principal.project_id:
+            raise HTTPException(status_code=404, detail="project not found")
+        composer = app.state.first_frame_composer
+        store = app.state.first_frame_approval_store
+        if composer is None or store is None:
+            raise HTTPException(status_code=503, detail="first-frame composition is not configured")
+        review_id = str(uuid.uuid4())
+        try:
+            review = composer.prepare(payload, review_id=review_id)
+            store.save_pending_review(
+                review, tenant_id=principal.tenant_id,
+                created_at=datetime.now(timezone.utc).isoformat(),
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail="first-frame composition failed") from exc
+        return review.model_dump(mode="json")
+
+    @app.get("/api/v1/first-frames/reviews/{review_id}")
+    def get_first_frame_review(
+        review_id: str,
+        principal: ExecutionPrincipal = Depends(require_execution_principal),
+    ):
+        if "first_frame:compose" not in principal.scopes and "first_frame:approve" not in principal.scopes:
+            raise HTTPException(status_code=403, detail="missing first-frame review scope")
+        store = app.state.first_frame_approval_store
+        if store is None:
+            raise HTTPException(status_code=503, detail="first-frame approval store is not configured")
+        review = store.get_pending_review(tenant_id=principal.tenant_id, review_id=review_id)
+        if review is None or review.project_id != principal.project_id:
+            raise HTTPException(status_code=404, detail="pending first-frame review not found")
+        return review.model_dump(mode="json")
+
+    @app.post("/api/v1/first-frames/reviews/{review_id}/approve")
+    def approve_first_frame_review(
+        review_id: str,
+        principal: ExecutionPrincipal = Depends(require_execution_principal),
+    ):
+        if "first_frame:approve" not in principal.scopes:
+            raise HTTPException(status_code=403, detail="missing required scope: first_frame:approve")
+        store = app.state.first_frame_approval_store
+        if store is None:
+            raise HTTPException(status_code=503, detail="first-frame approval store is not configured")
+        review = store.get_pending_review(tenant_id=principal.tenant_id, review_id=review_id)
+        if review is None or review.project_id != principal.project_id:
+            raise HTTPException(status_code=404, detail="pending first-frame review not found")
+        try:
+            descriptor = store.approve(
+                review, tenant_id=principal.tenant_id, reviewer_id=principal.user_id,
+                approved_at=datetime.now(timezone.utc).isoformat(),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail="first-frame review is no longer approvable") from exc
+        return descriptor
 
     @app.post("/api/v1/director/compile", response_model=DirectorExecutionPlan)
     def compile_endpoint(payload: CompileDirectorRequest, principal: ExecutionPrincipal = Depends(require_director_compile_principal)) -> DirectorExecutionPlan:
