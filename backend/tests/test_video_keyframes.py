@@ -25,6 +25,8 @@ def test_ffmpeg_extractor_returns_a_complete_bounded_jpeg(monkeypatch):
     assert "pipe:1" in captured["command"]
     assert "-ss" in captured["command"]
     assert "1.25" in captured["command"]
+    assert "-fs" in captured["command"]
+    assert str(extractor.max_output_bytes) in captured["command"]
 
 
 def test_ffmpeg_extractor_rejects_invalid_or_oversized_inputs():
@@ -49,3 +51,10 @@ def test_ffmpeg_extractor_reports_timeout(monkeypatch):
     monkeypatch.setattr(subprocess, "run", timeout)
     with pytest.raises(RuntimeError, match="timed out"):
         FFmpegKeyframeExtractor().extract_jpeg(MP4, timestamp_seconds=0)
+
+
+
+@pytest.mark.parametrize("timestamp", [float("nan"), float("inf"), float("-inf"), -0.1, True])
+def test_ffmpeg_extractor_rejects_non_finite_or_invalid_timestamps(timestamp):
+    with pytest.raises(ValueError, match="finite non-negative"):
+        FFmpegKeyframeExtractor().extract_jpeg(MP4, timestamp_seconds=timestamp)
