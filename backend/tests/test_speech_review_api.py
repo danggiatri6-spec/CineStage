@@ -269,3 +269,43 @@ def test_take_registration_and_lipsync_import_reject_tampered_server_blob(tmp_pa
     assert response.status_code == 422
     assert "integrity" in response.json()["detail"]
     assert adapter.revision == 1
+
+
+
+def test_lipsync_import_rehashes_audio_after_approval_before_timeline_write(tmp_path):
+    client, auth, adapter = configured_client(tmp_path)
+    auth.scopes = frozenset({
+        "scripts:write", "speech:write", "speech:review", "speech:read",
+        "dialogue:write", "dialogue:read",
+    })
+    client.post(
+        "/api/v1/celstudio/series/project-1/dialogue-lines",
+        json={"line": make_line().model_dump(mode="json")},
+    )
+    uploaded = upload_take_media(client, make_take())
+    registered = client.post(
+        "/api/v1/celstudio/series/project-1/speech-takes",
+        json={"take": uploaded.model_dump(mode="json")},
+    )
+    assert registered.status_code == 201, registered.text
+    approved = client.post(
+        "/api/v1/celstudio/series/project-1/speech-takes/take-1/review",
+        json={"decision": "approved", "expected_revision": 1},
+    )
+    assert approved.status_code == 200, approved.text
+
+    digest = uploaded.content_sha256
+    media_path = Path(tmp_path / "speech-media") / digest[:2] / digest[2:]
+    media_path.write_bytes(b"tampered-after-approval")
+    response = client.post(
+        "/api/v1/celstudio/series/project-1/episodes/ep-1/speech-lipsync-import",
+        json={
+            "line_id": "line-1", "take_id": "take-1",
+            "take_content_sha256": digest,
+            "shot_id": "shot-1", "actor_id": "actor-1",
+            "expected_revision": 1, "replace_existing_mouth_keys": False,
+        },
+    )
+    assert response.status_code == 422
+    assert "integrity" in response.json()["detail"]
+    assert adapter.revision == 1
