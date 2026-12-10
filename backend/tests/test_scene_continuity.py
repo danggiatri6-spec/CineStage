@@ -61,7 +61,7 @@ def test_new_scene_without_approved_master_is_blocked():
     result = preflight_scene_binding(package, binding(scene_id="scene-new"))
     assert not result.ready
     assert any("not approved" in item for item in result.blockers)
-    assert any("does not match" in item for item in result.blockers)
+    assert any("belongs to a different scene" in item for item in result.blockers)
 
 
 def test_pending_view_reference_blocks_formal_generation():
