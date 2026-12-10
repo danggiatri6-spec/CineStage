@@ -326,6 +326,14 @@ def test_first_frame_review_api_enforces_project_and_tenant_isolation(tmp_path):
     client = TestClient(app)
     payload = {
         "project_id": "project-b", "episode_id": "e", "shot_id": "s",
-        "references": [], "composition_instruction": "x",
+        "references": [
+            {"reference_id": "r1", "asset_id": "a1", "asset_version_id": "v1",
+             "role": "character", "content_sha256": "a" * 64,
+             "uri": "https://media.example/a.png", "approved": True},
+            {"reference_id": "r2", "asset_id": "a2", "asset_version_id": "v2",
+             "role": "scene", "content_sha256": "b" * 64,
+             "uri": "https://media.example/b.png", "approved": True},
+        ],
+        "composition_instruction": "x",
     }
     assert client.post("/api/v1/first-frames/reviews", json=payload).status_code == 404
