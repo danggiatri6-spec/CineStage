@@ -19,6 +19,7 @@ from cinestage.assets.repository import AssetBibleRepository
 from cinestage.celstudio.manifest_repository import CelStudioAssetManifestRepository
 from cinestage.execution.providers import ProviderRegistry
 from cinestage.editorial.speech_review_store import SQLiteSpeechReviewStore
+from cinestage.editorial.dialogue_store import SQLiteDialogueLineStore
 
 
 class PlanScreenplayRequest(BaseModel):
@@ -124,6 +125,13 @@ def configure_speech_review_store(app: FastAPI, store: SQLiteSpeechReviewStore) 
     app.state.speech_review_store = store
 
 
+def configure_dialogue_line_store(app: FastAPI, store: SQLiteDialogueLineStore) -> None:
+    """Install the authoritative screenplay dialogue registry."""
+    if not isinstance(store, SQLiteDialogueLineStore):
+        raise TypeError("store must be a SQLiteDialogueLineStore")
+    app.state.dialogue_line_store = store
+
+
 def configure_generation_providers(app: FastAPI, registry: ProviderRegistry) -> None:
     """Install the same server-side provider registry used by compilation and execution."""
     if not isinstance(registry, ProviderRegistry):
@@ -145,6 +153,7 @@ def create_app() -> FastAPI:
     app.state.execution_authenticator = None
     app.state.generation_provider_registry = ProviderRegistry()
     app.state.speech_review_store = None
+    app.state.dialogue_line_store = None
 
     @app.get("/health")
     def health() -> dict[str, str]:
