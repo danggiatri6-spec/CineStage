@@ -4,7 +4,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 import os
 import uuid
-from typing import Mapping
+from typing import Callable, Mapping
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict
@@ -23,7 +23,7 @@ from cinestage.execution.providers import ProviderRegistry, GenerationProvider
 from cinestage.execution.comfyui_provider import ComfyUIProvider
 from cinestage.execution.ltx_provider import LtxVideoProvider
 from cinestage.execution.first_frame_approval_store import FirstFrameApprovalStore
-from cinestage.execution.first_frame_composer import FirstFrameRequest
+from cinestage.execution.first_frame_composer import FirstFrameRequest, FrameReference
 from cinestage.execution.generated_video_api import GeneratedVideoReader, router as generated_video_router
 from cinestage.execution.principal import ExecutionPrincipal, require_execution_principal
 
@@ -161,6 +161,15 @@ def configure_first_frame_composer(app: FastAPI, composer) -> None:
     app.state.first_frame_composer = composer
 
 
+def configure_first_frame_reference_authorizer(
+    app: FastAPI, authorizer: Callable[[ExecutionPrincipal, FrameReference], FrameReference],
+) -> None:
+    """Install a trusted resolver for approved, version-pinned source references."""
+    if not callable(authorizer):
+        raise TypeError("authorizer must be callable")
+    app.state.first_frame_reference_authorizer = authorizer
+
+
 def configure_first_frame_approval_store(app: FastAPI, store: FirstFrameApprovalStore) -> None:
     """Install the durable approval ledger used by composite-first-frame providers."""
     if not callable(getattr(store, "verify_descriptor", None)) or not callable(getattr(store, "approve", None)):
@@ -206,6 +215,7 @@ def create_app() -> FastAPI:
     app.state.generated_video_store = None
     app.state.first_frame_approval_store = None
     app.state.first_frame_composer = None
+    app.state.first_frame_reference_authorizer = None
     app.state.execution_authenticator = None
     app.state.generation_provider_registry = ProviderRegistry()
 
@@ -224,11 +234,25 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="project not found")
         composer = app.state.first_frame_composer
         store = app.state.first_frame_approval_store
-        if composer is None or store is None:
-            raise HTTPException(status_code=503, detail="first-frame composition is not configured")
+        authorizer = app.state.first_frame_reference_authorizer
+        if composer is None or store is None or authorizer is None:
+            raise HTTPException(status_code=503, detail="first-frame composer, asset authorizer and approval store must be configured")
         review_id = str(uuid.uuid4())
         try:
-            review = composer.prepare(payload, review_id=review_id)
+            trusted_references = []
+            for supplied in payload.references:
+                trusted = FrameReference.model_validate(authorizer(principal, supplied))
+                if (
+                    trusted.reference_id != supplied.reference_id
+                    or trusted.asset_id != supplied.asset_id
+                    or trusted.asset_version_id != supplied.asset_version_id
+                    or trusted.role != supplied.role
+                    or not trusted.approved
+                ):
+                    raise ValueError("source reference is not authorized for this project")
+                trusted_references.append(trusted)
+            trusted_payload = payload.model_copy(update={"references": tuple(trusted_references)})
+            review = composer.prepare(trusted_payload, review_id=review_id)
             store.save_pending_review(
                 review, tenant_id=principal.tenant_id,
                 created_at=datetime.now(timezone.utc).isoformat(),
