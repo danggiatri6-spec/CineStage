@@ -117,7 +117,6 @@ def test_configure_ltx_provider_registers_exact_model_and_rejects_wrong_identity
     from cinestage.director.api import create_app, configure_ltx_provider
     from cinestage.director.compiler_models import ProviderCapabilities
     from cinestage.execution.ltx_provider import LtxVideoProvider
-    from cinestage.execution.providers import ProviderConfigurationError
 
     class Client:
         def request_json(self, method, path, *, body=None, headers=None):
