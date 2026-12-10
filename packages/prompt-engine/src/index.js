@@ -63,3 +63,5 @@ export { GenerationWorkerRuntime } from "./generation-worker-runtime.js";
 export { LtxVideoProvider } from "./ltx-video-provider.js";
 
 export { LtxMediaUploader } from "./ltx-media-uploader.js";
+
+export { FileSystemOutputStore } from "./filesystem-output-store.js";
