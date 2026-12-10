@@ -378,7 +378,15 @@ def test_approved_first_frame_video_authorization_binds_server_record_to_directo
     app.state.execution_authenticator = Authenticator()
     app.state.first_frame_approval_store = store
     app.state.execution_service = Service()
-    app.state.revision_store = object()
+    class Revision:
+        status = "approved"
+        content = {"shot_id": "shot-a"}
+    class RevisionStore:
+        def get_revision(self, revision_id):
+            return Revision()
+        def verify_integrity(self, revision_id):
+            return True
+    app.state.revision_store = RevisionStore()
     client = TestClient(app)
     plan = {"plan": {"shot_id": "shot-a"}, "routes": [{
         "route": "video", "enabled": True, "prompt_package": {
@@ -412,5 +420,33 @@ def test_approved_first_frame_video_authorization_rejects_wrong_shot(tmp_path):
     app.state.first_frame_approval_store = Store()
     response = TestClient(app).post("/api/v1/first-frames/reviews/r/video-authorization", json={
         "execution_plan": {"plan": {"shot_id": "shot-2"}, "routes": []}, "revision_id": "rev"
+    })
+    assert response.status_code == 409
+
+def test_approved_first_frame_video_authorization_rejects_revision_shot_mismatch(tmp_path):
+    from cinestage.director.api import create_app
+    from cinestage.execution.principal import ExecutionPrincipal
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(user_id="u", tenant_id="t", project_id="p",
+                scopes=frozenset({"first_frame:use", "execution:create"}))
+    app = create_app()
+    app.state.execution_authenticator = Authenticator()
+    class Store:
+        def get_approved_reference(self, **kwargs):
+            return {"shot_id": "shot-1"}
+    class Revision:
+        status = "approved"
+        content = {"shot_id": "shot-other"}
+    class RevisionStore:
+        def get_revision(self, revision_id):
+            return Revision()
+        def verify_integrity(self, revision_id):
+            return True
+    app.state.first_frame_approval_store = Store()
+    app.state.revision_store = RevisionStore()
+    app.state.execution_service = object()
+    response = TestClient(app).post("/api/v1/first-frames/reviews/r/video-authorization", json={
+        "execution_plan": {"plan": {"shot_id": "shot-1"}, "routes": []}, "revision_id": "rev"
     })
     assert response.status_code == 409
