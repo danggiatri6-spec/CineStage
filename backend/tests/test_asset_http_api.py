@@ -315,6 +315,43 @@ def test_generated_video_keyframe_import_rejects_store_bytes_with_wrong_hash(tmp
     assert "SHA-256" in response.json()["detail"]
 
 
+
+def test_generated_video_keyframe_import_rejects_oversized_store_object_before_read(tmp_path):
+    from types import SimpleNamespace
+    import hashlib
+    from cinestage.execution.video_keyframes import FFmpegKeyframeExtractor
+
+    client, _ = configured_client(tmp_path)
+    video = b"\\x00\\x00\\x00\\x18ftypisom" + b"oversized-video"
+    digest = hashlib.sha256(video).hexdigest()
+    client.app.state.execution_service = SimpleNamespace(get_job=lambda job_id, principal: SimpleNamespace(
+        job_id=job_id, status="succeeded",
+        output={
+            "asset_uri": f"asset://video/{digest}",
+            "content_sha256": digest,
+            "duration_seconds": 9,
+            "provenance": {"review_status": "pending_review"},
+        },
+    ))
+
+    class SizedStore:
+        def video_size(self, requested):
+            assert requested == digest
+            return 1024
+
+        def read_video(self, requested):
+            pytest.fail("oversized video must be rejected before allocating its bytes")
+
+    client.app.state.generated_video_store = SizedStore()
+    client.app.state.video_keyframe_extractor = FFmpegKeyframeExtractor(max_input_bytes=32)
+    response = client.post(
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions/character-v1/references/from-job/job-large",
+        json={"expected_revision": 1, "timestamp_seconds": 1, "role": "front"},
+    )
+    assert response.status_code == 413
+    assert "input limit" in response.json()["detail"]
+
+
 def test_generated_video_keyframe_import_is_idempotent_for_same_frame(tmp_path):
     from types import SimpleNamespace
     import hashlib
