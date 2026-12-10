@@ -1,0 +1,480 @@
+{
+  "catalog_version": "1.0.0",
+  "source_provenance": "billpar/ai-cinematic-pipeline@ed7e28652214b4f3b7fd147e2980596f02b8e2ca",
+  "records": [
+    {
+      "template_id": "film.shot.preset.intimate_close_up",
+      "version": "1.0.0",
+      "title": "Intimate Close-Up",
+      "category": "film.shot",
+      "status": "extracted",
+      "source": {
+        "repository": "billpar/ai-cinematic-pipeline",
+        "commit_sha": "ed7e28652214b4f3b7fd147e2980596f02b8e2ca",
+        "file_path": "templates/shot-preset-library.md",
+        "source_url": "https://github.com/billpar/ai-cinematic-pipeline/blob/ed7e28652214b4f3b7fd147e2980596f02b8e2ca/templates/shot-preset-library.md"
+      },
+      "creator_stated_use": "quiet emotional beats, internal moments, confessions, eye contact",
+      "source_camera_block": "Close-up shot, 85mm, f/1.8. Slow push-in, shallow depth of field, background softly out of focus.",
+      "normalized_parameters": {
+        "shot_size": "CU",
+        "lens_mm": 85,
+        "aperture": "f/1.8",
+        "camera_move": "slow_push_in",
+        "depth_of_field": "shallow"
+      },
+      "required_inputs": [
+        "dramatic_intent",
+        "character_action",
+        "physical_expression",
+        "setting_reference"
+      ],
+      "locks": [
+        "do_not_override_storyboard_locked_facts",
+        "do_not_invent_character_action"
+      ],
+      "adapters": {
+        "provider_neutral": {
+          "prompt_section": "camera",
+          "status": "candidate"
+        },
+        "cinestage_native": {
+          "status": "mapping_required",
+          "notes": "Camera action must be mapped to the native Stage camera API and validated at runtime."
+        }
+      },
+      "validation": {
+        "source_extracted": true,
+        "schema_valid": true,
+        "adapter_tested": false
+      }
+    },
+    {
+      "template_id": "film.shot.preset.power_dynamic",
+      "version": "1.0.0",
+      "title": "Power Dynamic",
+      "category": "film.shot",
+      "status": "extracted",
+      "source": {
+        "repository": "billpar/ai-cinematic-pipeline",
+        "commit_sha": "ed7e28652214b4f3b7fd147e2980596f02b8e2ca",
+        "file_path": "templates/shot-preset-library.md",
+        "source_url": "https://github.com/billpar/ai-cinematic-pipeline/blob/ed7e28652214b4f3b7fd147e2980596f02b8e2ca/templates/shot-preset-library.md"
+      },
+      "creator_stated_use": "dominance, intimidation, status imbalance between two characters",
+      "source_camera_block": "Low angle shot, 35mm, f/2.8. Slight upward tilt, subtle camera drift, character framed to appear larger in frame relative to the other.",
+      "normalized_parameters": {
+        "shot_size": "low_angle_medium",
+        "lens_mm": 35,
+        "aperture": "f/2.8",
+        "camera_move": "subtle_drift",
+        "tilt": "slight_up"
+      },
+      "required_inputs": [
+        "dramatic_intent",
+        "character_action",
+        "physical_expression",
+        "setting_reference"
+      ],
+      "locks": [
+        "do_not_override_storyboard_locked_facts",
+        "do_not_invent_character_action"
+      ],
+      "adapters": {
+        "provider_neutral": {
+          "prompt_section": "camera",
+          "status": "candidate"
+        },
+        "cinestage_native": {
+          "status": "mapping_required",
+          "notes": "Camera action must be mapped to the native Stage camera API and validated at runtime."
+        }
+      },
+      "validation": {
+        "source_extracted": true,
+        "schema_valid": true,
+        "adapter_tested": false
+      }
+    },
+    {
+      "template_id": "film.shot.preset.tension_static",
+      "version": "1.0.0",
+      "title": "Tension Static",
+      "category": "film.shot",
+      "status": "extracted",
+      "source": {
+        "repository": "billpar/ai-cinematic-pipeline",
+        "commit_sha": "ed7e28652214b4f3b7fd147e2980596f02b8e2ca",
+        "file_path": "templates/shot-preset-library.md",
+        "source_url": "https://github.com/billpar/ai-cinematic-pipeline/blob/ed7e28652214b4f3b7fd147e2980596f02b8e2ca/templates/shot-preset-library.md"
+      },
+      "creator_stated_use": "standoffs, held silences, moments where stillness carries the weight",
+      "source_camera_block": "Locked-off medium shot, 50mm, f/2.0. Camera completely static, no movement of any kind.",
+      "normalized_parameters": {
+        "shot_size": "MS",
+        "lens_mm": 50,
+        "aperture": "f/2.0",
+        "camera_move": "static",
+        "motion_policy": "hold_still"
+      },
+      "required_inputs": [
+        "dramatic_intent",
+        "character_action",
+        "physical_expression",
+        "setting_reference"
+      ],
+      "locks": [
+        "do_not_override_storyboard_locked_facts",
+        "do_not_invent_character_action"
+      ],
+      "adapters": {
+        "provider_neutral": {
+          "prompt_section": "camera",
+          "status": "candidate"
+        },
+        "cinestage_native": {
+          "status": "mapping_required",
+          "notes": "Camera action must be mapped to the native Stage camera API and validated at runtime."
+        }
+      },
+      "validation": {
+        "source_extracted": true,
+        "schema_valid": true,
+        "adapter_tested": false
+      }
+    },
+    {
+      "template_id": "film.shot.preset.emotional_break",
+      "version": "1.0.0",
+      "title": "Emotional Break",
+      "category": "film.shot",
+      "status": "extracted",
+      "source": {
+        "repository": "billpar/ai-cinematic-pipeline",
+        "commit_sha": "ed7e28652214b4f3b7fd147e2980596f02b8e2ca",
+        "file_path": "templates/shot-preset-library.md",
+        "source_url": "https://github.com/billpar/ai-cinematic-pipeline/blob/ed7e28652214b4f3b7fd147e2980596f02b8e2ca/templates/shot-preset-library.md"
+      },
+      "creator_stated_use": "a character's composure cracking, a sudden shift in emotional state",
+      "source_camera_block": "Medium close-up, 50mm, f/2.0. Handheld feel, very slight natural camera jitter, no deliberate movement.",
+      "normalized_parameters": {
+        "shot_size": "MCU",
+        "lens_mm": 50,
+        "aperture": "f/2.0",
+        "camera_move": "micro_handheld"
+      },
+      "required_inputs": [
+        "dramatic_intent",
+        "character_action",
+        "physical_expression",
+        "setting_reference"
+      ],
+      "locks": [
+        "do_not_override_storyboard_locked_facts",
+        "do_not_invent_character_action"
+      ],
+      "adapters": {
+        "provider_neutral": {
+          "prompt_section": "camera",
+          "status": "candidate"
+        },
+        "cinestage_native": {
+          "status": "mapping_required",
+          "notes": "Camera action must be mapped to the native Stage camera API and validated at runtime."
+        }
+      },
+      "validation": {
+        "source_extracted": true,
+        "schema_valid": true,
+        "adapter_tested": false
+      }
+    },
+    {
+      "template_id": "film.shot.preset.distance_wide",
+      "version": "1.0.0",
+      "title": "Distance Wide",
+      "category": "film.shot",
+      "status": "extracted",
+      "source": {
+        "repository": "billpar/ai-cinematic-pipeline",
+        "commit_sha": "ed7e28652214b4f3b7fd147e2980596f02b8e2ca",
+        "file_path": "templates/shot-preset-library.md",
+        "source_url": "https://github.com/billpar/ai-cinematic-pipeline/blob/ed7e28652214b4f3b7fd147e2980596f02b8e2ca/templates/shot-preset-library.md"
+      },
+      "creator_stated_use": "isolation, loneliness, a character dwarfed by their environment",
+      "source_camera_block": "Wide shot, 24mm, f/4. Static or very slow drift, character small in frame, generous negative space around them.",
+      "normalized_parameters": {
+        "shot_size": "WS",
+        "lens_mm": 24,
+        "aperture": "f/4",
+        "camera_move": "static_or_slow_drift",
+        "composition": "subject_small_negative_space"
+      },
+      "required_inputs": [
+        "dramatic_intent",
+        "character_action",
+        "physical_expression",
+        "setting_reference"
+      ],
+      "locks": [
+        "do_not_override_storyboard_locked_facts",
+        "do_not_invent_character_action"
+      ],
+      "adapters": {
+        "provider_neutral": {
+          "prompt_section": "camera",
+          "status": "candidate"
+        },
+        "cinestage_native": {
+          "status": "mapping_required",
+          "notes": "Camera action must be mapped to the native Stage camera API and validated at runtime."
+        }
+      },
+      "validation": {
+        "source_extracted": true,
+        "schema_valid": true,
+        "adapter_tested": false
+      }
+    },
+    {
+      "template_id": "film.shot.preset.establishing_wide",
+      "version": "1.0.0",
+      "title": "Establishing Wide",
+      "category": "film.shot",
+      "status": "extracted",
+      "source": {
+        "repository": "billpar/ai-cinematic-pipeline",
+        "commit_sha": "ed7e28652214b4f3b7fd147e2980596f02b8e2ca",
+        "file_path": "templates/shot-preset-library.md",
+        "source_url": "https://github.com/billpar/ai-cinematic-pipeline/blob/ed7e28652214b4f3b7fd147e2980596f02b8e2ca/templates/shot-preset-library.md"
+      },
+      "creator_stated_use": "opening a scene, introducing a new location",
+      "source_camera_block": "Wide establishing shot, 24-35mm, f/4-5.6. Static or slow lateral drift across the space.",
+      "normalized_parameters": {
+        "shot_size": "EWS",
+        "lens_mm_range": [
+          24,
+          35
+        ],
+        "aperture_range": [
+          "f/4",
+          "f/5.6"
+        ],
+        "camera_move": "static_or_slow_lateral_drift"
+      },
+      "required_inputs": [
+        "dramatic_intent",
+        "character_action",
+        "physical_expression",
+        "setting_reference"
+      ],
+      "locks": [
+        "do_not_override_storyboard_locked_facts",
+        "do_not_invent_character_action"
+      ],
+      "adapters": {
+        "provider_neutral": {
+          "prompt_section": "camera",
+          "status": "candidate"
+        },
+        "cinestage_native": {
+          "status": "mapping_required",
+          "notes": "Camera action must be mapped to the native Stage camera API and validated at runtime."
+        }
+      },
+      "validation": {
+        "source_extracted": true,
+        "schema_valid": true,
+        "adapter_tested": false
+      }
+    },
+    {
+      "template_id": "film.shot.preset.tracking_follow",
+      "version": "1.0.0",
+      "title": "Tracking Follow",
+      "category": "film.shot",
+      "status": "extracted",
+      "source": {
+        "repository": "billpar/ai-cinematic-pipeline",
+        "commit_sha": "ed7e28652214b4f3b7fd147e2980596f02b8e2ca",
+        "file_path": "templates/shot-preset-library.md",
+        "source_url": "https://github.com/billpar/ai-cinematic-pipeline/blob/ed7e28652214b4f3b7fd147e2980596f02b8e2ca/templates/shot-preset-library.md"
+      },
+      "creator_stated_use": "a character moving through a space with purpose — walking, searching, approaching",
+      "source_camera_block": "Medium shot, 35mm, f/2.8. Camera tracks alongside or slightly behind the character at a matched pace.",
+      "normalized_parameters": {
+        "shot_size": "MS",
+        "lens_mm": 35,
+        "aperture": "f/2.8",
+        "camera_move": "tracking",
+        "relative_speed": "match_subject"
+      },
+      "required_inputs": [
+        "dramatic_intent",
+        "character_action",
+        "physical_expression",
+        "setting_reference"
+      ],
+      "locks": [
+        "do_not_override_storyboard_locked_facts",
+        "do_not_invent_character_action"
+      ],
+      "adapters": {
+        "provider_neutral": {
+          "prompt_section": "camera",
+          "status": "candidate"
+        },
+        "cinestage_native": {
+          "status": "mapping_required",
+          "notes": "Camera action must be mapped to the native Stage camera API and validated at runtime."
+        }
+      },
+      "validation": {
+        "source_extracted": true,
+        "schema_valid": true,
+        "adapter_tested": false
+      }
+    },
+    {
+      "template_id": "film.shot.preset.reveal_pull_back",
+      "version": "1.0.0",
+      "title": "Reveal Pull-Back",
+      "category": "film.shot",
+      "status": "extracted",
+      "source": {
+        "repository": "billpar/ai-cinematic-pipeline",
+        "commit_sha": "ed7e28652214b4f3b7fd147e2980596f02b8e2ca",
+        "file_path": "templates/shot-preset-library.md",
+        "source_url": "https://github.com/billpar/ai-cinematic-pipeline/blob/ed7e28652214b4f3b7fd147e2980596f02b8e2ca/templates/shot-preset-library.md"
+      },
+      "creator_stated_use": "revealing new information in frame — a second character, an object, a changed environment",
+      "source_camera_block": "Starts close, 50mm, f/2.0. Slow pull-back to wider framing, revealing additional context as the shot progresses.",
+      "normalized_parameters": {
+        "shot_size": "CU_to_WIDE",
+        "lens_mm": 50,
+        "aperture": "f/2.0",
+        "camera_move": "dolly_out",
+        "framing_change": "reveal_context"
+      },
+      "required_inputs": [
+        "dramatic_intent",
+        "character_action",
+        "physical_expression",
+        "setting_reference"
+      ],
+      "locks": [
+        "do_not_override_storyboard_locked_facts",
+        "do_not_invent_character_action"
+      ],
+      "adapters": {
+        "provider_neutral": {
+          "prompt_section": "camera",
+          "status": "candidate"
+        },
+        "cinestage_native": {
+          "status": "mapping_required",
+          "notes": "Camera action must be mapped to the native Stage camera API and validated at runtime."
+        }
+      },
+      "validation": {
+        "source_extracted": true,
+        "schema_valid": true,
+        "adapter_tested": false
+      }
+    },
+    {
+      "template_id": "film.shot.preset.over_the_shoulder_dialogue",
+      "version": "1.0.0",
+      "title": "Over-the-Shoulder Dialogue",
+      "category": "film.shot",
+      "status": "extracted",
+      "source": {
+        "repository": "billpar/ai-cinematic-pipeline",
+        "commit_sha": "ed7e28652214b4f3b7fd147e2980596f02b8e2ca",
+        "file_path": "templates/shot-preset-library.md",
+        "source_url": "https://github.com/billpar/ai-cinematic-pipeline/blob/ed7e28652214b4f3b7fd147e2980596f02b8e2ca/templates/shot-preset-library.md"
+      },
+      "creator_stated_use": "standard two-character conversation coverage",
+      "source_camera_block": "Medium shot, 50mm, f/2.2. Camera positioned just behind one character's shoulder, other character in clear focus facing camera.",
+      "normalized_parameters": {
+        "shot_size": "OTS",
+        "lens_mm": 50,
+        "aperture": "f/2.2",
+        "camera_move": "static",
+        "blocking": "foreground_shoulder_to_subject"
+      },
+      "required_inputs": [
+        "dramatic_intent",
+        "character_action",
+        "physical_expression",
+        "setting_reference"
+      ],
+      "locks": [
+        "do_not_override_storyboard_locked_facts",
+        "do_not_invent_character_action"
+      ],
+      "adapters": {
+        "provider_neutral": {
+          "prompt_section": "camera",
+          "status": "candidate"
+        },
+        "cinestage_native": {
+          "status": "mapping_required",
+          "notes": "Camera action must be mapped to the native Stage camera API and validated at runtime."
+        }
+      },
+      "validation": {
+        "source_extracted": true,
+        "schema_valid": true,
+        "adapter_tested": false
+      }
+    },
+    {
+      "template_id": "film.shot.preset.macro_detail",
+      "version": "1.0.0",
+      "title": "Macro Detail",
+      "category": "film.shot",
+      "status": "extracted",
+      "source": {
+        "repository": "billpar/ai-cinematic-pipeline",
+        "commit_sha": "ed7e28652214b4f3b7fd147e2980596f02b8e2ca",
+        "file_path": "templates/shot-preset-library.md",
+        "source_url": "https://github.com/billpar/ai-cinematic-pipeline/blob/ed7e28652214b4f3b7fd147e2980596f02b8e2ca/templates/shot-preset-library.md"
+      },
+      "creator_stated_use": "insert shots — hands, objects, small but narratively important details",
+      "source_camera_block": "Macro/close-up shot, 100mm, f/2.8. Static, extremely shallow depth of field, subject sharply isolated from background.",
+      "normalized_parameters": {
+        "shot_size": "ECU",
+        "lens_mm": 100,
+        "aperture": "f/2.8",
+        "camera_move": "static",
+        "focus": "single_detail"
+      },
+      "required_inputs": [
+        "dramatic_intent",
+        "character_action",
+        "physical_expression",
+        "setting_reference"
+      ],
+      "locks": [
+        "do_not_override_storyboard_locked_facts",
+        "do_not_invent_character_action"
+      ],
+      "adapters": {
+        "provider_neutral": {
+          "prompt_section": "camera",
+          "status": "candidate"
+        },
+        "cinestage_native": {
+          "status": "mapping_required",
+          "notes": "Camera action must be mapped to the native Stage camera API and validated at runtime."
+        }
+      },
+      "validation": {
+        "source_extracted": true,
+        "schema_valid": true,
+        "adapter_tested": false
+      }
+    }
+  ]
+}
