@@ -283,6 +283,54 @@ class TemplateRepository:
         )
         return tuple(results)
 
+    def recommend_templates(
+        self,
+        *,
+        category: str | None = None,
+        required_tags: tuple[str, ...] = (),
+        available_inputs: tuple[str, ...] = (),
+        limit: int = 10,
+    ) -> tuple[dict[str, Any], ...]:
+        """Rank structured templates against explicit shot requirements.
+
+        This is deterministic retrieval, not an LLM judgment. A recommendation
+        never executes a template; missing required inputs are surfaced so the
+        caller can request assets or creator decisions before applying it.
+        """
+        if limit < 1 or limit > 100:
+            raise TemplateHubError("recommendation limit must be between 1 and 100")
+        wanted_tags = set(required_tags)
+        available = set(available_inputs)
+        ranked: list[dict[str, Any]] = []
+        for template in self.templates:
+            if template.get("status") not in {"structured", "reviewed", "tested"}:
+                continue
+            if category and template.get("category") != category:
+                continue
+            template_tags = set(template.get("tags") or ())
+            matched = sorted(wanted_tags & template_tags)
+            if wanted_tags and not matched:
+                continue
+            required_inputs = {
+                item.get("name")
+                for item in template.get("inputs", ())
+                if item.get("required") is True and isinstance(item.get("name"), str)
+            }
+            missing = sorted(required_inputs - available)
+            score = (len(matched) * 10) + (len(required_inputs & available) * 2)
+            if category:
+                score += 5
+            ranked.append({
+                "template": template,
+                "score": score,
+                "matched_tags": matched,
+                "missing_required_inputs": missing,
+                "inputs_complete": not missing,
+                "selection_status": "ready_for_review" if not missing else "needs_inputs",
+            })
+        ranked.sort(key=lambda item: (-item["score"], item["template"]["template_id"]))
+        return tuple(ranked[:limit])
+
     def summary(self) -> dict[str, int]:
         return {
             "structured_templates": len(self.templates),
