@@ -22,9 +22,17 @@ in provenance for audit and continuity review.
 ## Current implementation boundary
 This PR adds domain contracts, validation, orchestration and tests only. It does not
 ship an image model, compositor, persistence database, approval UI or provider wiring.
-A production renderer must persist the image and approval record durably before LTX
-can consume it. The next integration step will adapt `ApprovedFirstFrame.as_ltx_reference()`
-to the execution media resolver and make LTX reject non-approved composite descriptors.
+A production renderer must persist the image before review. `FirstFrameApprovalStore`
+now persists a one-time, immutable approval record keyed by review ID and binds it to
+the project, episode, shot, artifact hash, composite reference ID, reviewer, timestamp,
+and original source IDs/hashes. It returns an opaque bearer token; only its SHA-256
+is stored. `verify_descriptor()` checks the token and every binding against the ledger.
+
+`LtxVideoProvider` now fails closed for `composite_first_frame` media unless an
+`first_frame_approval_verifier` callback confirms the descriptor against this trusted
+server-side ledger. The caller-provided `approved: true` field is not sufficient.
+The callback must be wired to the durable store in the production app factory; no
+production bootstrap or approval UI is claimed by this PR.
 
 ## Safety and continuity
 - Never select the first of several references and discard the rest.
