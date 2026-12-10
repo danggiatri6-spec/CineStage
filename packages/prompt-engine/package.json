@@ -1,0 +1,13 @@
+{
+  "name": "@cinestage/prompt-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Deterministic, provider-neutral CineStage prompt compilation core",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
