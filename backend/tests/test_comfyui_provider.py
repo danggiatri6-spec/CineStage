@@ -26,7 +26,7 @@ def make_provider(*, client=None, persist=None, unresolved=False, media_input_re
         "3": {"class_type": "SaveVideo", "inputs": {"video": ["2", 0]}},
     }
     template = import_comfyui_workflow(
-        __import__("json").dumps(graph), workflow_id="ltx-i2v", name="LTX I2V",
+        __import__("json").dumps(graph), workflow_id="ltx-i2v", name="LTX I2V", task="image_to_video",
         known_node_classes=frozenset({"LoadImage", "SaveVideo"}) if unresolved else classes,
         inputs=(
             WorkflowPort(name="reference_image", data_type="image", required=True),
@@ -177,3 +177,19 @@ def test_submit_rejects_media_reference_without_upload_adapter():
             },
             idempotency_key="media-job",
         )
+
+
+
+def test_poll_does_not_persist_partial_outputs_before_completed_status():
+    client = FakeComfyClient()
+    persisted = []
+    provider = make_provider(client=client, persist=lambda result: persisted.append(result) or {
+        "asset_uri": "asset://video/1",
+    })
+    client.responses[("GET", "/history/p-partial")] = {
+        "p-partial": {"status": {"completed": False, "status_str": "running"},
+                      "outputs": {"3": {"videos": [{"filename": "partial.mp4"}]}}},
+    }
+    result = provider.poll("p-partial")
+    assert result.state == "running"
+    assert persisted == []
