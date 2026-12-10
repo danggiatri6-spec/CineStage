@@ -173,7 +173,7 @@ export class LtxVideoProvider {
         fail("LTX_INVALID_SUBMIT_RESPONSE", "LTX submit response did not contain a job id.");
       }
       jobRecord = await this.#jobStore.put({
-        key: taskKey, task_id: task.task_id, provider_job_id: submitted.id,
+        key: taskKey, task_id: task.task_id, provider_job_id: providerJobId,
         endpoint, request_fingerprint: requestFingerprint, submitted_at: new Date().toISOString()
       });
       providerJobId = jobRecord.provider_job_id;
@@ -226,7 +226,7 @@ export class LtxVideoProvider {
       media_uri: stored.uri,
       content_type: "video/mp4",
       provider: "ltx",
-      provider_job_id: submitted.id,
+      provider_job_id: providerJobId,
       model: this.#model,
       duration_seconds: status.result?.duration ?? this.#duration,
       resolution: this.#resolution,
