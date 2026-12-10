@@ -19,10 +19,9 @@ function buildLtxPrompt(payload) {
   return prompt;
 }
 
-function findApprovedImageUri(payload) {
+function findApprovedImageReference(payload) {
   const refs = payload.references ?? [];
-  const image = refs.find(ref => ref.kind === "image" && ref.status === "approved" && typeof ref.uri === "string" && ref.uri.trim());
-  return image?.uri ?? null;
+  return refs.find(ref => ref.kind === "image" && ref.status === "approved" && typeof ref.uri === "string" && ref.uri.trim()) ?? null;
 }
 
 function providerError(code, message, retryable, details = {}) {
@@ -40,6 +39,8 @@ export class LtxVideoProvider {
   #apiKey;
   #fetch;
   #outputStore;
+  #mediaResolver;
+  #mediaUploader;
   #model;
   #resolution;
   #fps;
@@ -51,6 +52,7 @@ export class LtxVideoProvider {
 
   constructor({
     apiKey, fetchImpl = globalThis.fetch, outputStore,
+    mediaResolver, mediaUploader,
     model = "ltx-2-5-fast", resolution = "1280x720", fps = 24,
     durationSeconds = 8, generateAudio = true,
     pollIntervalMs = 5_000, timeoutMs = 15 * 60_000,
@@ -69,7 +71,11 @@ export class LtxVideoProvider {
     if (!Number.isFinite(pollIntervalMs) || pollIntervalMs < 1 || !Number.isFinite(timeoutMs) || timeoutMs < 1) fail("LTX_TIMING_INVALID", "Polling interval and timeout must be positive.");
     this.#apiKey = apiKey;
     this.#fetch = fetchImpl;
+    if (mediaResolver != null && typeof mediaResolver !== "function") fail("LTX_MEDIA_RESOLVER_INVALID", "mediaResolver must be a function.");
+    if (mediaResolver && (!mediaUploader || typeof mediaUploader.upload !== "function")) fail("LTX_MEDIA_UPLOADER_REQUIRED", "mediaUploader.upload() is required when mediaResolver is configured.");
     this.#outputStore = outputStore;
+    this.#mediaResolver = mediaResolver;
+    this.#mediaUploader = mediaUploader;
     this.#model = model;
     this.#resolution = resolution;
     this.#fps = fps;
@@ -86,7 +92,15 @@ export class LtxVideoProvider {
       fail("LTX_VIDEO_TASK_REQUIRED", "LTX provider accepts only compiled video generation tasks.");
     }
     const prompt = buildLtxPrompt(payload);
-    const imageUri = findApprovedImageUri(payload);
+    const imageReference = findApprovedImageReference(payload);
+    let imageUri = imageReference?.uri ?? null;
+    if (imageUri && !imageUri.startsWith("https://") && !imageUri.startsWith("data:") && !imageUri.startsWith("ltx://")) {
+      if (!this.#mediaResolver) fail("LTX_IMAGE_REFERENCE_NOT_ACCESSIBLE", "Image reference is not an HTTPS, data, or LTX storage URI; configure mediaResolver and mediaUploader.", { reference_id: imageReference.reference_id, uri: imageUri });
+      const media = await this.#mediaResolver(structuredClone(imageReference));
+      if (!media || media.body == null || !media.filename || !media.contentType) fail("LTX_MEDIA_RESOLUTION_FAILED", "mediaResolver must return { body, filename, contentType }.");
+      const uploaded = await this.#mediaUploader.upload(media);
+      imageUri = uploaded.uri;
+    }
     const endpoint = imageUri ? "image-to-video" : "text-to-video";
     const request = {
       prompt, model: this.#model, duration: this.#duration,
