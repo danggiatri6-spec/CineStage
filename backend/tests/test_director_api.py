@@ -187,3 +187,18 @@ def test_production_app_factory_fails_closed_without_oidc(monkeypatch):
         monkeypatch.delenv(key, raising=False)
     with pytest.raises(RuntimeError, match="required for production startup"):
         create_app_from_env()
+
+
+def test_director_compile_requires_dedicated_scope():
+    from cinestage.director.api import create_app
+    from cinestage.execution.principal import ExecutionPrincipal
+
+    class ReadOnlyAuthenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(user_id="u", tenant_id="t", project_id="p",
+                                      scopes=frozenset({"execution:read"}))
+
+    app = create_app()
+    app.state.execution_authenticator = ReadOnlyAuthenticator()
+    response = TestClient(app).post("/api/v1/director/compile", json=payload())
+    assert response.status_code == 403
