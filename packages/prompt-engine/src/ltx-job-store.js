@@ -73,7 +73,7 @@ export class JsonFileLtxJobStore {
       if (current) return clone(current);
       const next = new Map(this.#jobs);
       next.set(record.key, clone(record));
-      const snapshot = JSON.stringify({ schema_version: 1, jobs: [...next.values()] }, null, 2) + "\\n";
+      const snapshot = JSON.stringify({ schema_version: 1, jobs: [...next.values()] }, null, 2) + "\n";
       await mkdir(dirname(this.#filePath), { recursive: true });
       const temp = this.#filePath + "." + randomUUID() + ".tmp";
       try {
@@ -88,4 +88,5 @@ export class JsonFileLtxJobStore {
     const pending = this.#writeChain.catch(() => {}).then(write);
     this.#writeChain = pending;
     return pending;
-  }}
+  }
+}
