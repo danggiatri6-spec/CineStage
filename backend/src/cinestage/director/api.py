@@ -23,6 +23,14 @@ from cinestage.execution.ltx_provider import LtxVideoProvider
 from cinestage.execution.generated_video_api import GeneratedVideoReader, router as generated_video_router
 from cinestage.execution.principal import ExecutionPrincipal, require_execution_principal
 
+def require_director_compile_principal(
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+) -> ExecutionPrincipal:
+    if "director:compile" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required scope: director:compile")
+    return principal
+
+
 
 class CompileDirectorRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -178,7 +186,7 @@ def create_app() -> FastAPI:
         return {"status": "ok", "service": "cinestage-director-core"}
 
     @app.post("/api/v1/director/compile", response_model=DirectorExecutionPlan)
-    def compile_endpoint(payload: CompileDirectorRequest, principal: ExecutionPrincipal = Depends(require_execution_principal)) -> DirectorExecutionPlan:
+    def compile_endpoint(payload: CompileDirectorRequest, principal: ExecutionPrincipal = Depends(require_director_compile_principal)) -> DirectorExecutionPlan:
         findings = validate_director_intent(payload.intent.model_dump(mode="json", exclude_none=True))
         if findings:
             raise HTTPException(status_code=422, detail=[
