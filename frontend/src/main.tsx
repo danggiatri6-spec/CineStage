@@ -99,6 +99,11 @@ function App() {
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadingReference, setUploadingReference] = useState(false);
   const [firstFrameReviewId, setFirstFrameReviewId] = useState("");
+  const [firstFrameSelectedRefs, setFirstFrameSelectedRefs] = useState<string[]>([]);
+  const [firstFrameInstruction, setFirstFrameInstruction] = useState("保留角色身份、服装、道具与场景空间关系；融合参考图中一致的视觉元素，生成适合本镜头起始状态的电影构图。");
+  const [firstFrameLockedFacts, setFirstFrameLockedFacts] = useState("角色面部与发型保持一致\n服装颜色与款式保持一致\n场景布局与主要道具保持一致");
+  const [firstFrameForbidden, setFirstFrameForbidden] = useState("不得增加或删除主要角色\n不得改变角色身份、服装或关键道具");
+
   const [firstFrameReview, setFirstFrameReview] = useState<{
     review_id: string; project_id: string; episode_id: string; shot_id: string;
     status: string; composition_instruction: string; locked_facts: string[];
@@ -138,6 +143,52 @@ function App() {
       throw new Error(`HTTP ${response.status}: ${detail}`);
     }
     return response;
+  };
+
+  const createFirstFrameReview = async () => {
+    if (!assetBible || !episodeId.trim() || !selectedShot) {
+      setError("請先載入 Asset Bible 與 Episode，並在時間線選擇一個鏡頭。"); return;
+    }
+    const candidates = assetBible.assets.flatMap((asset) => {
+      const version = asset.versions?.find((item) => item.version_id === asset.active_version_id);
+      if (!version?.approved) return [];
+      return (version.reference_images ?? [])
+        .filter((reference) => reference.approved && firstFrameSelectedRefs.includes(reference.reference_id))
+        .map((reference) => ({ asset, version, reference }));
+    });
+    if (candidates.length < 2) { setError("至少選擇兩張已批准的角色／場景／道具參考圖。"); return; }
+    setFirstFrameBusy(true); setError(""); setFirstFrameAuthorization(null);
+    try {
+      const response = await request("/api/v1/first-frames/reviews", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          project_id: assetBible.project_id,
+          episode_id: episodeId.trim(),
+          shot_id: selectedShot,
+          references: candidates.map(({ asset, version, reference }) => ({
+            reference_id: reference.reference_id,
+            asset_id: asset.asset_id,
+            asset_version_id: version.version_id,
+            role: reference.role,
+            // These client fields are untrusted placeholders. The server-side reference authorizer
+            // must resolve canonical URI and SHA-256 from the tenant's asset store.
+            content_sha256: "0".repeat(64),
+            uri: "https://untrusted-reference.invalid/" + encodeURIComponent(reference.reference_id),
+            approved: true,
+          })),
+          composition_instruction: firstFrameInstruction.trim(),
+          locked_facts: firstFrameLockedFacts.split("\n").map((value) => value.trim()).filter(Boolean),
+          forbidden_changes: firstFrameForbidden.split("\n").map((value) => value.trim()).filter(Boolean),
+        }),
+      });
+      const review = await response.json();
+      setFirstFrameReviewId(review.review_id);
+      setFirstFrameReview(review);
+      setFirstFrameAuthorization(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "首幀合成請求失敗");
+    } finally { setFirstFrameBusy(false); }
   };
 
   const loadFirstFrameReview = async () => {
@@ -1073,6 +1124,32 @@ function App() {
 
           <section className="panel-card first-frame-review-panel">
             <div className="panel-title"><div><span className="step">AI FRAME</span><strong>首幀合成審核與影片交接</strong></div><span className="subtle">HUMAN APPROVAL GATE</span></div>
+            {assetBible && <div className="first-frame-create">
+              <div className="first-frame-create-heading"><strong>從已批准的 Asset Bible 參考圖建立首幀</strong><small>目前鏡頭：{selectedShot || "請先在時間線選擇鏡頭"} · 僅列出已批准版本及參考圖</small></div>
+              <div className="first-frame-reference-picker">
+                {assetBible.assets.flatMap((asset) => {
+                  const version = asset.versions?.find((item) => item.version_id === asset.active_version_id);
+                  if (!version?.approved) return [];
+                  return (version.reference_images ?? []).filter((reference) => reference.approved).map((reference) => (
+                    <label className="first-frame-reference-option" key={reference.reference_id}>
+                      <input type="checkbox" checked={firstFrameSelectedRefs.includes(reference.reference_id)}
+                        onChange={(event) => setFirstFrameSelectedRefs((current) => event.target.checked
+                          ? [...current, reference.reference_id] : current.filter((id) => id !== reference.reference_id))} />
+                      {referencePreviews[reference.reference_id] && <img src={referencePreviews[reference.reference_id]} alt="" />}
+                      <span><strong>{asset.canonical_name}</strong><small>{asset.kind} · {reference.role} · v{version.version_number}</small></span>
+                    </label>
+                  ));
+                })}
+              </div>
+              <label className="first-frame-instruction">構圖要求<textarea value={firstFrameInstruction} onChange={(event) => setFirstFrameInstruction(event.target.value)} /></label>
+              <div className="first-frame-constraints">
+                <label>必須鎖定（每行一項）<textarea value={firstFrameLockedFacts} onChange={(event) => setFirstFrameLockedFacts(event.target.value)} /></label>
+                <label>禁止改變（每行一項）<textarea value={firstFrameForbidden} onChange={(event) => setFirstFrameForbidden(event.target.value)} /></label>
+              </div>
+              <button className="primary-button" onClick={() => void createFirstFrameReview()} disabled={firstFrameBusy || firstFrameSelectedRefs.length < 2 || !selectedShot}>
+                {firstFrameBusy ? "提交合成任務…" : "建立首幀合成審核"}
+              </button>
+            </div>}
             <div className="first-frame-load">
               <label>Review ID<input value={firstFrameReviewId} onChange={(e) => setFirstFrameReviewId(e.target.value)} placeholder="貼上已建立的 review_id" /></label>
               <button className="small-button" onClick={() => void loadFirstFrameReview()} disabled={firstFrameBusy}>{firstFrameBusy ? "處理中…" : "載入首幀審核"}</button>
