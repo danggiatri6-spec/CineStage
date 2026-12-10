@@ -34,3 +34,11 @@ Persist worker heartbeats if discovery must survive restarts; use database time 
 Each submission attempt uses a distinct queue task ID (`<generation-job-id>:attempt:<n>`) so a retry does not collide with the prior failed worker task. The stable generation job ID and idempotency key remain in the payload for tracing and downstream provider idempotency.
 
 This adapter only dispatches work to the worker queue. A worker must still execute the appropriate model/provider adapter and report status through the orchestration boundary. It does not claim that model rendering is implemented.
+
+## Result bridge and idempotent enqueue
+
+`WorkerResultBridge` connects a committed worker result back to `GenerationOrchestrator`. A worker first completes/fails its task through the coordinator using the current lease token; the bridge then validates the generation job ID, provider task ID, and attempt number before recording succeeded/failed on the generation job. Retryable failures remain failed until the orchestration retry policy explicitly schedules another attempt.
+
+Worker task IDs are stable per generation attempt. Enqueueing the same ID with the same immutable target/payload/attempt budget returns the existing task; reusing that ID with different immutable input fails with `TASK_ID_CONFLICT`. This makes an ambiguous repeat of the same dispatch safe without allowing payload replacement.
+
+The queue commit and orchestrator status write are two separate persistence operations, not a distributed transaction. If the second write fails, call bridge `reconcile(taskId)` to apply the already-committed terminal result. Production deployments should persist a result-outbox/reconciliation record and run a repair loop; do not claim exactly-once execution.
