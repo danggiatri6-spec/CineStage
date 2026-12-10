@@ -104,8 +104,13 @@ class ComfyUIProvider:
         return result
 
     def submit(self, *, route: str, prompt_package: dict[str, Any], idempotency_key: str) -> ProviderSubmission:
-        if route != "video":
-            raise ProviderConfigurationError("this ComfyUI adapter currently supports the video route only")
+        if route not in {"image", "video"}:
+            raise ProviderConfigurationError("ComfyUI supports only image and video generation routes")
+        allowed_tasks = (
+            {"text_to_image", "image_to_image", "unknown"}
+            if route == "image"
+            else {"image_to_video", "text_to_video", "unknown"}
+        )
         selection = prompt_package.get("comfyui_workflow")
         if not isinstance(selection, dict):
             raise ProviderConfigurationError("prompt_package.comfyui_workflow selection is required")
@@ -113,8 +118,8 @@ class ComfyUIProvider:
         workflow = self.workflows.get(workflow_id)
         if workflow is None or selection.get("version") != workflow.version:
             raise ProviderConfigurationError("approved ComfyUI workflow/version is not registered")
-        if workflow.task not in {"unknown", "image_to_video", "text_to_video"}:
-            raise ProviderConfigurationError(f"workflow task {workflow.task!r} is incompatible with video route")
+        if workflow.task not in allowed_tasks:
+            raise ProviderConfigurationError(f"workflow task {workflow.task!r} is incompatible with {route} route")
         if workflow.unresolved_node_classes:
             raise ProviderConfigurationError(
                 "workflow has unresolved node classes: " + ", ".join(workflow.unresolved_node_classes)
