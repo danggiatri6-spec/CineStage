@@ -248,3 +248,60 @@ def test_recommend_for_shot_uses_only_explicit_structured_intent_fields():
     assert "film.shot.beat_prompt_structure" in ids
     assert "film.scene.visual_bible_lock" in ids
     assert all(item["selection_status"] in {"needs_inputs", "ready_for_review"} for item in results)
+
+
+def test_compose_for_shot_builds_role_stack_and_preserves_creator_locks():
+    repository = TemplateRepository.from_directory(ROOT)
+    intent = StructuredShotIntent(
+        task="image_to_video",
+        input_mode="image",
+        duration_seconds=4,
+        source_shot_id="shot-compose-01",
+        source_reference_ids=("keyframe-01",),
+        scene_context="approved kitchen interior",
+        subjects=("approved character A",),
+        action_beats=({
+            "start_seconds": 0,
+            "end_seconds": 2,
+            "subject": "character A",
+            "action": "turns toward the doorway",
+        },),
+        camera=CameraPlan(framing="medium close-up", movement="slow push in"),
+        sound=SoundPlan(effects=("footsteps",)),
+        locked_visual_facts=("red coat remains unchanged",),
+        creator_constraints=("keep the doorway on screen right",),
+        forbidden_changes=("do not add another person",),
+    )
+    plan = repository.compose_for_shot(
+        intent,
+        available_inputs=("shot_intent", "character_id"),
+    )
+    assert plan["shot_id"] == "shot-compose-01"
+    assert plan["roles"]["scene"]["template_id"] == "film.scene.visual_bible_lock"
+    assert plan["roles"]["character"]["template_id"] == "film.character.identity_turnaround_sheet"
+    assert plan["roles"]["performance"]["template_id"] == "film.performance.physical_micro_action"
+    assert plan["roles"]["camera"]["template_id"] == "film.shot.camera_lens_emotion"
+    assert plan["creator_locks"]["locked_visual_facts"] == ["red coat remains unchanged"]
+    assert plan["creator_locks"]["forbidden_changes"] == ["do not add another person"]
+    assert plan["execution_performed"] is False
+    assert plan["review_required"] is True
+
+
+def test_compose_for_shot_blocks_ready_status_when_required_assets_are_missing():
+    repository = TemplateRepository.from_directory(ROOT)
+    intent = StructuredShotIntent(
+        task="image_to_video",
+        input_mode="image",
+        duration_seconds=3,
+        source_shot_id="shot-compose-02",
+        source_reference_ids=("keyframe-02",),
+        scene_context="new train station",
+        subjects=("main character",),
+    )
+    plan = repository.compose_for_shot(intent)
+    assert plan["status"] == "needs_inputs"
+    assert plan["missing_required_inputs"]
+    assert all(
+        item is None or item["selection_status"] in {"needs_inputs", "ready_for_review"}
+        for item in plan["roles"].values()
+    )
