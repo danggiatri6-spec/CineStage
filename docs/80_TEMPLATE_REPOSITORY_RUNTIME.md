@@ -18,6 +18,8 @@ The original source files remain under `template-sources/`; the facade indexes m
 - `get_shot_preset(template_id)`: normalized camera preset.
 - `get_workflow(workflow_id)`: imported workflow descriptor.
 - `search(category=None, tags=(), query=None)`: category/tag/text search over canonical method templates.
+- `search_shot_presets(query=None, tags=())` and `search_workflows(query=None, task=None)`: specialized catalog search.
+- `search_all(query=None)`: unified search over all three catalogs; every result carries a `record_type`.
 - `summary()`: counts structured templates, shot presets, imported workflows and workflows marked runtime-tested.
 
 Example:
@@ -67,4 +69,4 @@ print(repository.summary())
 
 ## Test coverage added
 
-The template hub tests validate all 14 JSONL records, search newly extracted production methods, load all three catalog layers, and verify the imported ComfyUI workflows remain explicitly unexecuted.
+The template hub tests validate all 14 JSONL records, search newly extracted production methods, load all three catalog layers, verify unified cross-catalog search, and confirm imported ComfyUI workflows remain explicitly unexecuted.
