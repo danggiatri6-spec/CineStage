@@ -96,10 +96,14 @@ def configure_asset_services(
     # If execution services were installed first, wire the exact same resolver
     # into the worker-facing service. A worker process must configure its own
     # resolver with the same repository, media store, public origin, and secret.
+    scene_repository = getattr(app.state, "scene_repository", None)
+    if scene_repository is not None and app.state.provider_media_resolver is not None:
+        app.state.provider_media_resolver.scene_repository = scene_repository
     execution_service = getattr(app.state, "execution_service", None)
     if execution_service is not None:
         execution_service.media_resolver = app.state.provider_media_resolver
         execution_service.asset_bible_repository = repository
+        execution_service.scene_repository = scene_repository
 
 
 
@@ -117,6 +121,12 @@ def configure_scene_services(app: FastAPI, *, repository, media_store=None) -> N
     app.state.scene_repository = repository
     if media_store is not None:
         app.state.scene_media_store = media_store
+        resolver = getattr(app.state, "provider_media_resolver", None)
+        if resolver is not None and getattr(resolver, "media_store", media_store) is not media_store:
+            raise ValueError("scene references and provider media must share the same content-addressed media store")
+    resolver = getattr(app.state, "provider_media_resolver", None)
+    if resolver is not None:
+        resolver.scene_repository = repository
     execution_service = getattr(app.state, "execution_service", None)
     if execution_service is not None:
         execution_service.scene_repository = repository
