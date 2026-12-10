@@ -475,6 +475,13 @@ def test_approved_first_frame_video_authorization_rejects_revision_shot_mismatch
     })
     assert response.status_code == 409
 
+    Revision.content = {"project_id": "different-project", "shot_id": "shot-1"}
+    cross_project = TestClient(app).post("/api/v1/first-frames/reviews/r/video-authorization", json={
+        "execution_plan": {"plan": {"shot_id": "shot-1"}, "routes": []}, "revision_id": "rev"
+    })
+    assert cross_project.status_code == 404
+
+
 def test_configure_asset_services_installs_tenant_scoped_first_frame_reference_resolver(tmp_path):
     from cinestage.director.api import (
         create_app, configure_asset_services, configure_first_frame_composer,
