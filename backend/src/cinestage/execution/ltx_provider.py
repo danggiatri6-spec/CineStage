@@ -105,6 +105,21 @@ class LtxVideoProvider:
         return prompt
 
     def _image_uri(self, package: dict[str, Any]) -> str | None:
+        approved_first_frame = package.get("approved_first_frame")
+        if approved_first_frame is not None:
+            if (
+                not isinstance(approved_first_frame, dict)
+                or self.first_frame_approval_verifier is None
+                or not self.first_frame_approval_verifier(approved_first_frame)
+            ):
+                raise ProviderConfigurationError("approved first-frame binding is missing or invalid")
+            uri = approved_first_frame.get("uri")
+            parsed = urllib.parse.urlparse(uri or "")
+            if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+                raise ProviderConfigurationError("approved first-frame URI must be secure HTTPS")
+            if approved_first_frame.get("role") != "composite_first_frame":
+                raise ProviderConfigurationError("approved first-frame binding has an invalid role")
+            return uri
         references = []
         for binding in package.get("asset_bindings") or []:
             references.extend(binding.get("reference_images") or [])
