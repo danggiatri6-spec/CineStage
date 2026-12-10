@@ -188,7 +188,7 @@ def test_episode_import_preserves_other_dialogue_lines_in_the_same_shot():
     second_interval = [a for a in final_actions if 2.0 <= a["t"] <= 4.0]
     assert first_interval == [a for a in first_line_actions if a["t"] < 2.0]
     assert second_interval
-    assert second_result["replaced_action_count"] == 0
+    assert second_result["replaced_action_count"] == 3  # safe neutral start-boundary keys
 
 
 def test_replacing_one_line_does_not_remove_other_line_mouth_keys():
