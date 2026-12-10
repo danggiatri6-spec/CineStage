@@ -24,6 +24,30 @@ function findApprovedImageReference(payload) {
   return refs.find(ref => ref.kind === "image" && ref.status === "approved" && typeof ref.uri === "string" && ref.uri.trim()) ?? null;
 }
 
+function throwIfAborted(signal) {
+  if (signal?.aborted) {
+    const error = new PromptEngineError("LTX_ABORTED", "LTX provider execution was aborted by the worker runtime.");
+    error.retryable = false;
+    throw error;
+  }
+}
+
+function delay(ms, signal) {
+  throwIfAborted(signal);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      try { throwIfAborted(signal); } catch (error) { reject(error); }
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 function providerError(code, message, retryable, details = {}) {
   const error = new PromptEngineError(code, message, details);
   error.retryable = retryable;
@@ -94,19 +118,22 @@ export class LtxVideoProvider {
     this.#baseUrl = baseUrl.replace(/\/$/, "");
   }
 
-  async generate({ task, idempotencyKey } = {}) {
+  async generate({ task, idempotencyKey, signal } = {}) {
     const payload = task?.payload?.payload;
     if (task?.target !== "video" || payload?.target !== "video") {
       fail("LTX_VIDEO_TASK_REQUIRED", "LTX provider accepts only compiled video generation tasks.");
     }
+    throwIfAborted(signal);
     const prompt = buildLtxPrompt(payload);
     const imageReference = findApprovedImageReference(payload);
     let imageUri = imageReference?.uri ?? null;
     if (imageUri && !imageUri.startsWith("https://") && !imageUri.startsWith("data:") && !imageUri.startsWith("ltx://")) {
       if (!this.#mediaResolver) fail("LTX_IMAGE_REFERENCE_NOT_ACCESSIBLE", "Image reference is not an HTTPS, data, or LTX storage URI; configure mediaResolver and mediaUploader.", { reference_id: imageReference.reference_id, uri: imageUri });
-      const media = await this.#mediaResolver(structuredClone(imageReference));
+      const media = await this.#mediaResolver(structuredClone(imageReference), { signal });
+      throwIfAborted(signal);
       if (!media || media.body == null || !media.filename || !media.contentType) fail("LTX_MEDIA_RESOLUTION_FAILED", "mediaResolver must return { body, filename, contentType }.");
-      const uploaded = await this.#mediaUploader.upload(media);
+      const uploaded = await this.#mediaUploader.upload(media, { signal });
+      throwIfAborted(signal);
       imageUri = uploaded.uri;
     }
     const endpoint = imageUri ? "image-to-video" : "text-to-video";
@@ -122,10 +149,11 @@ export class LtxVideoProvider {
     }
     const fallbackIdentity = String(task.task_id ?? "ltx");
     const key = suppliedKey ?? ("cs-" + createHash("sha256").update(fallbackIdentity).digest("hex"));
+    throwIfAborted(signal);
     const submitted = await this.#request("/v2/" + endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Idempotency-Key": key },
-      body: JSON.stringify(request)
+      body: JSON.stringify(request), signal
     });
     if (typeof submitted.id !== "string" || !submitted.id) {
       fail("LTX_INVALID_SUBMIT_RESPONSE", "LTX submit response did not contain a job id.");
@@ -133,17 +161,18 @@ export class LtxVideoProvider {
     const deadline = Date.now() + this.#timeoutMs;
     let status;
     while (Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, this.#pollIntervalMs));
+      await delay(this.#pollIntervalMs, signal);
       let pollAttempt = 0;
       while (true) {
         try {
-          status = await this.#request("/v2/" + endpoint + "/" + encodeURIComponent(submitted.id), { method: "GET" });
+          status = await this.#request("/v2/" + endpoint + "/" + encodeURIComponent(submitted.id), { method: "GET", signal });
           break;
         } catch (error) {
           if (error?.retryable !== true || pollAttempt >= this.#pollRetryAttempts || Date.now() >= deadline) throw error;
           const delay = Math.min(this.#pollRetryBaseMs * (2 ** pollAttempt), Math.max(1, deadline - Date.now()));
           pollAttempt += 1;
-          await new Promise(resolve => setTimeout(resolve, delay));
+          await globalThis.setTimeout(() => {}, 0);
+          await delay(Math.min(this.#pollRetryBaseMs * (2 ** (pollAttempt - 1)), Math.max(1, deadline - Date.now())), signal);
         }
       }
       if (status.status === "completed") break;
@@ -158,6 +187,7 @@ export class LtxVideoProvider {
     if (status?.status !== "completed") {
       throw providerError("LTX_POLL_TIMEOUT", "LTX generation exceeded the configured polling timeout.", true, { provider_job_id: submitted.id });
     }
+    throwIfAborted(signal);
     const videoUrl = status.result?.video_url;
     if (typeof videoUrl !== "string" || !videoUrl.startsWith("https://")) {
       fail("LTX_VIDEO_URL_MISSING", "Completed LTX job did not return a secure video_url.");
@@ -166,8 +196,10 @@ export class LtxVideoProvider {
       url: videoUrl,
       filename: task.task_id + ".mp4",
       contentType: "video/mp4",
-      metadata: { provider: "ltx", provider_job_id: submitted.id, model: this.#model, shot_id: payload.shot_id }
+      metadata: { provider: "ltx", provider_job_id: submitted.id, model: this.#model, shot_id: payload.shot_id },
+      signal
     });
+    throwIfAborted(signal);
     if (!stored || typeof stored.uri !== "string" || !stored.uri) {
       fail("LTX_OUTPUT_PERSIST_FAILED", "Output store must return a durable uri.");
     }
@@ -191,6 +223,7 @@ export class LtxVideoProvider {
         headers: { Authorization: "Bearer " + this.#apiKey, ...init.headers }
       });
     } catch (cause) {
+      if (init.signal?.aborted) throwIfAborted(init.signal);
       throw providerError("LTX_NETWORK_ERROR", cause?.message ?? "LTX network request failed.", true);
     }
     let body;
