@@ -150,11 +150,18 @@ def _extract_dependencies(records: list[tuple[str, dict[str, Any], str]],
     grouped: dict[tuple[str, str], set[str]] = {}
     for node_id, node, class_name in records:
         inputs = node.get("inputs", {})
+        candidates: list[tuple[str, Any]] = []
         if isinstance(inputs, dict):
-            for key, value in inputs.items():
-                kind = _dependency_type(class_name, str(key))
-                if kind and isinstance(value, str) and value.strip():
-                    grouped.setdefault((kind, value.strip()), set()).add(node_id)
+            candidates.extend((str(key), value) for key, value in inputs.items())
+        # ComfyUI UI exports commonly store loader/model widget values outside
+        # the graph input links. Named widgets are safer than positional guesses.
+        named = node.get("widgets_values_named", {})
+        if isinstance(named, dict):
+            candidates.extend((str(key), value) for key, value in named.items())
+        for key, value in candidates:
+            kind = _dependency_type(class_name, key)
+            if kind and isinstance(value, str) and value.strip():
+                grouped.setdefault((kind, value.strip()), set()).add(node_id)
     result = [
         WorkflowDependency(dependency_type=kind, name=name, node_ids=tuple(sorted(node_ids)),
                            notes="Extracted from a named workflow input; verify file availability locally.")
@@ -182,12 +189,26 @@ def _extract_prompt_fields(records: list[tuple[str, dict[str, Any], str]]) -> tu
             for key, value in inputs.items():
                 if isinstance(value, str) and value.strip() and key.casefold() in {"text", "prompt", "positive", "negative"}:
                     candidates.append((str(key), value.strip()))
-        # UI exports may store widget text positionally. Preserve it as unknown
-        # rather than guessing which widget corresponds to the text field.
-        if not candidates and isinstance(node.get("widgets_values"), list):
-            for index, value in enumerate(node["widgets_values"]):
-                if isinstance(value, str) and value.strip() and len(value.strip()) >= 8:
-                    candidates.append((f"widgets_values[{index}]", value.strip()))
+        named = node.get("widgets_values_named", {})
+        if isinstance(named, dict):
+            for key, value in named.items():
+                normalized = str(key).casefold()
+                if isinstance(value, str) and value.strip() and (
+                    normalized in {"text", "prompt", "positive", "negative"}
+                    or normalized.endswith(".prompt")
+                    or normalized.endswith(".positive")
+                    or normalized.endswith(".negative")
+                ):
+                    candidates.append((str(key), value.strip()))
+        # Some provider nodes (for example LTX API nodes) expose their prompt
+        # only in positional widgets. Keep such values explicitly unknown;
+        # never infer polarity or silently treat arbitrary note text as prompt.
+        if not candidates and any(token in cls for token in ("image2video", "imagetovideo", "text2video", "texttovideo", "reference")):
+            widgets = node.get("widgets_values")
+            if isinstance(widgets, list):
+                for index, value in enumerate(widgets):
+                    if isinstance(value, str) and value.strip() and len(value.strip()) >= 40:
+                        candidates.append((f"widgets_values[{index}]", value.strip()))
         for input_name, value in candidates:
             cue = f"{title} {input_name}".casefold()
             polarity: PromptPolarity = "negative" if re.search(r"negative|uncond", cue) else (
