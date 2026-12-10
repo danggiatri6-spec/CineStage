@@ -42,6 +42,9 @@ class CameraPlan(BaseModel):
     movement_speed: Literal["slow", "measured", "fast"] | None = None
     focus_behavior: str | None = None
     camera_axis: str | None = None
+    focal_length_mm: float | None = Field(default=None, gt=0, le=1000)
+    aperture_f_stop: float | None = Field(default=None, gt=0, le=128)
+    notes: str | None = None
 
 
 class SoundPlan(BaseModel):
@@ -156,6 +159,9 @@ class StructuredPromptCompiler:
             ("Movement speed", intent.camera.movement_speed),
             ("Focus behavior", intent.camera.focus_behavior),
             ("Camera axis", intent.camera.camera_axis),
+            ("Focal length", f"{intent.camera.focal_length_mm:g}mm" if intent.camera.focal_length_mm else None),
+            ("Aperture", f"f/{intent.camera.aperture_f_stop:g}" if intent.camera.aperture_f_stop else None),
+            ("Camera notes", intent.camera.notes),
         ):
             if value:
                 camera_parts.append(f"{label}: {value}")
