@@ -45,3 +45,20 @@ test("in-memory LTX job store is idempotent for identical records", async () => 
   assert.deepEqual(await store.put(record), record);
   assert.deepEqual(await store.put(record), record);
 });
+
+
+test("JSON LTX job store serializes concurrent inserts without losing records", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cinestage-ltx-store-"));
+  const filePath = join(dir, "jobs.json");
+  try {
+    const store = new JsonFileLtxJobStore({ filePath });
+    const second = { ...record, key: "ltx:task-2", task_id: "task-2", provider_job_id: "provider-2" };
+    const third = { ...record, key: "ltx:task-3", task_id: "task-3", provider_job_id: "provider-3" };
+    await Promise.all([store.put(second), store.put(third)]);
+    const restarted = new JsonFileLtxJobStore({ filePath });
+    assert.deepEqual(await restarted.get(second.key), second);
+    assert.deepEqual(await restarted.get(third.key), third);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
