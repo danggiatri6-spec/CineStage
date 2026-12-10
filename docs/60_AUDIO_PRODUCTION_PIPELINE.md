@@ -117,3 +117,6 @@ The audio-production branch now contains the renderer-neutral PerformanceTrack a
 The shot-aware bridge also checks take-to-line identity, line placement inside the shot, take duration against the allocated dialogue frames, and shot bounds. It converts the take-relative sample clock to the shot-local sample clock, creates viseme keyframes, and projects only the three verified Puppet channels: `mouth_open`, `mouth_w`, and `mouth_round`.
 
 Validation includes deterministic bridge tests and an opt-in real pinned CelStudio smoke test that compiles the resulting keys into the actual Puppet channels. This validates the native integration path, not the quality or accuracy of an upstream aligner. No speech recognition, forced aligner, or production TTS provider is bundled or claimed.
+
+
+Production import gate: the Episode lip-sync commit endpoint now requires the SpeechTake review state to be explicitly `approved`. If a DialogueLine declares a `shot_id`, it must match the target Episode shot. This prevents unreviewed provider output or a line accidentally routed to another shot from silently changing a native Puppet timeline. The operation remains revision-checked and requires explicit approval before replacing existing mouth keys.
