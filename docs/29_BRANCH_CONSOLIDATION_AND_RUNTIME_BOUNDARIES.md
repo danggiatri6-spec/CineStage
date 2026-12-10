@@ -127,3 +127,37 @@ Extend the existing logical continuity validator with an optional post-generatio
 ## Known verification limits at audit time
 
 This was a source/branch-tree audit using GitHub contents and tree APIs. It did not execute repository tests locally. Branch Actions status, merge conflicts, exact merge-base ancestry, and actual ComfyUI/Wan/LTX media generation still require separate verification. This document is an architecture and consolidation proposal, not a claim that merges or provider execution have completed.
+
+## Second audit delta — ancestry and CI evidence (2026-12-10)
+
+A follow-up GitHub compare audit found that several stacked PR branches are not current descendants of their stated base branches. This changes the integration order: do not treat the PR stack as a clean linear chain.
+
+Verified compare results at this audit point:
+
+| Base | Head | Ahead | Behind | Interpretation |
+|---|---|---:|---:|---|
+| `feature/director-core-v1` | `mvp/release-candidate` | 113 | 0 | Release candidate is a clean descendant of the Director baseline. |
+| `feature/director-core-v1` | `work/ai-video-control-pipeline` | 172 | 0 | AI execution is also a clean descendant of the same baseline. |
+| `work/ai-video-control-pipeline` | `work/shot-take-history` | 5 | 80 | Take History branch is stale/diverged from its PR base. |
+| `work/ai-video-control-pipeline` | `work/structured-prompt-compiler` | 8 | 80 | Prompt Compiler branch is stale/diverged from its PR base. |
+| `work/structured-prompt-compiler` | `work/template-hub-foundation` | 40 | 0 | Template Hub foundation is a clean descendant of Prompt Compiler. |
+| `work/template-hub-foundation` | `work/template-workflow-intelligence` | 128 | 0 | Template intelligence is a clean descendant of Template Hub foundation. |
+| `work/template-workflow-intelligence` | `work/film-project-research-registry` | 7 | 91 | Research registry branch is stale/diverged from its PR base. |
+| `work/real-production-e2e` | `work/audio-production-pipeline` | 95 | 0 | Audio production is a clean descendant of the real E2E branch. |
+
+### Consequences
+
+1. PR #30 and PR #31 must be rebased or otherwise reconciled with the current AI execution base before integration. Their current branch tips do not contain 80 commits that are already on the PR base. Review the four/seven-file deltas against the current base and resolve the workflow-file changes deliberately; do not merge the stale branch tip blindly.
+2. PR #36 must be reconciled with the current Template Intelligence branch; it is 91 commits behind its stated base. Its research/composer additions are small, but its scene continuity delta needs conflict-aware review.
+3. The PC release candidate and AI execution branches are sibling descendants of `feature/director-core-v1`, not one containing the other. Their integration requires an explicit merge-base conflict review. This is the main product integration junction.
+4. The Template Hub / Template Intelligence line is internally linear. Its immediate CI blocker was independently identified as malformed literal backslash-n sequences in `backend/src/cinestage/execution/template_input_contracts.py` (Python SyntaxError during pytest collection).
+5. That syntax defect was corrected on `work/template-workflow-intelligence` in commit `aafae7220f20303bfac4e4b33635491b18c3de37`. The resulting PR #35 check was queued as run `48488572219` at the time of this note. It is not yet a passing check; wait for the run and inspect any subsequent test failures.
+6. The branch-specific backend workflow uses pull_request path filters, so the corrective commit is expected to be validated through PR #35's pull_request event. Do not infer a push check exists for every feature branch.
+
+### Revised integration order
+
+- Keep `mvp/release-candidate` and `work/ai-video-control-pipeline` as sibling inputs to a dedicated integration branch; neither should overwrite the other.
+- Reconcile PR #30 and PR #31 against the current AI execution base before integrating Take History and Prompt Compiler.
+- Integrate the linear Template Hub chain only after PR #35's backend tests pass; then reconcile PR #36 against the updated Template Intelligence base.
+- Integrate audio from its clean E2E descendant only after verifying its runtime dependency and timeline API compatibility with the chosen integration branch.
+- Preserve all PRs as open until the integration branch has passing CI and an actual end-to-end artifact. No merge was performed by this audit.
