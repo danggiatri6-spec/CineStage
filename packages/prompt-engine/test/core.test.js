@@ -6,6 +6,7 @@ const shot = {
   shot_id: "s1", scene_id: "sc1", sequence: 1,
   assets: { character_ids: ["c1"], location_id: "l1", wardrobe_ids: ["w1"], prop_ids: ["p1"], style_asset_id: null },
   generation_targets: ["image", "video", "native_animation"],
+  continuity_contract: { character_appearance: "locked", wardrobe: "locked", location_layout: "locked" },
   shot_direction: { shot_size: "medium", camera_angle: "eye level", camera_motion: "push in", character_action: "turns toward doorway", facial_expression: "concern", gaze_direction: "doorway", duration_seconds: 4, fps: 24, timed_beats: [] },
   animation_tracks: [{ track_id: "body", target_asset_id: "c1", property: "root.position", interpolation: "linear", keyframes: [{ time_seconds: 0, value: [0,0,0] }, { time_seconds: 4, value: [1,0,0] }] }]
 };
