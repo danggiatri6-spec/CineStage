@@ -1,0 +1,249 @@
+{
+  "catalog_version": "1.0.0",
+  "source_repository": "Comfy-Org/workflow_templates",
+  "source_commit": "122c445307a8af3e48d1e62e95e75b7bfa521ece",
+  "records": [
+    {
+      "workflow_id": "comfyui.seedance2.0.r2v.real.human",
+      "title": "seedance2 0 r2v real human",
+      "source": {
+        "repository": "Comfy-Org/workflow_templates",
+        "commit_sha": "122c445307a8af3e48d1e62e95e75b7bfa521ece",
+        "file_path": "templates/api_seedance2_0_r2v_real_human.json",
+        "source_url": "https://github.com/Comfy-Org/workflow_templates/blob/122c445307a8af3e48d1e62e95e75b7bfa521ece/templates/api_seedance2_0_r2v_real_human.json"
+      },
+      "preserved_path": "template-sources/comfyui/api_seedance2_0_r2v_real_human.json",
+      "format": "comfyui_ui",
+      "workflow_task": "reference_to_video",
+      "node_count": 10,
+      "node_types": [
+        "ByteDance2ReferenceNodeV2",
+        "ByteDanceCreateImageAsset",
+        "ByteDanceCreateVideoAsset",
+        "LoadImage",
+        "MarkdownNote",
+        "SaveText",
+        "SaveVideo"
+      ],
+      "input_ports": [
+        {
+          "node_type": "ByteDanceCreateVideoAsset",
+          "name": "video",
+          "data_type": "VIDEO"
+        },
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "name": "model.reference_images.image_1",
+          "data_type": "IMAGE"
+        },
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "name": "model.reference_videos.video_1",
+          "data_type": "VIDEO"
+        },
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "name": "model.reference_audios.audio_1",
+          "data_type": "AUDIO"
+        },
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "name": "model.reference_assets.asset_2",
+          "data_type": "STRING"
+        }
+      ],
+      "prompt_fields": [
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "field": "model.prompt",
+          "character_count": 576
+        }
+      ],
+      "status": "imported_not_executed"
+    },
+    {
+      "workflow_id": "comfyui.ltx2.5.i2v",
+      "title": "ltx2 5 i2v",
+      "source": {
+        "repository": "Comfy-Org/workflow_templates",
+        "commit_sha": "122c445307a8af3e48d1e62e95e75b7bfa521ece",
+        "file_path": "templates/api_ltx2_5_i2v.json",
+        "source_url": "https://github.com/Comfy-Org/workflow_templates/blob/122c445307a8af3e48d1e62e95e75b7bfa521ece/templates/api_ltx2_5_i2v.json"
+      },
+      "preserved_path": "template-sources/comfyui/api_ltx2_5_i2v.json",
+      "format": "comfyui_ui",
+      "workflow_task": "image_to_video",
+      "node_count": 3,
+      "node_types": [
+        "LoadImage",
+        "LtxApi25ImageToVideo",
+        "SaveVideo"
+      ],
+      "input_ports": [
+        {
+          "node_type": "LtxApi25ImageToVideo",
+          "name": "last_frame",
+          "data_type": "IMAGE"
+        }
+      ],
+      "prompt_fields": [],
+      "status": "imported_not_executed"
+    },
+    {
+      "workflow_id": "comfyui.kling4.i2v",
+      "title": "kling4 i2v",
+      "source": {
+        "repository": "Comfy-Org/workflow_templates",
+        "commit_sha": "122c445307a8af3e48d1e62e95e75b7bfa521ece",
+        "file_path": "templates/api_kling4_i2v.json",
+        "source_url": "https://github.com/Comfy-Org/workflow_templates/blob/122c445307a8af3e48d1e62e95e75b7bfa521ece/templates/api_kling4_i2v.json"
+      },
+      "preserved_path": "template-sources/comfyui/api_kling4_i2v.json",
+      "format": "comfyui_ui",
+      "workflow_task": "image_to_video",
+      "node_count": 4,
+      "node_types": [
+        "Kling4ImageToVideoNode",
+        "LoadImage",
+        "MarkdownNote",
+        "SaveVideo"
+      ],
+      "input_ports": [
+        {
+          "node_type": "Kling4ImageToVideoNode",
+          "name": "model.middle_frames.middle_frame_1",
+          "data_type": "IMAGE"
+        },
+        {
+          "node_type": "Kling4ImageToVideoNode",
+          "name": "model.last_frame",
+          "data_type": "IMAGE"
+        }
+      ],
+      "prompt_fields": [
+        {
+          "node_type": "Kling4ImageToVideoNode",
+          "field": "model.prompt",
+          "character_count": 693
+        }
+      ],
+      "status": "imported_not_executed"
+    },
+    {
+      "workflow_id": "comfyui.bytedance.seedance2.5.flash.i2v",
+      "title": "bytedance seedance2 5 flash i2v",
+      "source": {
+        "repository": "Comfy-Org/workflow_templates",
+        "commit_sha": "122c445307a8af3e48d1e62e95e75b7bfa521ece",
+        "file_path": "templates/api_bytedance_seedance2_5_flash_i2v.json",
+        "source_url": "https://github.com/Comfy-Org/workflow_templates/blob/122c445307a8af3e48d1e62e95e75b7bfa521ece/templates/api_bytedance_seedance2_5_flash_i2v.json"
+      },
+      "preserved_path": "template-sources/comfyui/api_bytedance_seedance2_5_flash_i2v.json",
+      "format": "comfyui_ui",
+      "workflow_task": "image_to_video",
+      "node_count": 4,
+      "node_types": [
+        "ByteDance2ReferenceNodeV2",
+        "LoadImage",
+        "MarkdownNote",
+        "SaveVideo"
+      ],
+      "input_ports": [
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "name": "model.reference_images.image_2",
+          "data_type": "IMAGE"
+        },
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "name": "model.reference_videos.video_1",
+          "data_type": "VIDEO"
+        },
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "name": "model.reference_videos.video_2",
+          "data_type": "VIDEO"
+        },
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "name": "model.reference_audios.audio_1",
+          "data_type": "AUDIO"
+        },
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "name": "model.reference_assets.asset_1",
+          "data_type": "STRING"
+        }
+      ],
+      "prompt_fields": [
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "field": "model.prompt",
+          "character_count": 2917
+        }
+      ],
+      "status": "imported_not_executed"
+    },
+    {
+      "workflow_id": "comfyui.seedance2.5.blockout.to.video",
+      "title": "seedance2 5 blockout to video",
+      "source": {
+        "repository": "Comfy-Org/workflow_templates",
+        "commit_sha": "122c445307a8af3e48d1e62e95e75b7bfa521ece",
+        "file_path": "templates/api_seedance2_5_blockout_to_video.json",
+        "source_url": "https://github.com/Comfy-Org/workflow_templates/blob/122c445307a8af3e48d1e62e95e75b7bfa521ece/templates/api_seedance2_5_blockout_to_video.json"
+      },
+      "preserved_path": "template-sources/comfyui/api_seedance2_5_blockout_to_video.json",
+      "format": "comfyui_ui",
+      "workflow_task": "reference_video_to_video",
+      "node_count": 8,
+      "node_types": [
+        "ByteDance2ReferenceNodeV2",
+        "LoadImage",
+        "LoadVideo",
+        "MarkdownNote",
+        "SaveVideo"
+      ],
+      "input_ports": [
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "name": "model.reference_images.image_5",
+          "data_type": "IMAGE"
+        },
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "name": "model.reference_videos.video_2",
+          "data_type": "VIDEO"
+        },
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "name": "model.reference_audios.audio_1",
+          "data_type": "AUDIO"
+        },
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "name": "model.reference_audios.audio_2",
+          "data_type": "AUDIO"
+        },
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "name": "model.reference_assets.asset_1",
+          "data_type": "STRING"
+        },
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "name": "model.reference_assets.asset_2",
+          "data_type": "STRING"
+        }
+      ],
+      "prompt_fields": [
+        {
+          "node_type": "ByteDance2ReferenceNodeV2",
+          "field": "model.prompt",
+          "character_count": 2316
+        }
+      ],
+      "status": "imported_not_executed"
+    }
+  ]
+}
