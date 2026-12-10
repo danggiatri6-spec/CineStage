@@ -6,7 +6,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from .scene_continuity import ScenePackage
+from cinestage.execution.scene_continuity import ScenePackage
 
 
 class SceneConflictError(RuntimeError):
