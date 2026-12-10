@@ -44,3 +44,18 @@ Worker task IDs are stable per generation attempt. Enqueueing the same ID with t
 The queue commit and orchestrator status write are two separate persistence operations, not a distributed transaction. If the second write fails, call bridge `reconcile(taskId)` to apply the already-committed terminal result. Production deployments should persist a result-outbox/reconciliation record and run a repair loop; do not claim exactly-once execution.
 
 Cancellation through WorkerQueueTransport now invalidates queued or leased worker tasks and removes their lease so a late worker cannot commit. Production stores must implement this operation transactionally; the in-memory store is only a reference implementation.
+
+## Provider execution runtime
+
+`GenerationWorkerRuntime` is the worker-side execution loop. It heartbeats the worker, claims one compatible task, dispatches by target (`image`, `video`, or `native_animation`) to an injected provider adapter, then commits the output through `WorkerResultBridge`. A provider adapter implements:
+
+```js
+{
+  async generate({ task, idempotencyKey }) {
+    // Call the provider's documented API; return a durable output descriptor.
+    return { media_uri: "object-storage://...", content_type: "video/mp4" };
+  }
+}
+```
+
+The runtime does not embed API keys, endpoints, provider-specific request fields, polling rules, or undocumented model limits. Those belong in separately versioned provider adapters and secure deployment configuration. Provider output must be durable and addressable; raw in-memory media buffers should be uploaded by the adapter before returning. The runtime currently executes one task per call; a long-running worker service must loop, heartbeat leases during long provider calls, handle shutdown/cancellation, and reconcile ambiguous provider outcomes using provider-side idempotency.
