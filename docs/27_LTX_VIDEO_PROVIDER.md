@@ -69,6 +69,6 @@ The current adapter uses explicit configured duration and output settings. It do
   ```
 - It currently polls within one worker call. For very long jobs, a production deployment should split submit and poll into durable workflow steps so a worker lease is not held for the entire generation.
 - The provider's resolver is an application boundary: it must authorize asset access and return bytes from the local/project asset store. Do not accept arbitrary filesystem paths from untrusted job payloads.
-- Cancellation of an in-flight LTX provider job is not implemented; cancelling the CineStage queue task fences local result writes but may not stop remote billing/work.
+- Worker lease loss or local queue cancellation now passes an `AbortSignal` into the provider and stops local polling/delays. The LTX API's documented generation flow exposes submit/status/download; no remote cancel operation is documented here, so aborting locally does **not** cancel the upstream generation or guarantee billing stops. The worker result is fenced and cannot be committed after cancellation. A durable submit/poll workflow with persisted provider job IDs is still required for crash recovery.
 - `FileSystemOutputStore` is a desktop/single-machine option. Cloud deployments should inject an object-storage adapter and return a durable cloud URI.
 - API credentials, output storage, provider job recovery, and account quota management are deployment responsibilities.
