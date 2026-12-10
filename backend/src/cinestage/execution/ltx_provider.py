@@ -142,29 +142,19 @@ class LtxVideoProvider:
         provider_job_id = response.get("id")
         if not isinstance(provider_job_id, str) or not provider_job_id:
             raise RuntimeError("LTX submit response did not include job id")
-        return ProviderSubmission(provider_job_id=provider_job_id)
+        return ProviderSubmission(provider_job_id=f"{endpoint}:{provider_job_id}")
 
     def poll(self, provider_job_id: str) -> ProviderStatus:
         if not provider_job_id:
             raise ValueError("provider_job_id is required")
-        # API route is selected from the persisted CineStage job package by the
-        # execution adapter in future revisions; query both documented task routes
-        # only when the first response explicitly says the job is unknown.
-        last_error: Exception | None = None
-        for endpoint in ("text-to-video", "image-to-video"):
-            try:
-                status = self.client.request_json(
-                    "GET", f"/v2/{endpoint}/{urllib.parse.quote(provider_job_id, safe='')}"
-                )
-                break
-            except Exception as exc:
-                last_error = exc
-                if getattr(exc, "retryable", False):
-                    raise
-        else:
-            if last_error:
-                raise last_error
-            raise RuntimeError("LTX job status unavailable")
+        if ":" not in provider_job_id:
+            raise ValueError("provider_job_id is missing its persisted LTX endpoint prefix")
+        endpoint, upstream_id = provider_job_id.split(":", 1)
+        if endpoint not in {"text-to-video", "image-to-video"} or not upstream_id:
+            raise ValueError("provider_job_id has an invalid LTX endpoint prefix")
+        status = self.client.request_json(
+            "GET", f"/v2/{endpoint}/{urllib.parse.quote(upstream_id, safe='')}"
+        )
         state = status.get("status")
         if state in {"pending", "processing"}:
             return ProviderStatus("queued" if state == "pending" else "running")
@@ -180,7 +170,7 @@ class LtxVideoProvider:
             raise RuntimeError("completed LTX job did not return a secure video_url")
         descriptor = self.output_persister({
             "provider_id": self.provider_id, "model_id": self.model_id,
-            "provider_job_id": provider_job_id, "video_url": video_url,
+            "provider_job_id": upstream_id, "video_url": video_url,
             "content_type": "video/mp4", "filename": f"{provider_job_id}.mp4",
             "duration_seconds": result.get("duration", self.duration_seconds),
             "resolution": self.resolution, "fps": self.fps,
