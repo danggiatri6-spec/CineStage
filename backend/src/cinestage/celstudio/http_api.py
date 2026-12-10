@@ -652,9 +652,19 @@ def register_series_speech_take(
     store = getattr(request.app.state, "speech_review_store", None)
     if store is None:
         raise HTTPException(status_code=503, detail="Authoritative speech review store is not configured")
+    dialogue_store = getattr(request.app.state, "dialogue_line_store", None)
+    if dialogue_store is None:
+        raise HTTPException(status_code=503, detail="Authoritative dialogue line store is not configured")
+    if "dialogue:read" not in principal.scopes:
+        raise HTTPException(status_code=403, detail="missing required scope: dialogue:read")
     try:
+        dialogue_store.get(
+            payload.take.line_id, tenant_id=principal.tenant_id, project_id=principal.project_id,
+        )
         record = store.register(payload.take, tenant_id=principal.tenant_id, project_id=principal.project_id)
         return {key: value for key, value in record.items() if key != "take"} | {"take": record["take"].model_dump(mode="json")}
+    except DialogueLineNotFound as exc:
+        raise HTTPException(status_code=404, detail="Dialogue line not found") from exc
     except SpeechReviewConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
