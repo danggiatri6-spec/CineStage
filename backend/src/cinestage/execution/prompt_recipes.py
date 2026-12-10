@@ -22,7 +22,7 @@ class PromptRecipe(BaseModel):
     model_id: str | None = None
     task: PromptTask
     input_mode: PromptInputMode
-    section_order: tuple[str, ...] = ("scene", "action", "camera", "lighting", "style", "dialogue", "sound", "continuity", "reference_visual_description")
+    section_order: tuple[str, ...] = ("project_style_directive", "scene", "action", "camera", "lighting", "style", "dialogue", "sound", "continuity", "reference_visual_description")
     include_reference_visual_description: bool = True
     negative_prompt_mode: NegativePromptMode = "unsupported"
     positive_instructions: tuple[str, ...] = ()
@@ -35,7 +35,7 @@ class PromptRecipe(BaseModel):
 
     @model_validator(mode="after")
     def validate_provenance(self):
-        allowed = {"scene", "action", "camera", "lighting", "style", "dialogue", "sound", "continuity", "reference_visual_description"}
+        allowed = {"scene", "action", "camera", "lighting", "style", "dialogue", "sound", "continuity", "reference_visual_description", "project_style_directive"}
         if len(self.section_order) != len(set(self.section_order)):
             raise ValueError("section_order entries must be unique")
         if any(section not in allowed for section in self.section_order):
@@ -138,7 +138,7 @@ class PromptRecipeRegistry:
             value = values.get(key)
             if value and isinstance(value, str) and value.strip():
                 sections.append(f"{key.replace('_', ' ').title()}: {value.strip()}")
-            elif key in {"scene", "action", "camera", "lighting", "style", "dialogue", "sound", "continuity"}:
+            elif key in {"scene", "action", "camera", "lighting", "style", "dialogue", "sound", "continuity", "project_style_directive"}:
                 omitted.append(key)
         prompt = "\n".join(sections)
         if recipe.positive_instructions:
