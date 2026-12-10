@@ -6,6 +6,7 @@ client and a project-authorized media URI resolver.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
@@ -52,6 +53,7 @@ def review_contact_sheet(
     image_uri: str,
     client: RemoteVLMClient,
     context: dict[str, Any],
+    allowed_media_hosts: frozenset[str],
 ) -> ContinuityReview:
     """Call an injected remote VLM using a signed HTTPS image URI.
 
@@ -60,8 +62,11 @@ def review_contact_sheet(
     standalone browser request.
     """
     parsed = urlparse(image_uri)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-        raise ValueError("remote VLM image_uri must be an authenticated HTTPS media URL")
+    allowed_hosts = {host.lower().rstrip(".") for host in allowed_media_hosts if isinstance(host, str)}
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+            or parsed.port not in (None, 443) or parsed.fragment
+            or parsed.hostname.lower().rstrip(".") not in allowed_hosts):
+        raise ValueError("remote VLM image_uri must use an allow-listed HTTPS media host")
     if not isinstance(context, dict) or not context.get("project_id") or not context.get("shot_ids"):
         raise ValueError("server-resolved project_id and shot_ids are required")
     prompt = _CONTINUITY_PROMPT + "\nApproved continuity context:\n" + str(context)
