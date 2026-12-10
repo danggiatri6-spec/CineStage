@@ -19,7 +19,7 @@ export class ImageCompiler {
       shot_id: shot.shot_id,
       composition: { shot_size: shot.shot_direction.shot_size, camera_angle: shot.shot_direction.camera_angle, camera_height: shot.shot_direction.camera_height, lens: shot.shot_direction.lens, framing: shot.shot_direction.framing },
       subject: { action_pose: shot.shot_direction.character_action, expression: shot.shot_direction.facial_expression, gaze: shot.shot_direction.gaze_direction },
-      immutable_assets: Object.values(assets).map(a => ({ asset_id: a.asset_id, version: a.version, facts: a.facts })),
+      immutable_assets: Object.values(assets).map(a => ({ asset_id: a.asset_id, asset_type: a.asset_type, version: a.version, facts: a.facts })),
       references: refs(assets),
       lighting_intent: shot.shot_direction.lighting_intent
     };
@@ -33,7 +33,7 @@ export class VideoCompiler {
     return {
       target: "video",
       shot_id: shot.shot_id,
-      initial_state: { assets: Object.values(assets).map(a => ({ asset_id: a.asset_id, version: a.version, facts: a.facts })), framing: shot.shot_direction.framing },
+      initial_state: { assets: Object.values(assets).map(a => ({ asset_id: a.asset_id, asset_type: a.asset_type, version: a.version, facts: a.facts })), framing: shot.shot_direction.framing },
       performance: { action: shot.shot_direction.character_action, expression: shot.shot_direction.facial_expression, gaze: shot.shot_direction.gaze_direction, screen_direction: shot.shot_direction.screen_direction },
       camera: { motion: shot.shot_direction.camera_motion, angle: shot.shot_direction.camera_angle, lens: shot.shot_direction.lens },
       timing: { duration_seconds: shot.shot_direction.duration_seconds, fps: shot.shot_direction.fps, beats: structuredClone(shot.shot_direction.timed_beats ?? []) },
