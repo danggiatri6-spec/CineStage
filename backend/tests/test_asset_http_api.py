@@ -246,7 +246,7 @@ def test_generated_video_keyframe_import_creates_unapproved_asset_reference(tmp_
         },
     ))
     app.state.generated_video_store = SimpleNamespace(read_video=lambda digest: b"valid-mp4")
-    jpeg = b"\\xff\\xd8\\xffgenerated-frame\\xff\\xd9"
+    jpeg = b"\xff\xd8\xffgenerated-frame\xff\xd9"
     app.state.video_keyframe_extractor = SimpleNamespace(
         extract_jpeg=lambda data, timestamp_seconds: jpeg,
     )
