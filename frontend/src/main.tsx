@@ -159,7 +159,8 @@ function App() {
     try {
       const response = await request(`/api/v1/first-frames/reviews/${encodeURIComponent(firstFrameReview.review_id)}/approve`, { method: "POST" });
       const descriptor = await response.json();
-      setFirstFrameReview((current) => current ? { ...current, status: "approved" } : current);
+      const refreshed = await request(`/api/v1/first-frames/reviews/${encodeURIComponent(firstFrameReview.review_id)}`);
+      setFirstFrameReview(await refreshed.json());
       setFirstFrameAuthorization({ approval: descriptor });
     } catch (err) { setError(err instanceof Error ? err.message : "首幀批准失敗"); }
     finally { setFirstFrameBusy(false); }
