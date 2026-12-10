@@ -213,10 +213,79 @@ class ExecutionService:
 
     def _resolve_provider_media(self, job: ExecutionJob) -> dict[str, Any]:
         package = dict(job.input_snapshot["prompt_package"])
+        scene_context = ()
         if package.get("scene_bindings"):
-            self._verify_scene_bindings(package, tenant_id=job.tenant_id, project_id=job.project_id)
+            scene_context = self._verify_scene_bindings(
+                package, tenant_id=job.tenant_id, project_id=job.project_id
+            )
+            pinned_context = job.input_snapshot.get("scene_context") or []
+            if len(pinned_context) != len(scene_context):
+                raise ExecutionRejectedError("scene context changed after the generation job was authorized")
+            for pinned, current in zip(pinned_context, scene_context):
+                if pinned.get("scene_revision") != current.get("scene_revision"):
+                    raise ExecutionRejectedError("scene revision changed after the generation job was authorized")
+
         reference_ids = self._reference_ids(package)
-        if not reference_ids:
+        scene_media: dict[str, dict[str, Any]] = {}
+        if scene_context:
+            if self.media_resolver is None:
+                raise ExecutionRejectedError("provider media resolver is required for scene reference images")
+            resolve_scene = getattr(self.media_resolver, "resolve_scene", None)
+            if not callable(resolve_scene):
+                raise ExecutionRejectedError("provider media resolver does not support approved scene references")
+            from .scene_continuity import ScenePackage, ShotSceneBinding
+            now = datetime.now(timezone.utc)
+            scene_reference_groups = []
+            for snapshot in scene_context:
+                binding = ShotSceneBinding.model_validate(snapshot["binding"])
+                scene_package = ScenePackage.model_validate(snapshot["scene_package"])
+                version = next(
+                    item for item in scene_package.versions
+                    if item.scene_version_id == binding.scene_version_id
+                )
+                selected_ids = list(binding.selected_reference_asset_ids)
+                if version.master_reference_asset_id and version.master_reference_asset_id not in selected_ids:
+                    selected_ids.insert(0, version.master_reference_asset_id)
+                resolved_refs = []
+                for asset_id in selected_ids:
+                    reference = next(
+                        (item for item in scene_package.reference_assets if item.asset_id == asset_id),
+                        None,
+                    )
+                    if reference is None or reference.approval != "approved":
+                        raise ExecutionRejectedError("selected scene reference is missing or not approved")
+                    media = resolve_scene(
+                        reference_id=reference.content_sha256,
+                        tenant_id=job.tenant_id, project_id=job.project_id,
+                        scene_id=binding.scene_id, scene_version_id=binding.scene_version_id,
+                        scene_revision=snapshot["scene_revision"],
+                    )
+                    parsed = urlparse(media.uri)
+                    if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+                        raise ExecutionRejectedError("scene media resolver must return an HTTPS URL")
+                    if media.reference_id != reference.content_sha256 or media.content_sha256 != reference.content_sha256:
+                        raise ExecutionRejectedError("scene media resolver returned a mismatched content hash")
+                    if media.mime_type not in {"image/jpeg", "image/png", "image/webp"}:
+                        raise ExecutionRejectedError("scene media resolver returned an unsupported image MIME type")
+                    if media.expires_at.tzinfo is None or media.expires_at <= now:
+                        raise ExecutionRejectedError("scene provider media URL is expired or has no timezone")
+                    resolved = {
+                        "reference_id": media.reference_id, "uri": media.uri,
+                        "mime_type": media.mime_type, "content_sha256": media.content_sha256,
+                        "expires_at": media.expires_at.isoformat(),
+                        "asset_id": asset_id, "role": reference.role,
+                        "viewpoint": reference.viewpoint,
+                    }
+                    scene_media[media.reference_id] = resolved
+                    resolved_refs.append(resolved)
+                scene_reference_groups.append({
+                    "shot_id": binding.shot_id, "scene_id": binding.scene_id,
+                    "scene_version_id": binding.scene_version_id,
+                    "references": resolved_refs,
+                })
+            package["resolved_scene_references"] = scene_reference_groups
+
+        if not reference_ids and not scene_media:
             return package
         if self.media_resolver is None:
             raise ExecutionRejectedError("provider media resolver is not configured")
@@ -224,10 +293,11 @@ class ExecutionService:
         snapshot_id = package.get("asset_snapshot_id")
         snapshot_version = package.get("asset_snapshot_version")
         snapshot_sha256 = package.get("asset_snapshot_sha256")
-        if not snapshot_id or not snapshot_version or not snapshot_sha256:
-            raise ExecutionRejectedError("asset snapshot identity/hash is missing from the immutable job")
-        if context.get("tenant_id") != job.tenant_id or context.get("project_id") != job.project_id:
-            raise ExecutionRejectedError("asset media context does not match the job tenant/project")
+        if reference_ids:
+            if not snapshot_id or not snapshot_version or not snapshot_sha256:
+                raise ExecutionRejectedError("asset snapshot identity/hash is missing from the immutable job")
+            if context.get("tenant_id") != job.tenant_id or context.get("project_id") != job.project_id:
+                raise ExecutionRejectedError("asset media context does not match the job tenant/project")
         resolved_by_id: dict[str, dict[str, Any]] = {}
         shot_reference_ids = {
             reference.get("content_sha256")
@@ -251,8 +321,6 @@ class ExecutionService:
                 raise ExecutionRejectedError("provider media resolver returned an unsupported image MIME type")
             if len(media.content_sha256) != 64 or any(ch not in "0123456789abcdef" for ch in media.content_sha256.lower()):
                 raise ExecutionRejectedError("provider media resolver returned an invalid SHA-256 digest")
-            # Shot manifests use content-addressed SHA-256 IDs. Legacy package
-            # bindings retain their historical opaque reference-ID contract.
             if reference_id in shot_reference_ids and media.content_sha256 != reference_id:
                 raise ExecutionRejectedError("provider media content hash does not match the pinned reference ID")
             expiry = media.expires_at
@@ -263,9 +331,8 @@ class ExecutionService:
                 "mime_type": media.mime_type, "content_sha256": media.content_sha256,
                 "expires_at": expiry.isoformat(),
             }
-        package["resolved_media"] = list(resolved_by_id.values())
-        # Preserve canonical per-shot intent while attaching fresh, signed media
-        # URLs to the exact references each shot uses. Shared references resolve once.
+        combined_media = {**scene_media, **resolved_by_id}
+        package["resolved_media"] = list(combined_media.values())
         shot_manifests = []
         for manifest in self._shot_manifests(package):
             item = dict(manifest)
