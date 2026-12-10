@@ -177,6 +177,19 @@ def load_workflow_catalog(raw_json: str) -> tuple[dict[str, Any], ...]:
     return tuple(records)
 
 
+def _version_key(version: str) -> tuple[tuple[int, int], ...]:
+    """Sort numeric semantic versions numerically; keep non-numeric labels deterministic."""
+    parts = version.split(".")
+    key: list[tuple[int, int]] = []
+    for part in parts:
+        digits = "".join(character for character in part if character.isdigit())
+        if digits and digits == part:
+            key.append((1, int(digits)))
+        else:
+            key.append((0, 0))
+    return tuple(key)
+
+
 class TemplateRepository:
     """Read-only, version-aware facade over normalized templates and inert source catalogs."""
 
@@ -213,7 +226,7 @@ class TemplateRepository:
         candidates = [item for (item_id, _), item in self._template_index.items() if item_id == template_id]
         if version is not None:
             return self._template_index.get((template_id, version))
-        return max(candidates, key=lambda item: item["version"]) if candidates else None
+        return max(candidates, key=lambda item: _version_key(item["version"])) if candidates else None
 
     def get_shot_preset(self, template_id: str) -> dict[str, Any] | None:
         return self._preset_index.get(template_id)
