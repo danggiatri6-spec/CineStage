@@ -53,3 +53,5 @@ export { normalizeAudioTimeline } from "./audio-visual-sync.js";
 export { GenerationOrchestrator } from "./generation-orchestrator.js";
 
 export { JsonFileJobStore } from "./json-file-job-store.js";
+
+export { WorkerCoordinator, InMemoryWorkerLeaseStore } from "./worker-coordinator.js";
