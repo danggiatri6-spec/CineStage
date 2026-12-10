@@ -107,7 +107,7 @@ def test_poll_fails_when_completed_without_output_or_persistence_is_not_durable(
         "status": {"completed": True, "status_str": "success"}, "outputs": {},
     }}
     assert provider.poll("p2").state == "failed"
-    client.responses[("GET", "/history/p2")] = {"p2": {"outputs": {"1": {"images": [{"filename": "x.png"}]}}}}
+    client.responses[("GET", "/history/p2")] = {"p2": {"status": {"completed": True, "status_str": "success"}, "outputs": {"1": {"images": [{"filename": "x.png"}]}}}}
     provider.output_persister = lambda result: {"temporary_url": "https://example.test/x"}
     with pytest.raises(RuntimeError, match="durable asset_uri"):
         provider.poll("p2")
