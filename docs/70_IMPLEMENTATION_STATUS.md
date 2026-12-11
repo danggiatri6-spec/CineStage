@@ -126,3 +126,58 @@ Prefer the labels **Not started / Contract only / Implemented locally / CI verif
 - **Integration boundary:** this adds a new repository implementation but does not silently change the app factory's default repository or migrate existing JSON data. Deployment wiring and an explicit JSON-to-SQLite migration remain separate work.
 - **Verification:** no GitHub Actions runs were returned yet for current head `f3db1392c456139587c8f04330f4f5a995c97daf`; the new code and tests are therefore pending CI. Do not mark this adapter CI-verified until the backend workflow completes.
 - **Operational boundary:** SQLite WAL is appropriate for a local/single-node shared database file. It is not a distributed database and should not be placed on an arbitrary network filesystem as a multi-node coordination mechanism.
+
+
+## 8. Current-head verification and Asset Bible media consistency audit (2026-12-11)
+
+### Current PR head
+
+- PR #42 current head observed during this audit: `2618a976cd78e27244a35918bbca64dd3b280a96`.
+- The four `pull_request` workflow runs associated with this exact head completed successfully:
+  - Director Frontend: [48745685360](https://github.com/danggiatri6-spec/CineStage/actions/runs/48745685360)
+  - First Frame Composer: [48745685338](https://github.com/danggiatri6-spec/CineStage/actions/runs/48745685338)
+  - Frontend Build: [48745685373](https://github.com/danggiatri6-spec/CineStage/actions/runs/48745685373)
+  - Director Core Backend Tests: [48745685462](https://github.com/danggiatri6-spec/CineStage/actions/runs/48745685462)
+- This supersedes earlier statements in this ledger that CI for the SQLite repository commits was still pending. It verifies the configured CI workflows on this exact PR head only; it does not establish live vendor inference, cloud deployment, or production acceptance.
+- PR #42 remains open and Draft, based on `work/multi-reference-first-frame`; it is stacked and must not be merged independently to `main`.
+
+### Media write / metadata persistence audit
+
+Reviewed:
+- `backend/src/cinestage/assets/http_api.py`
+- `backend/src/cinestage/assets/service.py`
+- `backend/src/cinestage/assets/media.py`
+- `backend/src/cinestage/assets/repository.py`
+- `backend/src/cinestage/assets/sqlite_repository.py`
+- `backend/tests/test_asset_http_api.py`
+- `backend/tests/test_asset_media_service.py`
+
+Observed write sequence:
+1. The upload route loads the current Asset Bible.
+2. `AssetMediaService.add_reference_image()` calls `store.put_image()` first. The local store writes a content-addressed file using a temporary file and atomic replacement.
+3. The service constructs a new immutable Asset Bible value with the reference metadata.
+4. The HTTP route then calls `repository.save()` to persist that new Bible revision.
+
+This is not a cross-resource atomic transaction. If metadata persistence fails after the media write, the content-addressed object can remain without a metadata reference. The same digest may also be shared by another request, Bible, tenant or project, so deleting the object immediately on a failed metadata save would be unsafe.
+
+### Required consistency design (not yet implemented)
+
+- Do not attempt a pretend distributed transaction between the metadata database and media/object storage.
+- Treat media objects as immutable, content-addressed blobs. Metadata references are the authoritative reachability roots.
+- Add a durable upload/staging record with states such as `staged`, `committed`, and `expired`, scoped by tenant/project/Bible/asset/version and a stable upload idempotency key.
+- Persist request fingerprints so a repeated key with identical bytes and semantic metadata returns the same result; reuse of the same key with different bytes or role/view must fail with HTTP 409.
+- The metadata commit must atomically persist the new Bible revision and mark the corresponding staged media reference committed in the same database transaction. This requires a repository capability beyond the current two-method `get/save` protocol.
+- Garbage collection must use a grace period and a durable reference/lease check. It must never delete an object merely because one request's metadata save failed; another scope may reference the same digest.
+- For the existing local JSON repository, do not claim multi-process atomicity. A production multi-worker deployment needs a transactional database-backed reference ledger and shared object storage.
+- No cleanup worker, transactional media-reference ledger, upload-idempotency table, or orphan collector is implemented by this audit. Existing API uploads can therefore leave unreachable content-addressed files on metadata-save failure. This is a known gap, not a verified fix.
+
+### Next implementation slice
+
+Implement a repository-level transactional media-reference ledger for the SQLite adapter first, with explicit methods to commit a Bible revision and its referenced digest set atomically. Add migration-safe schema initialization, tenant/project/Bible scoping, and tests for:
+- metadata save failure leaves no committed media reference;
+- same digest referenced by multiple Bible records remains live until every reference is removed;
+- stale revision conflict does not commit a media reference;
+- repeated idempotency key with a different request fingerprint conflicts;
+- expired staged objects are collectible only after a grace period and a fresh reference scan.
+
+Do not wire this SQLite-specific capability as the default application repository until startup configuration, migration, backup/restore, and the JSON-to-SQLite migration path are separately tested.
