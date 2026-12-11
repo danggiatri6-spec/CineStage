@@ -636,6 +636,10 @@ def test_gc_claim_renewal_requires_current_unexpired_owner(tmp_path):
         )
         db.commit()
 
+    # An expired owner cannot mutate the claim, even before another worker reclaims it.
+    assert repository.release_media_gc_claim(
+        digest, claim_token="renewable-worker",
+    ) is False
     assert repository.renew_media_gc_claim(
         digest, claim_token="renewable-worker", lease_seconds=60,
     ) is False
