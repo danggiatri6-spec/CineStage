@@ -598,3 +598,44 @@ def test_gc_claim_rejects_digest_with_global_bible_reference(tmp_path):
         digest, claim_token="collector", grace_seconds=0,
     ) is False
 
+
+
+def test_gc_claim_renewal_requires_current_unexpired_owner(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "7" * 64
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="expired-renewal", request_fingerprint="7" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='expired-renewal'"
+        )
+        db.commit()
+
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="renewable-worker", grace_seconds=0, lease_seconds=30,
+    ) is True
+    assert repository.renew_media_gc_claim(
+        digest, claim_token="renewable-worker", lease_seconds=60,
+    ) is True
+    assert repository.renew_media_gc_claim(
+        digest, claim_token="other-worker", lease_seconds=60,
+    ) is False
+
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_gc_claims SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE reference_id=?", (digest,),
+        )
+        db.commit()
+
+    assert repository.renew_media_gc_claim(
+        digest, claim_token="renewable-worker", lease_seconds=60,
+    ) is False
