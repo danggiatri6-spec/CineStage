@@ -194,3 +194,10 @@ Do not wire this SQLite-specific capability as the default application repositor
 - **Current verification:** latest PR #42 head observed is `e2d7367f2d6fbd8b749d8c4d3ef245e2548a83f4`. No workflow runs were returned yet for this exact head when queried; these changes are pending CI. The earlier four successful workflows apply to `2618a976`, not to these newer commits.
 - **Important limit:** this is a transactional reachability index for the SQLite repository only. The application still defaults to the local JSON repository unless explicitly wired otherwise. The local JSON adapter has no cross-process transactional ledger.
 - **Not implemented:** durable upload staging/idempotency records, a garbage-collection worker, grace-period leases, atomic object-store/database commit, or integration of the ledger into the HTTP upload route. Do not delete media objects based on this index until a collector has a safe staging/lease protocol and all metadata writers use the same transactional repository.
+
+
+### CI feedback and fixture correction
+
+- The first backend run containing the new reachability-index tests reported **519 passed, 11 skipped, 2 failed**. Both failures were in newly added test setup: one candidate revision was invalid before the intended CAS conflict, and one cross-tenant fixture had a Bible project ID inconsistent with the save scope.
+- Corrected those fixtures in commit `942fe38`: the stale-CAS case now uses a valid one-step candidate revision, and the helper explicitly sets the Bible project ID for the second project.
+- The corrected head's workflow run had not appeared at the time of this update. Do not treat the correction as verified until the backend workflow is green.
