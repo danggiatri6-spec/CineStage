@@ -219,6 +219,30 @@ async def upload_reference_image(
         chunks.append(chunk)
     data = b"".join(chunks)
     bible = _bible(repository, principal, bible_id)
+    idempotency_key = request.headers.get("idempotency-key")
+    stage_upload = getattr(repository, "stage_media_upload", None)
+    if idempotency_key and callable(stage_upload):
+        digest = hashlib.sha256(data).hexdigest()
+        fingerprint_payload = {
+            "asset_id": asset_id, "version_id": version_id,
+            "reference_id": digest, "mime_type": mime_type,
+            "role": role.value, "view": view,
+        }
+        fingerprint = hashlib.sha256(json.dumps(
+            fingerprint_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        ).encode("utf-8")).hexdigest()
+        try:
+            stage_upload(
+                tenant_id=principal.tenant_id, project_id=principal.project_id,
+                bible_id=bible_id, idempotency_key=idempotency_key,
+                request_fingerprint=fingerprint, asset_id=asset_id,
+                version_id=version_id, reference_id=digest,
+                role=role.value, view=view,
+            )
+        except AssetBibleConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
         result = media_service.add_reference_image(
             bible, asset_id=asset_id, version_id=version_id, data=data,
