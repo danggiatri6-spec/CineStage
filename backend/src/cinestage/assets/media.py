@@ -56,6 +56,39 @@ class LocalAssetMediaStore:
             raise ValueError("media path escapes storage root")
         return path
 
+    def _open_digest_parent(self, reference_id: str) -> int:
+        """Open the digest's parent using no-follow directory descriptors.
+
+        The configured root is trusted configuration. Every directory below
+        it is opened relative to an already-open descriptor, so replacing a
+        shard directory with a symlink cannot redirect the final open.
+        """
+        if not _SHA256_RE.fullmatch(reference_id):
+            raise ValueError("invalid media reference_id")
+        if os.open not in getattr(os, "supports_dir_fd", set()):
+            raise IOError("safe descriptor-relative media access is unsupported")
+        directory_flag = getattr(os, "O_DIRECTORY", 0)
+        nofollow_flag = getattr(os, "O_NOFOLLOW", 0)
+        if not directory_flag or not nofollow_flag:
+            raise IOError("safe no-follow directory access is unsupported")
+        flags = os.O_RDONLY | directory_flag | nofollow_flag | getattr(os, "O_CLOEXEC", 0)
+        try:
+            current_fd = os.open(self.root, flags)
+        except OSError as exc:
+            raise IOError("media storage root cannot be opened safely") from exc
+        try:
+            for component in (reference_id[:2], reference_id[2:4]):
+                try:
+                    next_fd = os.open(component, flags, dir_fd=current_fd)
+                except OSError as exc:
+                    raise IOError("media shard directory cannot be opened safely") from exc
+                os.close(current_fd)
+                current_fd = next_fd
+            return current_fd
+        except Exception:
+            os.close(current_fd)
+            raise
+
     def put_image(self, data: bytes, *, mime_type: str) -> StoredMedia:
         if not isinstance(data, bytes) or not data:
             raise ValueError("image data must be non-empty bytes")
@@ -104,16 +137,19 @@ class LocalAssetMediaStore:
         )
 
     def read(self, reference_id: str) -> bytes:
-        path = self._path_for(reference_id)
-        # Open the final path without following a symlink where the platform
-        # supports O_NOFOLLOW. fstat then rejects directories, FIFOs and other
-        # non-regular objects before any bytes are read.
-        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        self._path_for(reference_id)  # validate the opaque digest before descriptor traversal
+        parent_fd = self._open_digest_parent(reference_id)
+        # Open the final component relative to a verified directory descriptor.
+        # O_NOFOLLOW protects the leaf; descriptor-relative traversal protects
+        # both shard directories from symlink substitution.
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | os.O_NOFOLLOW
         flags |= getattr(os, "O_NONBLOCK", 0)
         try:
-            fd = os.open(path, flags)
+            fd = os.open(reference_id, flags, dir_fd=parent_fd)
         except OSError as exc:
             raise IOError("stored media path cannot be opened safely") from exc
+        finally:
+            os.close(parent_fd)
         try:
             metadata = os.fstat(fd)
             if not stat.S_ISREG(metadata.st_mode):
@@ -138,12 +174,16 @@ class LocalAssetMediaStore:
         return data
 
     def exists(self, reference_id: str) -> bool:
-        path = self._path_for(reference_id)
+        self._path_for(reference_id)
+        parent_fd = self._open_digest_parent(reference_id)
         try:
-            metadata = path.lstat()
-        except FileNotFoundError:
-            return False
-        return stat.S_ISREG(metadata.st_mode)
+            try:
+                metadata = os.stat(reference_id, dir_fd=parent_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                return False
+            return stat.S_ISREG(metadata.st_mode)
+        finally:
+            os.close(parent_fd)
 
 
 def _matches_image_signature(data: bytes, mime_type: str) -> bool:
