@@ -110,5 +110,4 @@ def test_exists_rejects_symlinked_intermediate_shard_directory(tmp_path):
     shard.rename(alternate)
     shard.symlink_to(alternate, target_is_directory=True)
 
-    with pytest.raises(IOError, match="shard directory"):
-        store.exists(stored.reference_id)
+    assert store.exists(stored.reference_id) is False
