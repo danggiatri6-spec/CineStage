@@ -278,3 +278,13 @@ Do not wire this SQLite-specific capability as the default application repositor
 - Commits: `798e4c7` (renewal API), `4226627` (tests).
 - This is a database lease primitive only. It does not fence a paused process at the object-storage boundary: a stale worker could still perform an already-started filesystem/cloud delete after its lease expires. Therefore no delete API or automatic GC worker may call destructive storage operations until the store offers a cross-process compare-and-delete/fencing primitive shared by every writer, and crash-recovery semantics are tested.
 - Verification: CI for the latest code commit is pending; do not mark this slice CI-verified until the backend and all required PR workflows finish.
+
+
+### Local content-addressed upload integrity guard (2026-12-11)
+
+- `LocalAssetMediaStore.put_image()` no longer treats an existing digest-named path as automatically valid. It rejects symlinks/non-regular files and recomputes SHA-256 before deduplicating.
+- The same integrity check is repeated if another writer creates the destination between the initial existence check and publication.
+- Added regressions for corrupted existing objects and symlink targets.
+- Commits: `3bd5efe` (storage guard), `6476e20` (tests).
+- This narrows silent corruption acceptance but is not a complete cross-process storage lock: path replacement can still race with readers, and no delete method is exposed. Destructive GC remains disabled until a storage-level atomic fencing design covers all writers and collectors.
+- CI for the latest code commit is pending.
