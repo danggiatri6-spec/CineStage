@@ -224,6 +224,10 @@ def test_global_media_reachability_accounts_for_cross_tenant_shared_digest(tmp_p
         bible_with_reference(digest=digest),
         tenant_id="tenant-a", project_id="project-1", expected_revision=0,
     )
+    repository.save(
+        bible_with_reference(digest=digest),
+        tenant_id="tenant-b", project_id="project-2", expected_revision=0,
+    )
     assert repository.is_media_referenced_anywhere(digest)
 
     repository.save(
@@ -233,10 +237,10 @@ def test_global_media_reachability_accounts_for_cross_tenant_shared_digest(tmp_p
     assert not repository.is_media_referenced(
         digest, tenant_id="tenant-a", project_id="project-1",
     )
-    assert repository.is_media_referenced_anywhere(digest) is False
+    assert repository.is_media_referenced_anywhere(digest)
 
     repository.save(
-        bible_with_reference(digest=digest),
-        tenant_id="tenant-b", project_id="project-2", expected_revision=0,
+        bible(revision=2),
+        tenant_id="tenant-b", project_id="project-2", expected_revision=1,
     )
-    assert repository.is_media_referenced_anywhere(digest)
+    assert not repository.is_media_referenced_anywhere(digest)
