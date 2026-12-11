@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
-import mimetypes
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 from typing import Protocol
 
@@ -105,14 +105,45 @@ class LocalAssetMediaStore:
 
     def read(self, reference_id: str) -> bytes:
         path = self._path_for(reference_id)
-        data = path.read_bytes()
+        # Open the final path without following a symlink where the platform
+        # supports O_NOFOLLOW. fstat then rejects directories, FIFOs and other
+        # non-regular objects before any bytes are read.
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        flags |= getattr(os, "O_NONBLOCK", 0)
+        try:
+            fd = os.open(path, flags)
+        except OSError as exc:
+            raise IOError("stored media path cannot be opened safely") from exc
+        try:
+            metadata = os.fstat(fd)
+            if not stat.S_ISREG(metadata.st_mode):
+                raise IOError("stored media path is not a regular file")
+            if metadata.st_size > self.max_bytes:
+                raise IOError("stored media exceeds max_bytes")
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = os.read(fd, min(1024 * 1024, self.max_bytes + 1 - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > self.max_bytes:
+                    raise IOError("stored media exceeds max_bytes")
+            data = b"".join(chunks)
+        finally:
+            os.close(fd)
         if hashlib.sha256(data).hexdigest() != reference_id:
             raise IOError("stored media content hash mismatch")
         return data
 
     def exists(self, reference_id: str) -> bool:
         path = self._path_for(reference_id)
-        return path.is_file()
+        try:
+            metadata = path.lstat()
+        except FileNotFoundError:
+            return False
+        return stat.S_ISREG(metadata.st_mode)
 
 
 def _matches_image_signature(data: bytes, mime_type: str) -> bool:
