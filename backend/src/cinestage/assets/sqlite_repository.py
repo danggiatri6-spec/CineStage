@@ -7,6 +7,7 @@ multi-region deployment.
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -51,6 +52,22 @@ class SQLiteAssetBibleRepository:
                 CREATE INDEX IF NOT EXISTS idx_asset_bibles_tenant_project
                 ON asset_bibles(tenant_id, project_id, updated_at)
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS asset_media_references (
+                    tenant_id TEXT NOT NULL,
+                    project_id TEXT NOT NULL,
+                    bible_id TEXT NOT NULL,
+                    reference_id TEXT NOT NULL CHECK(length(reference_id) = 64),
+                    PRIMARY KEY (tenant_id, project_id, bible_id, reference_id),
+                    FOREIGN KEY (tenant_id, project_id, bible_id)
+                        REFERENCES asset_bibles(tenant_id, project_id, bible_id)
+                        ON DELETE CASCADE
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_asset_media_reference_lookup
+                ON asset_media_references(tenant_id, project_id, reference_id)
+            """)
 
     @staticmethod
     def _validate_scope(tenant_id: str, project_id: str, bible_id: str) -> None:
@@ -89,6 +106,15 @@ class SQLiteAssetBibleRepository:
         if bible.revision != expected_revision + 1:
             raise ValueError("saved Asset Bible revision must increment exactly once")
 
+        reference_ids = {
+            reference.reference_id
+            for asset in bible.assets
+            for version in asset.versions
+            for reference in version.reference_images
+        }
+        if any(re.fullmatch(r"[0-9a-f]{64}", item) is None for item in reference_ids):
+            raise ValueError("Asset Bible media reference IDs must be lowercase SHA-256 digests")
+
         payload = bible.model_dump_json()
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -120,5 +146,43 @@ class SQLiteAssetBibleRepository:
                 if cursor.rowcount != 1:
                     db.rollback()
                     raise AssetBibleConflictError("Asset Bible changed during transactional save")
+
+            # Keep the reachability index in the same transaction as the Bible
+            # revision. A failed CAS cannot publish media references.
+            db.execute("""
+                DELETE FROM asset_media_references
+                WHERE tenant_id=? AND project_id=? AND bible_id=?
+            """, (tenant_id, project_id, bible.bible_id))
+            db.executemany("""
+                INSERT INTO asset_media_references
+                (tenant_id, project_id, bible_id, reference_id)
+                VALUES (?, ?, ?, ?)
+            """, [
+                (tenant_id, project_id, bible.bible_id, reference_id)
+                for reference_id in sorted(reference_ids)
+            ])
             db.commit()
         return bible
+
+    def is_media_referenced(
+        self, reference_id: str, *, tenant_id: str, project_id: str,
+    ) -> bool:
+        self._validate_scope(tenant_id, project_id, "media-reference-query")
+        if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
+            raise ValueError("media reference ID must be a lowercase SHA-256 digest")
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT 1 FROM asset_media_references
+                WHERE tenant_id=? AND project_id=? AND reference_id=?
+                LIMIT 1
+            """, (tenant_id, project_id, reference_id)).fetchone()
+        return row is not None
+
+    def referenced_media_ids(self, *, tenant_id: str, project_id: str) -> frozenset[str]:
+        self._validate_scope(tenant_id, project_id, "media-reference-query")
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT DISTINCT reference_id FROM asset_media_references
+                WHERE tenant_id=? AND project_id=?
+            """, (tenant_id, project_id)).fetchall()
+        return frozenset(row["reference_id"] for row in rows)
