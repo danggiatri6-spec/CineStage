@@ -83,12 +83,20 @@ class SQLiteAssetBibleRepository:
                     state TEXT NOT NULL CHECK(state IN ('staged', 'committed')),
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     committed_at TEXT,
+                    lease_expires_at TEXT,
+                    expired_at TEXT,
                     PRIMARY KEY (tenant_id, project_id, bible_id, idempotency_key)
                 )
             """)
+            upload_columns = {row["name"] for row in db.execute("PRAGMA table_info(asset_media_uploads)")}
+            if "lease_expires_at" not in upload_columns:
+                db.execute("ALTER TABLE asset_media_uploads ADD COLUMN lease_expires_at TEXT")
+                db.execute("UPDATE asset_media_uploads SET lease_expires_at=datetime(created_at, '+1 hour') WHERE lease_expires_at IS NULL")
+            if "expired_at" not in upload_columns:
+                db.execute("ALTER TABLE asset_media_uploads ADD COLUMN expired_at TEXT")
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_asset_media_upload_gc
-                ON asset_media_uploads(state, created_at, reference_id)
+                ON asset_media_uploads(state, lease_expires_at, expired_at, reference_id)
             """)
             # Idempotent backfill for databases created before the media
             # reachability index existed. Existing Bible payloads remain the
@@ -218,7 +226,7 @@ class SQLiteAssetBibleRepository:
                             WHERE tenant_id=? AND project_id=? AND bible_id=?
                               AND asset_id=? AND version_id=? AND reference_id=?
                               AND role=? AND view IS ?
-                              AND state='staged'
+                              AND state='staged' AND lease_expires_at > CURRENT_TIMESTAMP
                         """, (tenant_id, project_id, bible.bible_id, asset.asset_id,
                               version.version_id, reference.reference_id,
                               reference.role.value, reference.view))
@@ -229,6 +237,7 @@ class SQLiteAssetBibleRepository:
         self, *, tenant_id: str, project_id: str, bible_id: str,
         idempotency_key: str, request_fingerprint: str, asset_id: str,
         version_id: str, reference_id: str, role: str, view: str | None,
+        lease_seconds: int = 3600,
     ) -> str:
         """Durably stage an upload intent before the media object is written.
 
@@ -236,6 +245,8 @@ class SQLiteAssetBibleRepository:
         an idempotency key is rejected. A staged row is not a media reference.
         """
         self._validate_scope(tenant_id, project_id, bible_id)
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 60 <= lease_seconds <= 86400:
+            raise ValueError("lease_seconds must be an integer between 60 and 86400")
         if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 200:
             raise ValueError("idempotency_key must be a non-empty string up to 200 characters")
         if re.fullmatch(r"[0-9a-f]{64}", request_fingerprint or "") is None:
@@ -254,15 +265,22 @@ class SQLiteAssetBibleRepository:
                 if row["request_fingerprint"] != request_fingerprint:
                     db.rollback()
                     raise AssetBibleConflictError("idempotency key was already used for a different upload request")
+                if row["state"] == "staged":
+                    db.execute("""
+                        UPDATE asset_media_uploads
+                        SET lease_expires_at=datetime('now', ?), expired_at=NULL
+                        WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
+                          AND state='staged'
+                    """, (f"+{lease_seconds} seconds", tenant_id, project_id, bible_id, idempotency_key))
                 db.commit()
                 return row["state"]
             db.execute("""
                 INSERT INTO asset_media_uploads
                 (tenant_id, project_id, bible_id, idempotency_key, request_fingerprint,
-                 asset_id, version_id, reference_id, role, view, state)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'staged')
+                 asset_id, version_id, reference_id, role, view, state, lease_expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'staged', datetime('now', ?))
             """, (tenant_id, project_id, bible_id, idempotency_key, request_fingerprint,
-                  asset_id, version_id, reference_id, role, view))
+                  asset_id, version_id, reference_id, role, view, f"+{lease_seconds} seconds"))
             db.commit()
         return "staged"
 
@@ -276,6 +294,45 @@ class SQLiteAssetBibleRepository:
                 WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
             """, (tenant_id, project_id, bible_id, idempotency_key)).fetchone()
         return row["state"] if row is not None else None
+
+    def expire_stale_media_uploads(self) -> int:
+        """Mark expired staged intents for audit; this never deletes media bytes."""
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""
+                UPDATE asset_media_uploads
+                SET expired_at=CURRENT_TIMESTAMP
+                WHERE state='staged' AND expired_at IS NULL
+                  AND lease_expires_at IS NOT NULL
+                  AND lease_expires_at <= CURRENT_TIMESTAMP
+            """)
+            db.commit()
+            return cursor.rowcount
+
+    def list_collectible_media_candidates(self, *, grace_seconds: int = 86400, limit: int = 100) -> list[dict[str, str]]:
+        """Return advisory candidates only; this method never deletes media bytes."""
+        if isinstance(grace_seconds, bool) or not isinstance(grace_seconds, int) or grace_seconds < 0:
+            raise ValueError("grace_seconds must be a non-negative integer")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be an integer between 1 and 1000")
+        self.expire_stale_media_uploads()
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT uploads.reference_id, MIN(uploads.expired_at) AS first_expired_at
+                FROM asset_media_uploads AS uploads
+                WHERE uploads.state='staged' AND uploads.expired_at IS NOT NULL
+                  AND uploads.expired_at <= datetime('now', ?)
+                  AND NOT EXISTS (SELECT 1 FROM asset_media_references AS refs WHERE refs.reference_id=uploads.reference_id)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM asset_media_uploads AS active
+                    WHERE active.reference_id=uploads.reference_id AND active.state='staged'
+                      AND active.lease_expires_at > CURRENT_TIMESTAMP
+                  )
+                GROUP BY uploads.reference_id
+                ORDER BY first_expired_at ASC, uploads.reference_id ASC
+                LIMIT ?
+            """, (f"-{grace_seconds} seconds", limit)).fetchall()
+        return [{"reference_id": row["reference_id"], "first_expired_at": row["first_expired_at"]} for row in rows]
 
     def is_media_referenced(
         self, reference_id: str, *, tenant_id: str, project_id: str,
