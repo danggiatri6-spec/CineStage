@@ -456,6 +456,7 @@ class SQLiteAssetBibleRepository:
                 UPDATE asset_media_gc_claims
                 SET state='released', released_at=CURRENT_TIMESTAMP
                 WHERE reference_id=? AND claim_token=? AND state='claimed'
+                  AND lease_expires_at > CURRENT_TIMESTAMP
             """, (reference_id, claim_token))
             db.commit()
             return cursor.rowcount == 1
