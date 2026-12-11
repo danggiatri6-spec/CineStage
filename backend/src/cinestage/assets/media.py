@@ -175,7 +175,11 @@ class LocalAssetMediaStore:
 
     def exists(self, reference_id: str) -> bool:
         self._path_for(reference_id)
-        parent_fd = self._open_digest_parent(reference_id)
+        try:
+            parent_fd = self._open_digest_parent(reference_id)
+        except IOError:
+            # Missing or unsafe shard paths are not present as readable objects.
+            return False
         try:
             try:
                 metadata = os.stat(reference_id, dir_fd=parent_fd, follow_symlinks=False)
