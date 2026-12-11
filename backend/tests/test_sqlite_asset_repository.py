@@ -533,3 +533,68 @@ def test_gc_claim_fences_bible_reference_commit_until_released(tmp_path):
     )
     assert repository.is_media_referenced_anywhere(digest)
 
+
+
+def test_expired_gc_claim_can_be_reclaimed_and_old_token_cannot_release_new_claim(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "f" * 64
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="expired-claim-recovery", request_fingerprint="f" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='expired-claim-recovery'"
+        )
+        db.commit()
+
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="old-worker", grace_seconds=0, lease_seconds=30,
+    ) is True
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_gc_claims SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE reference_id=?", (digest,),
+        )
+        db.commit()
+
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="new-worker", grace_seconds=0, lease_seconds=30,
+    ) is True
+    assert repository.release_media_gc_claim(digest, claim_token="old-worker") is False
+    assert repository.release_media_gc_claim(digest, claim_token="new-worker") is True
+
+
+def test_gc_claim_rejects_digest_with_global_bible_reference(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "a" * 64
+    repository.save(
+        bible_with_reference(digest=digest),
+        tenant_id="tenant-b", project_id="project-2", expected_revision=0,
+    )
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="expired-shared-claim", request_fingerprint="a" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='expired-shared-claim'"
+        )
+        db.commit()
+
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="collector", grace_seconds=0,
+    ) is False
+
