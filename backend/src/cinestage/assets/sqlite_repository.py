@@ -186,3 +186,20 @@ class SQLiteAssetBibleRepository:
                 WHERE tenant_id=? AND project_id=?
             """, (tenant_id, project_id)).fetchall()
         return frozenset(row["reference_id"] for row in rows)
+
+
+    def is_media_referenced_anywhere(self, reference_id: str) -> bool:
+        """Return global reachability for a shared content-addressed media object.
+
+        Garbage collection must use this method rather than a tenant-scoped
+        query because identical digest paths may be shared across tenants.
+        """
+        if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
+            raise ValueError("media reference ID must be a lowercase SHA-256 digest")
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT 1 FROM asset_media_references
+                WHERE reference_id=?
+                LIMIT 1
+            """, (reference_id,)).fetchone()
+        return row is not None
