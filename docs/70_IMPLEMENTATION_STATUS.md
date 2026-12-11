@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-11  
 **Audited development branch:** `work/first-frame-review-workspace`  
-**Audited branch HEAD:** `4daa014a652a65d78a538f1df64a3fbd47c60f33`  
+**Audited branch HEAD:** `0624185d8fb347c49cd3524b6bbd6a539ed400cc`  
 **Related pull request:** [PR #42](https://github.com/danggiatri6-spec/CineStage/pull/42)  
 **Status meaning:** “Implemented” means code and/or tests exist in the cited development lineage; it does not mean production deployment or full acceptance. “Verified” is reserved for checks actually observed on the stated commit. “Not demonstrated” means the repository evidence reviewed here does not establish the capability.
 
@@ -331,3 +331,18 @@ Do not wire this SQLite-specific capability as the default application repositor
   - [Frontend Build](https://github.com/danggiatri6-spec/CineStage/actions/runs/48788470336): success.
 - This closes the expired-owner release mutation gap at the SQLite repository API. It does not provide storage-level fencing against a paused worker already performing an object operation; no destructive media collector or delete API is enabled.
 - PR #42 remains open and Draft, stacked on PR #41 via base `work/multi-reference-first-frame`; do not merge independently to `main`.
+
+
+## 16. Descriptor-relative media read traversal (2026-12-11)
+
+- `LocalAssetMediaStore.read()` and `exists()` now traverse the two digest shard directories through directory file descriptors. Each shard is opened with `O_DIRECTORY | O_NOFOLLOW`; the final object is opened/stat'ed relative to the verified parent descriptor.
+- This closes the previously identified intermediate-directory symlink redirection gap for these read/existence operations, including a symlink that resolves to another location still inside the configured root.
+- Added regression tests for a symlink substituted at the first shard directory. `read()` rejects the unsafe path; `exists()` reports it as absent. Missing/unsafe shard paths do not become readable objects.
+- Commits: `63f90af7ba6dee3b5d5cd0cc33b6aaec5402f5c5` (descriptor-relative traversal), `64b2eb55f49babc9b9cc15b335f2473a8a859264` (initial tests), `fa9d5803843c4e22f6f0c538a16a9b6bce822409` (preserve exists semantics), `0624185d8fb347c49cd3524b6bbd6a539ed400cc` (final regression test).
+- All four workflows for exact HEAD `0624185d8fb347c49cd3524b6bbd6a539ed400cc` passed:
+  - [Director Core Backend Tests](https://github.com/danggiatri6-spec/CineStage/actions/runs/48790283700): success.
+  - [First Frame Composer](https://github.com/danggiatri6-spec/CineStage/actions/runs/48790283680): success.
+  - [Director Frontend](https://github.com/danggiatri6-spec/CineStage/actions/runs/48790283631): success.
+  - [Frontend Build](https://github.com/danggiatri6-spec/CineStage/actions/runs/48790283773): success.
+- Platform boundary: this implementation fails closed where descriptor-relative `dir_fd`, `O_DIRECTORY`, or `O_NOFOLLOW` are unavailable. Windows support needs a dedicated reparse-point-safe implementation and has not been established by these Linux CI runs.
+- Scope boundary: `put_image()` still uses path-based directory creation and replacement and is not yet protected against intermediate-directory replacement races. This work does not authorize destructive GC or prove storage-level fencing for stale workers.
