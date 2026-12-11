@@ -137,3 +137,24 @@ def test_read_rejects_non_regular_content_addressed_object(tmp_path):
     assert store.exists(stored.reference_id) is False
     with pytest.raises(OSError, match="regular file"):
         store.read(stored.reference_id)
+
+
+
+def test_read_rejects_object_that_exceeds_configured_limit(tmp_path):
+    store = LocalAssetMediaStore(tmp_path, max_bytes=1024)
+    stored = store.put_image(PNG, mime_type="image/png")
+    path = store._path_for(stored.reference_id)
+    path.write_bytes(PNG + b"x" * 2048)
+
+    with pytest.raises(OSError, match="max_bytes"):
+        store.read(stored.reference_id)
+
+
+def test_read_rejects_corrupted_regular_file(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    path = store._path_for(stored.reference_id)
+    path.write_bytes(PNG + b"tampered")
+
+    with pytest.raises(OSError, match="content hash mismatch"):
+        store.read(stored.reference_id)
