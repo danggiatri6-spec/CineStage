@@ -3,7 +3,7 @@ from threading import Barrier
 
 import pytest
 
-from cinestage.assets.bible import AssetBible, AssetKind, AssetRecord, AssetVersion
+from cinestage.assets.bible import AssetBible, AssetKind, AssetRecord, AssetReferenceImage, AssetVersion, ReferenceRole
 from cinestage.assets.repository import AssetBibleConflictError, AssetBibleNotFoundError
 from cinestage.assets.sqlite_repository import SQLiteAssetBibleRepository
 
@@ -119,3 +119,98 @@ def test_two_repository_instances_cannot_overwrite_same_revision(tmp_path):
 def test_sqlite_repository_rejects_ephemeral_memory_database():
     with pytest.raises(ValueError, match="file-backed"):
         SQLiteAssetBibleRepository(":memory:")
+
+
+
+def bible_with_reference(*, bible_id="bible-1", revision=1, digest="a" * 64):
+    value = bible(revision=revision)
+    reference = AssetReferenceImage(
+        reference_id=digest,
+        asset_version_id="v1",
+        role=ReferenceRole.FRONT,
+        content_sha256=digest,
+    )
+    asset = value.assets[0].model_copy(update={
+        "versions": (value.assets[0].versions[0].model_copy(update={
+            "reference_images": (reference,),
+        }),),
+    })
+    return value.model_copy(update={"bible_id": bible_id, "assets": (asset,)})
+
+
+def test_media_reference_index_commits_atomically_with_bible_revision(tmp_path):
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    digest = "a" * 64
+    repository.save(
+        bible(), tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    assert not repository.is_media_referenced(
+        digest, tenant_id="tenant-a", project_id="project-1",
+    )
+
+    with pytest.raises(AssetBibleConflictError):
+        repository.save(
+            bible_with_reference(revision=2, digest=digest),
+            tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+        )
+    assert not repository.is_media_referenced(
+        digest, tenant_id="tenant-a", project_id="project-1",
+    )
+
+    repository.save(
+        bible_with_reference(revision=2, digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=1,
+    )
+    assert repository.is_media_referenced(
+        digest, tenant_id="tenant-a", project_id="project-1",
+    )
+    assert repository.referenced_media_ids(
+        tenant_id="tenant-a", project_id="project-1",
+    ) == frozenset({digest})
+
+
+def test_shared_media_digest_remains_referenced_until_all_bibles_drop_it(tmp_path):
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    digest = "b" * 64
+    repository.save(
+        bible_with_reference(bible_id="bible-1", digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    repository.save(
+        bible_with_reference(bible_id="bible-2", digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    assert repository.is_media_referenced(
+        digest, tenant_id="tenant-a", project_id="project-1",
+    )
+
+    repository.save(
+        bible(revision=2).model_copy(update={"bible_id": "bible-1"}),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=1,
+    )
+    assert repository.is_media_referenced(
+        digest, tenant_id="tenant-a", project_id="project-1",
+    )
+
+    repository.save(
+        bible(revision=2).model_copy(update={"bible_id": "bible-2"}),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=1,
+    )
+    assert not repository.is_media_referenced(
+        digest, tenant_id="tenant-a", project_id="project-1",
+    )
+
+
+def test_media_reference_index_isolated_by_tenant_and_project(tmp_path):
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    digest = "c" * 64
+    repository.save(
+        bible_with_reference(digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    assert not repository.is_media_referenced(
+        digest, tenant_id="tenant-b", project_id="project-1",
+    )
+    assert not repository.is_media_referenced(
+        digest, tenant_id="tenant-a", project_id="project-2",
+    )
