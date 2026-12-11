@@ -1,4 +1,5 @@
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -111,3 +112,27 @@ def test_exists_rejects_symlinked_intermediate_shard_directory(tmp_path):
     shard.symlink_to(alternate, target_is_directory=True)
 
     assert store.exists(stored.reference_id) is False
+
+
+
+def test_concurrent_identical_uploads_create_one_immutable_object(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: store.put_image(PNG, mime_type="image/png"), range(24)))
+
+    assert all(result == results[0] for result in results)
+    assert store.read(results[0].reference_id) == PNG
+    assert len(list(tmp_path.rglob(results[0].reference_id))) == 1
+    assert not list(tmp_path.rglob(".upload-*"))
+
+
+def test_upload_rejects_symlinked_intermediate_shard_directory(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    shard = tmp_path / stored.reference_id[:2]
+    alternate = tmp_path / "alternate-shard"
+    shard.rename(alternate)
+    shard.symlink_to(alternate, target_is_directory=True)
+
+    with pytest.raises(IOError, match="shard directory"):
+        store.put_image(PNG, mime_type="image/png")
