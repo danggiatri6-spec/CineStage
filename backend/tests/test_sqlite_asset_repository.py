@@ -263,3 +263,72 @@ def test_media_reference_index_initialization_backfills_existing_bibles(tmp_path
 
     migrated = SQLiteAssetBibleRepository(database)
     assert migrated.is_media_referenced_anywhere(digest)
+
+
+
+def test_media_upload_intent_is_durable_idempotent_and_committed_with_bible_save(tmp_path):
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    digest = "f" * 64
+    fingerprint = "1" * 64
+    args = dict(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="upload-001", request_fingerprint=fingerprint,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view="front",
+    )
+    assert repository.stage_media_upload(**args) == "staged"
+    assert repository.stage_media_upload(**args) == "staged"
+    assert repository.media_upload_state(
+        tenant_id="tenant-a", project_id="project-1",
+        bible_id="bible-1", idempotency_key="upload-001",
+    ) == "staged"
+
+    repository.save(
+        bible_with_reference(digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    assert repository.media_upload_state(
+        tenant_id="tenant-a", project_id="project-1",
+        bible_id="bible-1", idempotency_key="upload-001",
+    ) == "committed"
+    assert repository.stage_media_upload(**args) == "committed"
+
+
+def test_media_upload_idempotency_key_rejects_different_fingerprint(tmp_path):
+    from cinestage.assets.repository import AssetBibleConflictError
+
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    args = dict(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="upload-002", request_fingerprint="2" * 64,
+        asset_id="asset-1", version_id="v1", reference_id="a" * 64,
+        role="front", view=None,
+    )
+    repository.stage_media_upload(**args)
+    with pytest.raises(AssetBibleConflictError, match="different upload request"):
+        repository.stage_media_upload(**{**args, "request_fingerprint": "3" * 64})
+
+
+def test_stale_bible_save_does_not_commit_staged_media_upload(tmp_path):
+    from cinestage.assets.repository import AssetBibleConflictError
+
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    digest = "9" * 64
+    repository.save(
+        bible(), tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="upload-003", request_fingerprint="4" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with pytest.raises(AssetBibleConflictError):
+        repository.save(
+            bible_with_reference(revision=2, digest=digest),
+            tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+        )
+    assert repository.media_upload_state(
+        tenant_id="tenant-a", project_id="project-1",
+        bible_id="bible-1", idempotency_key="upload-003",
+    ) == "staged"
