@@ -455,3 +455,81 @@ def test_gc_grace_period_uses_latest_expiry_for_all_staged_attempts(tmp_path):
         )
         db.commit()
     assert [item["reference_id"] for item in repository.list_collectible_media_candidates(grace_seconds=3600)] == [digest]
+
+
+def test_gc_claim_is_exclusive_and_fences_new_uploads(tmp_path):
+    import sqlite3
+    from cinestage.assets.repository import AssetBibleConflictError
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "c" * 64
+    common = dict(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    repository.stage_media_upload(
+        **common, idempotency_key="expired-claim", request_fingerprint="b" * 64,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='expired-claim'"
+        )
+        db.commit()
+
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="collector-1", grace_seconds=0,
+    ) is True
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="collector-2", grace_seconds=0,
+    ) is False
+    with pytest.raises(AssetBibleConflictError, match="reserved for garbage collection"):
+        repository.stage_media_upload(
+            **common, idempotency_key="new-upload", request_fingerprint="d" * 64,
+        )
+    assert repository.release_media_gc_claim(digest, claim_token="wrong-token") is False
+    assert repository.release_media_gc_claim(digest, claim_token="collector-1") is True
+    assert repository.stage_media_upload(
+        **common, idempotency_key="new-upload", request_fingerprint="d" * 64,
+    ) == "staged"
+
+
+def test_gc_claim_fences_bible_reference_commit_until_released(tmp_path):
+    import sqlite3
+    from cinestage.assets.repository import AssetBibleConflictError
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "e" * 64
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="expired-reference", request_fingerprint="e" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='expired-reference'"
+        )
+        db.commit()
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="collector", grace_seconds=0,
+    ) is True
+
+    with pytest.raises(AssetBibleConflictError, match="reserved for garbage collection"):
+        repository.save(
+            bible_with_reference(digest=digest),
+            tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+        )
+    assert not repository.is_media_referenced_anywhere(digest)
+
+    assert repository.release_media_gc_claim(digest, claim_token="collector") is True
+    repository.save(
+        bible_with_reference(digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    assert repository.is_media_referenced_anywhere(digest)
+
