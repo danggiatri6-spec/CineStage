@@ -49,3 +49,14 @@ and private signed-URL delivery.
 
 No cloud bucket, public URL, or CelStudio synchronization is implied by this
 implementation.
+
+
+## Garbage-collection integration boundary
+
+The current `AssetMediaStore` protocol intentionally has no delete operation. `LocalAssetMediaStore` provides content-addressed writes, verified reads and existence checks, but it does not provide a cross-process deletion fence. A naive `exists()` → `read()` → `unlink()` sequence is unsafe: another process can publish the same digest between the check and unlink, and an expired database lease cannot stop a stale worker from deleting after a new worker has acquired a claim.
+
+The SQLite `asset_media_gc_claims` table is only a metadata-writer fence for participants using the same SQLite database. It is not a filesystem lock, object-store conditional delete, or distributed fencing token. The current local media store and any JSON-repository writer do not participate in it. Therefore no implementation may infer deletion permission from `claim_collectible_media_candidate()` alone.
+
+Before adding destructive GC, the storage adapter must expose an atomic, storage-enforced operation (for example, conditional delete against an immutable object generation/version, or a per-digest lock respected by every writer and deleter) and verify the bytes' SHA-256 immediately before deletion. The protocol must define stale-worker rejection, lease recovery, retry after partial failure, and behavior when the same digest is re-uploaded. For cloud object storage, use provider generation/ETag preconditions rather than treating a database lease as an object lock. For desktop filesystems, implement and test a cross-process primitive on every supported OS; a process-local mutex is insufficient.
+
+Until those guarantees exist, GC remains advisory and non-destructive.
