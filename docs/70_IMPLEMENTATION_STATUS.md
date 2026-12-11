@@ -253,3 +253,6 @@ Do not wire this SQLite-specific capability as the default application repositor
 - Corrected candidate selection to aggregate all expired staging attempts by digest first, then apply the grace-period threshold in `HAVING MAX(expired_at)`. This ensures the newest expired attempt controls eligibility.
 - Regression evidence before fix: `528 passed, 11 skipped, 1 failed`; failure was `test_gc_grace_period_uses_latest_expiry_for_all_staged_attempts`.
 - Fix commit: `2c95b75`. CI for this commit is running; no pass claim until completion.
+
+
+- Follow-up CI for `2c95b75`: `526 passed, 11 skipped, 3 failed`; all three failures shared a query parameter-count mismatch introduced while moving the grace-period predicate from `WHERE` to `HAVING` (the SQL now has two placeholders but the parameter tuple still supplied three values). Corrected in `375124a`; rerun required.
