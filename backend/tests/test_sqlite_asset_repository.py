@@ -416,3 +416,42 @@ def test_global_bible_reference_blocks_expired_upload_gc_candidate(tmp_path):
         db.commit()
 
     assert repository.list_collectible_media_candidates(grace_seconds=0) == []
+
+
+
+def test_gc_grace_period_uses_latest_expiry_for_all_staged_attempts(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "5" * 64
+    common = dict(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    repository.stage_media_upload(
+        **common, idempotency_key="old-attempt", request_fingerprint="9" * 64,
+    )
+    repository.stage_media_upload(
+        **common, idempotency_key="new-attempt", request_fingerprint="a" * 64,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-2 days'), "
+            "expired_at=datetime('now', '-2 days') WHERE idempotency_key='old-attempt'"
+        )
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='new-attempt'"
+        )
+        db.commit()
+
+    assert repository.list_collectible_media_candidates(grace_seconds=3600) == []
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET expired_at=datetime('now', '-2 days') "
+            "WHERE idempotency_key='new-attempt'"
+        )
+        db.commit()
+    assert [item["reference_id"] for item in repository.list_collectible_media_candidates(grace_seconds=3600)] == [digest]
