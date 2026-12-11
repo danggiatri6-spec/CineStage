@@ -68,6 +68,28 @@ class SQLiteAssetBibleRepository:
                 CREATE INDEX IF NOT EXISTS idx_asset_media_reference_lookup
                 ON asset_media_references(tenant_id, project_id, reference_id)
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS asset_media_uploads (
+                    tenant_id TEXT NOT NULL,
+                    project_id TEXT NOT NULL,
+                    bible_id TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL,
+                    request_fingerprint TEXT NOT NULL CHECK(length(request_fingerprint) = 64),
+                    asset_id TEXT NOT NULL,
+                    version_id TEXT NOT NULL,
+                    reference_id TEXT NOT NULL CHECK(length(reference_id) = 64),
+                    role TEXT NOT NULL,
+                    view TEXT,
+                    state TEXT NOT NULL CHECK(state IN ('staged', 'committed')),
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    committed_at TEXT,
+                    PRIMARY KEY (tenant_id, project_id, bible_id, idempotency_key)
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_asset_media_upload_gc
+                ON asset_media_uploads(state, created_at, reference_id)
+            """)
             # Idempotent backfill for databases created before the media
             # reachability index existed. Existing Bible payloads remain the
             # source of truth during this schema migration.
@@ -184,8 +206,76 @@ class SQLiteAssetBibleRepository:
                 (tenant_id, project_id, bible.bible_id, reference_id)
                 for reference_id in sorted(reference_ids)
             ])
+            # Commit only upload intents whose exact semantic reference
+            # appears in this Bible revision. This shares the revision CAS
+            # transaction, so stale saves cannot acknowledge staged uploads.
+            for asset in bible.assets:
+                for version in asset.versions:
+                    for reference in version.reference_images:
+                        db.execute("""
+                            UPDATE asset_media_uploads
+                            SET state='committed', committed_at=CURRENT_TIMESTAMP
+                            WHERE tenant_id=? AND project_id=? AND bible_id=?
+                              AND asset_id=? AND version_id=? AND reference_id=?
+                              AND role=? AND view IS ?
+                              AND state='staged'
+                        """, (tenant_id, project_id, bible.bible_id, asset.asset_id,
+                              version.version_id, reference.reference_id,
+                              reference.role.value, reference.view))
             db.commit()
         return bible
+
+    def stage_media_upload(
+        self, *, tenant_id: str, project_id: str, bible_id: str,
+        idempotency_key: str, request_fingerprint: str, asset_id: str,
+        version_id: str, reference_id: str, role: str, view: str | None,
+    ) -> str:
+        """Durably stage an upload intent before the media object is written.
+
+        Returns the existing state for an identical retry; conflicting reuse of
+        an idempotency key is rejected. A staged row is not a media reference.
+        """
+        self._validate_scope(tenant_id, project_id, bible_id)
+        if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 200:
+            raise ValueError("idempotency_key must be a non-empty string up to 200 characters")
+        if re.fullmatch(r"[0-9a-f]{64}", request_fingerprint or "") is None:
+            raise ValueError("request_fingerprint must be a lowercase SHA-256 digest")
+        if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
+            raise ValueError("reference_id must be a lowercase SHA-256 digest")
+        if any(not isinstance(value, str) or not value.strip() for value in (asset_id, version_id, role)):
+            raise ValueError("asset_id, version_id and role must be non-empty strings")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT request_fingerprint, state FROM asset_media_uploads
+                WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
+            """, (tenant_id, project_id, bible_id, idempotency_key)).fetchone()
+            if row is not None:
+                if row["request_fingerprint"] != request_fingerprint:
+                    db.rollback()
+                    raise AssetBibleConflictError("idempotency key was already used for a different upload request")
+                db.commit()
+                return row["state"]
+            db.execute("""
+                INSERT INTO asset_media_uploads
+                (tenant_id, project_id, bible_id, idempotency_key, request_fingerprint,
+                 asset_id, version_id, reference_id, role, view, state)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'staged')
+            """, (tenant_id, project_id, bible_id, idempotency_key, request_fingerprint,
+                  asset_id, version_id, reference_id, role, view))
+            db.commit()
+        return "staged"
+
+    def media_upload_state(
+        self, *, tenant_id: str, project_id: str, bible_id: str, idempotency_key: str,
+    ) -> str | None:
+        self._validate_scope(tenant_id, project_id, bible_id)
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT state FROM asset_media_uploads
+                WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
+            """, (tenant_id, project_id, bible_id, idempotency_key)).fetchone()
+        return row["state"] if row is not None else None
 
     def is_media_referenced(
         self, reference_id: str, *, tenant_id: str, project_id: str,
