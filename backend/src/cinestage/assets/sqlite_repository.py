@@ -419,6 +419,31 @@ class SQLiteAssetBibleRepository:
             db.commit()
         return True
 
+    def renew_media_gc_claim(
+        self, reference_id: str, *, claim_token: str, lease_seconds: int = 300,
+    ) -> bool:
+        """Renew only a still-live claim owned by this token.
+
+        An expired claim cannot be revived: once its lease expires, another
+        collector may have reclaimed it and the old worker must stop.
+        """
+        if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
+            raise ValueError("reference_id must be a lowercase SHA-256 digest")
+        if not isinstance(claim_token, str) or not claim_token.strip() or len(claim_token) > 200:
+            raise ValueError("claim_token must be a non-empty string up to 200 characters")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 30 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer between 30 and 3600")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""
+                UPDATE asset_media_gc_claims
+                SET lease_expires_at=datetime('now', ?)
+                WHERE reference_id=? AND claim_token=? AND state='claimed'
+                  AND lease_expires_at > CURRENT_TIMESTAMP
+            """, (f"+{lease_seconds} seconds", reference_id, claim_token))
+            db.commit()
+            return cursor.rowcount == 1
+
     def release_media_gc_claim(self, reference_id: str, *, claim_token: str) -> bool:
         """Release only the caller's live claim; expired claims can be reclaimed."""
         if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
