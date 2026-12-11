@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-11  
 **Audited development branch:** `work/first-frame-review-workspace`  
-**Audited branch HEAD:** `0555f6cb58061af8584d63ed261d0656d946ad52`  
+**Audited branch HEAD:** `b07ccfbc99e5dfa56d607939eb45d31af1a032b4`  
 **Related pull request:** [PR #42](https://github.com/danggiatri6-spec/CineStage/pull/42)  
 **Status meaning:** “Implemented” means code and/or tests exist in the cited development lineage; it does not mean production deployment or full acceptance. “Verified” is reserved for checks actually observed on the stated commit. “Not demonstrated” means the repository evidence reviewed here does not establish the capability.
 
@@ -301,3 +301,18 @@ Do not wire this SQLite-specific capability as the default application repositor
 - CI for `dfa6fb8ea9c532f76b190004085da5d475b9a289` passed all four PR workflows: Director Core Backend Tests, First Frame Composer, Director Frontend and Frontend Build.
 - **Security boundary:** `O_NOFOLLOW` is platform-dependent; platforms without it rely on available path/file checks and do not receive an equivalent race-free guarantee from this implementation. This is not a cross-process lock, parent-directory race solution, storage-level fencing token, or safe-delete primitive. No media deletion API or automatic collector is enabled.
 - The JSON repository remains the default unless explicitly configured otherwise; SQLite staging/GC coordination is opt-in. No cloud object-store adapter or production multi-worker deployment is claimed.
+
+
+## 14. Bounded media-read regression coverage and current-head verification (2026-12-11)
+
+- Added regression coverage proving that `LocalAssetMediaStore.read()` rejects an object larger than the configured byte limit and rejects a regular file whose bytes no longer match its content-addressed digest.
+- Test names: `test_read_rejects_object_that_exceeds_configured_limit` and `test_read_rejects_corrupted_regular_file`.
+- Code/test commit: `b07ccfbc99e5dfa56d607939eb45d31af1a032b4`.
+- Verified the exact current PR #42 HEAD with four completed successful workflows:
+  - [Director Frontend](https://github.com/danggiatri6-spec/CineStage/actions/runs/48784665305): success.
+  - [First Frame Composer](https://github.com/danggiatri6-spec/CineStage/actions/runs/48784665252): success.
+  - [Director Core Backend Tests](https://github.com/danggiatri6-spec/CineStage/actions/runs/48784665281): success.
+  - [Frontend Build](https://github.com/danggiatri6-spec/CineStage/actions/runs/48784665206): success.
+- PR #42 remains open and Draft, based on `work/multi-reference-first-frame`; it is stacked on PR #41 and must not be merged independently to `main`.
+- These checks verify the configured CI suites on this exact commit. They do not demonstrate live ComfyUI/LTX inference, cloud deployment, production multi-worker safety, or safe media deletion.
+- The implementation still has no storage-level cross-process fencing/compare-and-delete primitive. GC discovery and SQLite claims remain non-destructive; automatic deletion remains intentionally disabled.
