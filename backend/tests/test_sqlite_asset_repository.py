@@ -578,7 +578,7 @@ def test_gc_claim_rejects_digest_with_global_bible_reference(tmp_path):
     repository = SQLiteAssetBibleRepository(database)
     digest = "a" * 64
     repository.save(
-        bible_with_reference(digest=digest),
+        bible_with_reference(digest=digest).model_copy(update={"project_id": "project-2"}),
         tenant_id="tenant-b", project_id="project-2", expected_revision=0,
     )
     repository.stage_media_upload(
