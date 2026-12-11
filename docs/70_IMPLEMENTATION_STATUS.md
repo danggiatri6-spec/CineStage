@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-11  
 **Audited development branch:** `work/first-frame-review-workspace`  
-**Audited branch HEAD:** `b07ccfbc99e5dfa56d607939eb45d31af1a032b4`  
+**Audited branch HEAD:** `4daa014a652a65d78a538f1df64a3fbd47c60f33`  
 **Related pull request:** [PR #42](https://github.com/danggiatri6-spec/CineStage/pull/42)  
 **Status meaning:** “Implemented” means code and/or tests exist in the cited development lineage; it does not mean production deployment or full acceptance. “Verified” is reserved for checks actually observed on the stated commit. “Not demonstrated” means the repository evidence reviewed here does not establish the capability.
 
@@ -316,3 +316,18 @@ Do not wire this SQLite-specific capability as the default application repositor
 - PR #42 remains open and Draft, based on `work/multi-reference-first-frame`; it is stacked on PR #41 and must not be merged independently to `main`.
 - These checks verify the configured CI suites on this exact commit. They do not demonstrate live ComfyUI/LTX inference, cloud deployment, production multi-worker safety, or safe media deletion.
 - The implementation still has no storage-level cross-process fencing/compare-and-delete primitive. GC discovery and SQLite claims remain non-destructive; automatic deletion remains intentionally disabled.
+
+
+## 15. Expired media-GC claim release fencing (2026-12-11)
+
+- Fixed `SQLiteAssetBibleRepository.release_media_gc_claim()`: a claim can now be released only when the supplied token matches, the claim is still in `claimed` state, and its lease has not expired.
+- Previously the SQL checked token and state but omitted the lease-expiry predicate. An expired owner could therefore mutate an expired claim before another collector reclaimed it, contrary to the documented lease contract.
+- Added regression coverage to `test_gc_claim_renewal_requires_current_unexpired_owner`: after forcing the claim lease into the past, both release and renewal by the old owner must return false.
+- Commits: `f629cf95764daf96f3c9f9e1687fa446b0f76f2b` (fix), `4daa014a652a65d78a538f1df64a3fbd47c60f33` (regression test and current PR HEAD).
+- All four workflows for exact HEAD `4daa014a652a65d78a538f1df64a3fbd47c60f33` completed successfully:
+  - [Director Core Backend Tests](https://github.com/danggiatri6-spec/CineStage/actions/runs/48788470388): success.
+  - [First Frame Composer](https://github.com/danggiatri6-spec/CineStage/actions/runs/48788470391): success.
+  - [Director Frontend](https://github.com/danggiatri6-spec/CineStage/actions/runs/48788470426): success.
+  - [Frontend Build](https://github.com/danggiatri6-spec/CineStage/actions/runs/48788470336): success.
+- This closes the expired-owner release mutation gap at the SQLite repository API. It does not provide storage-level fencing against a paused worker already performing an object operation; no destructive media collector or delete API is enabled.
+- PR #42 remains open and Draft, stacked on PR #41 via base `work/multi-reference-first-frame`; do not merge independently to `main`.
