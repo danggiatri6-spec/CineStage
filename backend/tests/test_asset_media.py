@@ -63,3 +63,26 @@ def test_detects_corrupted_stored_content(tmp_path):
 
     with pytest.raises(IOError, match="hash mismatch"):
         store.read(stored.reference_id)
+
+
+def test_upload_refuses_to_deduplicate_corrupted_existing_object(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    path = tmp_path / stored.reference_id[:2] / stored.reference_id[2:4] / stored.reference_id
+    path.write_bytes(b"tampered")
+
+    with pytest.raises(IOError, match="hash mismatch"):
+        store.put_image(PNG, mime_type="image/png")
+
+
+def test_upload_refuses_symlink_at_content_addressed_path(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    path = tmp_path / stored.reference_id[:2] / stored.reference_id[2:4] / stored.reference_id
+    path.unlink()
+    outside = tmp_path / "outside"
+    outside.write_bytes(PNG)
+    path.symlink_to(outside)
+
+    with pytest.raises(IOError, match="regular file"):
+        store.put_image(PNG, mime_type="image/png")
