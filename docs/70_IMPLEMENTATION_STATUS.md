@@ -201,3 +201,6 @@ Do not wire this SQLite-specific capability as the default application repositor
 - The first backend run containing the new reachability-index tests reported **519 passed, 11 skipped, 2 failed**. Both failures were in newly added test setup: one candidate revision was invalid before the intended CAS conflict, and one cross-tenant fixture had a Bible project ID inconsistent with the save scope.
 - Corrected those fixtures in commit `942fe38`: the stale-CAS case now uses a valid one-step candidate revision, and the helper explicitly sets the Bible project ID for the second project.
 - The corrected head's workflow run had not appeared at the time of this update. Do not treat the correction as verified until the backend workflow is green.
+
+
+- The next backend run after the first fixture correction improved to **520 passed, 11 skipped, 1 failed**. The remaining failure was the same cross-project fixture pattern in the second half of the cross-tenant reachability test. Commit `169ddb9` now sets the matching project ID on that fixture as well. Verification for this latest code commit is pending a new backend workflow.
