@@ -86,3 +86,29 @@ def test_upload_refuses_symlink_at_content_addressed_path(tmp_path):
 
     with pytest.raises(IOError, match="regular file"):
         store.put_image(PNG, mime_type="image/png")
+
+
+def test_read_rejects_symlinked_intermediate_shard_directory(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    shard = tmp_path / stored.reference_id[:2]
+    alternate = tmp_path / "alternate-shard"
+    shard.rename(alternate)
+    shard.symlink_to(alternate, target_is_directory=True)
+
+    # The target remains inside the configured root, so path-resolution-only
+    # containment checks are insufficient; descriptor traversal must reject it.
+    with pytest.raises(IOError, match="shard directory"):
+        store.read(stored.reference_id)
+
+
+def test_exists_rejects_symlinked_intermediate_shard_directory(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    shard = tmp_path / stored.reference_id[:2]
+    alternate = tmp_path / "alternate-shard"
+    shard.rename(alternate)
+    shard.symlink_to(alternate, target_is_directory=True)
+
+    with pytest.raises(IOError, match="shard directory"):
+        store.exists(stored.reference_id)
