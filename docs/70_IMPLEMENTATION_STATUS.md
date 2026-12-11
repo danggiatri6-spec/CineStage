@@ -230,3 +230,18 @@ Do not wire this SQLite-specific capability as the default application repositor
 
 - CI feedback on the first staging implementation: backend reported **523 passed, 11 skipped, 2 failed**. The failures were test-fixture issues: the repository test staged `view="front"` while its Bible reference fixture used `view=None`, and the stale-CAS test supplied a candidate revision that failed the repository's one-step revision contract before reaching CAS.
 - Corrected both in commit `f03e6cb`: the stage/reference view now matches, and the stale candidate has a valid next revision while still using an outdated expected revision. The next CI run is required to establish whether the code and API integration pass.
+
+
+
+## 11. Upload lease expiry and non-destructive GC candidate discovery (2026-12-11)
+
+- Extended the SQLite upload staging schema with `lease_expires_at` and `expired_at`; existing databases are migrated additively, with pre-existing staging rows receiving a one-hour lease from their original creation time.
+- New staging intents receive a bounded lease (default one hour; accepted range 60 seconds to 24 hours). An identical retry renews the lease and clears the expiry marker; committed idempotency records remain committed.
+- Bible-save promotion of a matching upload intent now requires an unexpired lease. The media-reference ledger is still updated atomically with the Bible revision, so a Bible reference remains globally reachable even if its upload intent has expired.
+- Added `expire_stale_media_uploads()` to mark stale staged intents with an audit timestamp; it does not delete or mutate media objects.
+- Added `list_collectible_media_candidates()` as a read-only/advisory discovery API. A digest is listed only after the grace period, when there is no global Asset Bible reference and no active staged lease for that digest. The query is global across tenants/projects because the content-addressed object path may be shared.
+- Added tests for grace-period gating, active lease protection for a shared digest, and a cross-tenant Bible reference blocking candidate discovery.
+- Commits: `5b9156e` (lease schema, renewal, expiry and candidate query), `5468ec8` (candidate safety tests).
+- **Destructive collection is intentionally not implemented.** Candidate discovery is not a deletion authorization: a production collector must verify the stored object's bytes against the digest, obtain a storage-level deletion claim/lock, re-scan global references and active leases immediately before deletion, and coordinate with every writer. No media-store delete API, cross-process object claim, lease-renewal heartbeat during streaming, or worker is wired here.
+- **Integration boundary remains:** SQLite staging is opt-in and the default JSON repository does not implement these methods. This does not establish cloud object storage or multi-worker safety.
+- CI for the latest head is pending; do not label this slice CI-verified until all four PR workflows for the resulting head complete.
