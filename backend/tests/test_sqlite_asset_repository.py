@@ -332,3 +332,87 @@ def test_stale_bible_save_does_not_commit_staged_media_upload(tmp_path):
         tenant_id="tenant-a", project_id="project-1",
         bible_id="bible-1", idempotency_key="upload-003",
     ) == "staged"
+
+
+
+def test_expired_upload_is_only_an_advisory_gc_candidate_after_grace(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "7" * 64
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="lease-expire", request_fingerprint="5" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='lease-expire'"
+        )
+        db.commit()
+
+    assert repository.list_collectible_media_candidates(grace_seconds=3600) == []
+    candidates = repository.list_collectible_media_candidates(grace_seconds=0)
+    assert [item["reference_id"] for item in candidates] == [digest]
+    assert repository.media_upload_state(
+        tenant_id="tenant-a", project_id="project-1",
+        bible_id="bible-1", idempotency_key="lease-expire",
+    ) == "staged"
+    # Candidate discovery is deliberately non-destructive.
+    assert repository.is_media_referenced_anywhere(digest) is False
+
+
+def test_active_upload_lease_blocks_gc_candidate_for_shared_digest(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "8" * 64
+    common = dict(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    repository.stage_media_upload(
+        **common, idempotency_key="expired", request_fingerprint="6" * 64,
+    )
+    repository.stage_media_upload(
+        **common, idempotency_key="active", request_fingerprint="7" * 64,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='expired'"
+        )
+        db.commit()
+
+    assert repository.list_collectible_media_candidates(grace_seconds=0) == []
+
+
+def test_global_bible_reference_blocks_expired_upload_gc_candidate(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "6" * 64
+    repository.save(
+        bible_with_reference(digest=digest),
+        tenant_id="tenant-b", project_id="project-1", expected_revision=0,
+    )
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="expired-but-shared", request_fingerprint="8" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='expired-but-shared'"
+        )
+        db.commit()
+
+    assert repository.list_collectible_media_candidates(grace_seconds=0) == []
