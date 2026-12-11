@@ -318,7 +318,7 @@ class SQLiteAssetBibleRepository:
         self.expire_stale_media_uploads()
         with closing(self._connect()) as db:
             rows = db.execute("""
-                SELECT uploads.reference_id, MIN(uploads.expired_at) AS first_expired_at
+                SELECT uploads.reference_id, MAX(uploads.expired_at) AS latest_expired_at
                 FROM asset_media_uploads AS uploads
                 WHERE uploads.state='staged' AND uploads.expired_at IS NOT NULL
                   AND uploads.expired_at <= datetime('now', ?)
@@ -329,10 +329,10 @@ class SQLiteAssetBibleRepository:
                       AND active.lease_expires_at > CURRENT_TIMESTAMP
                   )
                 GROUP BY uploads.reference_id
-                ORDER BY first_expired_at ASC, uploads.reference_id ASC
+                ORDER BY latest_expired_at ASC, uploads.reference_id ASC
                 LIMIT ?
             """, (f"-{grace_seconds} seconds", limit)).fetchall()
-        return [{"reference_id": row["reference_id"], "first_expired_at": row["first_expired_at"]} for row in rows]
+        return [{"reference_id": row["reference_id"], "latest_expired_at": row["latest_expired_at"]} for row in rows]
 
     def is_media_referenced(
         self, reference_id: str, *, tenant_id: str, project_id: str,
