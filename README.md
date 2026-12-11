@@ -33,6 +33,8 @@ No workflow is forced through keyframes, animation or a 3D renderer.
 
 ## Documentation
 
+Start with the [complete documentation index](docs/README.md) for product, architecture, native runtime, AI provider, deployment and audit documents.
+
 Start with [Product Vision](docs/00_PRODUCT_VISION.md), [Product Specification](docs/01_PRODUCT_SPEC.md), [Architecture](docs/02_SYSTEM_ARCHITECTURE.md), [CelStudio Foundation Audit](docs/21_CELSTUDIO_FOUNDATION_AUDIT.md), [Integration Gap Audit](docs/40_INTEGRATION_GAP_AUDIT.md), and [Development Rules](docs/18_DEVELOPMENT_RULES.md).
 
 ## Current status
