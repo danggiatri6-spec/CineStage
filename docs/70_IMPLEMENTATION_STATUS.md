@@ -226,3 +226,7 @@ Do not wire this SQLite-specific capability as the default application repositor
 - The media bytes are still written before the Bible metadata transaction. The staging record makes the operation recoverable/auditable but does not make the filesystem and SQLite one atomic resource.
 - Do not delete staged or unreferenced media automatically. The next slice must add lease/expiry semantics and a global-reference-aware collector, then prove it cannot delete media referenced by another tenant/project or by a concurrent upload.
 - No automatic switch to SQLite, JSON-to-SQLite migration, shared cloud object storage, or production multi-worker deployment is included.
+
+
+- CI feedback on the first staging implementation: backend reported **523 passed, 11 skipped, 2 failed**. The failures were test-fixture issues: the repository test staged `view="front"` while its Bible reference fixture used `view=None`, and the stale-CAS test supplied a candidate revision that failed the repository's one-step revision contract before reaching CAS.
+- Corrected both in commit `f03e6cb`: the stage/reference view now matches, and the stale candidate has a valid next revision while still using an outdated expected revision. The next CI run is required to establish whether the code and API integration pass.
