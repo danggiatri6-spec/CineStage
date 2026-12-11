@@ -268,3 +268,13 @@ Do not wire this SQLite-specific capability as the default application repositor
 - **Safety boundary:** this is a database-side coordination primitive for writers that all use this same SQLite repository/database. It is not a storage-level fencing token and does not make an object deletion safe by itself. There is still no media-store delete API, claim heartbeat/renewal, compare-and-delete operation, hash-verification worker, or crash-safe deletion state machine. Do not delete object bytes based on a claim alone.
 - **Integration boundary:** SQLite remains opt-in; JSON repository writers do not participate in this claim fence. This does not establish multi-node/cloud coordination or production GC safety. Candidate discovery and claims remain non-destructive.
 - CI for these commits is pending; do not mark this slice CI-verified until all required PR workflows complete.
+
+
+### GC claim lease renewal (2026-12-11)
+
+- Added `renew_media_gc_claim()` to the opt-in SQLite repository. Renewal is conditional on the digest, claim token, claimed state and an unexpired lease, all updated in one `BEGIN IMMEDIATE` transaction.
+- An expired lease cannot be revived by its former owner. A worker that misses its lease must stop; a later collector may have reclaimed the digest.
+- Added a regression test for successful owner renewal, rejection of a different token, and rejection after expiry.
+- Commits: `798e4c7` (renewal API), `4226627` (tests).
+- This is a database lease primitive only. It does not fence a paused process at the object-storage boundary: a stale worker could still perform an already-started filesystem/cloud delete after its lease expires. Therefore no delete API or automatic GC worker may call destructive storage operations until the store offers a cross-process compare-and-delete/fencing primitive shared by every writer, and crash-recovery semantics are tested.
+- Verification: CI for the latest code commit is pending; do not mark this slice CI-verified until the backend and all required PR workflows finish.
