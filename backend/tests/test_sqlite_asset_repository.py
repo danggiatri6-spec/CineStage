@@ -244,3 +244,22 @@ def test_global_media_reachability_accounts_for_cross_tenant_shared_digest(tmp_p
         tenant_id="tenant-b", project_id="project-2", expected_revision=1,
     )
     assert not repository.is_media_referenced_anywhere(digest)
+
+
+
+def test_media_reference_index_initialization_backfills_existing_bibles(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "e" * 64
+    repository.save(
+        bible_with_reference(digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute("DELETE FROM asset_media_references")
+        db.commit()
+
+    migrated = SQLiteAssetBibleRepository(database)
+    assert migrated.is_media_referenced_anywhere(digest)
