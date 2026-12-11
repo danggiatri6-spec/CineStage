@@ -288,3 +288,16 @@ Do not wire this SQLite-specific capability as the default application repositor
 - Commits: `3bd5efe` (storage guard), `6476e20` (tests).
 - This narrows silent corruption acceptance but is not a complete cross-process storage lock: path replacement can still race with readers, and no delete method is exposed. Destructive GC remains disabled until a storage-level atomic fencing design covers all writers and collectors.
 - CI for the latest code commit is pending.
+
+
+## 13. Local media read-path hardening (2026-12-11)
+
+- `LocalAssetMediaStore.read()` now opens the digest path with `O_NOFOLLOW` where the platform provides it, then validates the opened file descriptor with `fstat()` before reading. Symlinks and non-regular objects are rejected rather than followed/read.
+- Reads are bounded by the store's configured `max_bytes`, including a post-open size check and a bounded chunk loop. The SHA-256 digest is still recomputed over the bytes actually read.
+- `exists()` uses `lstat()` and reports only regular-file paths; a symlink is not treated as an existing media object.
+- Removed the unused `mimetypes` import.
+- Added regressions for a symlinked digest path and a directory substituted for a media object.
+- Commits: `541cb68` (read-path hardening), `dfa6fb8` (regression tests).
+- CI for `dfa6fb8ea9c532f76b190004085da5d475b9a289` passed all four PR workflows: Director Core Backend Tests, First Frame Composer, Director Frontend and Frontend Build.
+- **Security boundary:** `O_NOFOLLOW` is platform-dependent; platforms without it rely on available path/file checks and do not receive an equivalent race-free guarantee from this implementation. This is not a cross-process lock, parent-directory race solution, storage-level fencing token, or safe-delete primitive. No media deletion API or automatic collector is enabled.
+- The JSON repository remains the default unless explicitly configured otherwise; SQLite staging/GC coordination is opt-in. No cloud object-store adapter or production multi-worker deployment is claimed.
