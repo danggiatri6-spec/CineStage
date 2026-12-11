@@ -6,6 +6,7 @@ from cinestage.assets.bible import (
 )
 from cinestage.assets.media import LocalAssetMediaStore
 from cinestage.assets.repository import LocalJsonAssetBibleRepository
+from cinestage.assets.sqlite_repository import SQLiteAssetBibleRepository
 from cinestage.director.api import configure_asset_services, create_app
 from cinestage.execution.principal import ExecutionPrincipal
 
@@ -393,3 +394,42 @@ def test_generated_video_keyframe_import_is_idempotent_for_same_frame(tmp_path):
     saved = repository.get(tenant_id="tenant-1", project_id="project-1", bible_id="bible-1")
     assert saved.revision == 2
     assert len(saved.assets[0].versions[0].reference_images) == 1
+
+
+
+def test_sqlite_backed_upload_api_uses_durable_idempotency_key(tmp_path):
+    app = create_app()
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    repository.save(
+        make_bible(), tenant_id="tenant-1", project_id="project-1", expected_revision=0,
+    )
+    configure_asset_services(
+        app, repository=repository, media_store=LocalAssetMediaStore(tmp_path / "media"),
+    )
+    app.state.execution_authenticator = TestAuthenticator()
+    client = TestClient(app)
+    path = (
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions/"
+        "character-v1/references?role=front&view=front"
+    )
+    headers = {"content-type": "image/png", "idempotency-key": "upload-api-001"}
+
+    first = client.post(path, content=PNG, headers=headers)
+    assert first.status_code == 201, first.text
+    assert first.json()["bible_revision"] == 2
+    assert repository.media_upload_state(
+        tenant_id="tenant-1", project_id="project-1",
+        bible_id="bible-1", idempotency_key="upload-api-001",
+    ) == "committed"
+
+    retry = client.post(path, content=PNG, headers=headers)
+    assert retry.status_code == 201, retry.text
+    assert retry.json()["bible_revision"] == 2
+    assert retry.json()["reference"]["reference_id"] == first.json()["reference"]["reference_id"]
+
+    conflict = client.post(
+        path, content=PNG + b"different",
+        headers={**headers, "content-type": "image/png"},
+    )
+    assert conflict.status_code == 409
+    assert "different upload request" in conflict.json()["detail"]
