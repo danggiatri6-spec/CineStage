@@ -115,3 +115,14 @@ For every status change, record:
 - remaining acceptance criteria.
 
 Prefer the labels **Not started / Contract only / Implemented locally / CI verified / Staging verified / Live integration verified / Production accepted**. Never collapse these distinct states into a single “done”.
+
+
+## 7. Asset Bible transactional SQLite adapter (2026-12-11)
+
+- Added `backend/src/cinestage/assets/sqlite_repository.py` with tenant/project/Bible composite primary key, file-backed SQLite WAL mode, `BEGIN IMMEDIATE`, transactional revision compare-and-swap, and a second conditional update guard.
+- Added `backend/tests/test_sqlite_asset_repository.py` for round-trip persistence, stale revision rejection, tenant/project isolation, invalid revision contracts, and two independent repository instances racing to update the same revision.
+- The adapter explicitly rejects `:memory:`: each operation uses a separate connection, so an ordinary in-memory database would not provide persistent shared state across calls.
+- Commits: `c8cf546` (adapter), `bc1c018` (tests), `7ecacd0` (file-backed database guard), `f3db139` (guard test).
+- **Integration boundary:** this adds a new repository implementation but does not silently change the app factory's default repository or migrate existing JSON data. Deployment wiring and an explicit JSON-to-SQLite migration remain separate work.
+- **Verification:** no GitHub Actions runs were returned yet for current head `f3db1392c456139587c8f04330f4f5a995c97daf`; the new code and tests are therefore pending CI. Do not mark this adapter CI-verified until the backend workflow completes.
+- **Operational boundary:** SQLite WAL is appropriate for a local/single-node shared database file. It is not a distributed database and should not be placed on an arbitrary network filesystem as a multi-node coordination mechanism.
