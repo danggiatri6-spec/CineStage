@@ -68,6 +68,29 @@ class SQLiteAssetBibleRepository:
                 CREATE INDEX IF NOT EXISTS idx_asset_media_reference_lookup
                 ON asset_media_references(tenant_id, project_id, reference_id)
             """)
+            # Idempotent backfill for databases created before the media
+            # reachability index existed. Existing Bible payloads remain the
+            # source of truth during this schema migration.
+            rows = db.execute("""
+                SELECT tenant_id, project_id, bible_id, payload_json
+                FROM asset_bibles
+            """).fetchall()
+            for row in rows:
+                stored_bible = AssetBible.model_validate_json(row["payload_json"])
+                reference_ids = {
+                    reference.reference_id
+                    for asset in stored_bible.assets
+                    for version in asset.versions
+                    for reference in version.reference_images
+                }
+                for reference_id in reference_ids:
+                    if re.fullmatch(r"[0-9a-f]{64}", reference_id) is None:
+                        raise IOError("stored Asset Bible contains an invalid media reference ID")
+                    db.execute("""
+                        INSERT OR IGNORE INTO asset_media_references
+                        (tenant_id, project_id, bible_id, reference_id)
+                        VALUES (?, ?, ?, ?)
+                    """, (row["tenant_id"], row["project_id"], row["bible_id"], reference_id))
 
     @staticmethod
     def _validate_scope(tenant_id: str, project_id: str, bible_id: str) -> None:
