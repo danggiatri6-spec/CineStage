@@ -107,3 +107,33 @@ def test_upload_rejects_unknown_asset_or_version(tmp_path):
             bible, asset_id="asset-1", version_id="missing",
             data=PNG, mime_type="image/png", role=ReferenceRole.FRONT,
         )
+
+
+
+def test_read_rejects_symlinked_content_addressed_object(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    path = store._path_for(stored.reference_id)
+    target = tmp_path / "outside.bin"
+    target.write_bytes(PNG)
+    path.unlink()
+    path.symlink_to(target)
+
+    assert store.exists(stored.reference_id) is False
+    with pytest.raises(OSError, match="safely"):
+        store.read(stored.reference_id)
+
+
+def test_read_rejects_non_regular_content_addressed_object(tmp_path):
+    import os
+    import stat
+
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    path = store._path_for(stored.reference_id)
+    path.unlink()
+    path.mkdir()
+
+    assert store.exists(stored.reference_id) is False
+    with pytest.raises(OSError, match="regular file"):
+        store.read(stored.reference_id)
