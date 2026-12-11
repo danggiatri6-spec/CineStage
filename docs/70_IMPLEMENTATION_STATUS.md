@@ -204,3 +204,25 @@ Do not wire this SQLite-specific capability as the default application repositor
 
 
 - The next backend run after the first fixture correction improved to **520 passed, 11 skipped, 1 failed**. The remaining failure was the same cross-project fixture pattern in the second half of the cross-tenant reachability test. Commit `169ddb9` now sets the matching project ID on that fixture as well. Verification for this latest code commit is pending a new backend workflow.
+
+
+## 10. Durable media upload staging and API idempotency (2026-12-11)
+
+### Implemented in PR #42 (pending CI)
+
+- Added SQLite table `asset_media_uploads`, scoped by tenant/project/Bible/idempotency key, storing a request fingerprint, asset/version binding, media digest, role/view, state, and timestamps.
+- `stage_media_upload()` persists an upload intent before the API invokes the media service to write the content-addressed image.
+- Reusing the same key and identical request returns the existing state. Reusing it with a different fingerprint raises `AssetBibleConflictError` and the API responds HTTP 409.
+- SQLite Bible save updates the matching staged upload intent to `committed` in the same transaction as the Bible revision and media-reference index. The matching includes asset, version, digest, role and view; a stale revision conflict leaves the intent staged.
+- The authenticated reference-image upload route accepts the optional `Idempotency-Key` header. The fingerprint binds asset ID, version ID, digest, MIME type, role and view. Legacy callers without the header retain the existing behavior.
+- Added repository tests for staged retry, fingerprint conflict, successful atomic commit and stale-CAS non-commit, plus an HTTP API test for durable retry and conflicting key reuse.
+- Commits: `de8a7d9` (staging schema/API), `27c9bb4` (upload route integration), `faa120e` (repository tests), `4953c5e` (HTTP integration test).
+- CI for `4953c5e` had not appeared when this section was written. Do not claim these latest changes are verified until all required workflows finish.
+
+### Remaining limitations
+
+- This upload staging capability is available only when the configured repository implements the SQLite staging API. The current local JSON repository does not; the HTTP route deliberately preserves compatibility when that capability is absent.
+- Staged records are durable but there is not yet a lease renewal, expiration transition, cleanup worker, or object-store garbage collector. A failed upload may leave a staged record and an unreferenced content-addressed blob.
+- The media bytes are still written before the Bible metadata transaction. The staging record makes the operation recoverable/auditable but does not make the filesystem and SQLite one atomic resource.
+- Do not delete staged or unreferenced media automatically. The next slice must add lease/expiry semantics and a global-reference-aware collector, then prove it cannot delete media referenced by another tenant/project or by a concurrent upload.
+- No automatic switch to SQLite, JSON-to-SQLite migration, shared cloud object storage, or production multi-worker deployment is included.
