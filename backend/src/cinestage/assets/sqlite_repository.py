@@ -331,7 +331,7 @@ class SQLiteAssetBibleRepository:
                 HAVING MAX(uploads.expired_at) <= datetime('now', ?)
                 ORDER BY latest_expired_at ASC, uploads.reference_id ASC
                 LIMIT ?
-            """, (f"-{grace_seconds} seconds", f"-{grace_seconds} seconds", limit)).fetchall()
+            """, (f"-{grace_seconds} seconds", limit)).fetchall()
         return [{"reference_id": row["reference_id"], "latest_expired_at": row["latest_expired_at"]} for row in rows]
 
     def is_media_referenced(
