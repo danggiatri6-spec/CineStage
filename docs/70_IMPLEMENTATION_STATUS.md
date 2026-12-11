@@ -181,3 +181,16 @@ Implement a repository-level transactional media-reference ledger for the SQLite
 - expired staged objects are collectible only after a grace period and a fresh reference scan.
 
 Do not wire this SQLite-specific capability as the default application repository until startup configuration, migration, backup/restore, and the JSON-to-SQLite migration path are separately tested.
+
+
+## 9. SQLite media reachability ledger implementation (2026-12-11)
+
+- Extended `SQLiteAssetBibleRepository` with an `asset_media_references` table keyed by tenant/project/Bible/reference digest and a foreign key to the owning Bible row.
+- Every successful Bible save now replaces that Bible's distinct media-reference set inside the same `BEGIN IMMEDIATE` transaction as the revision compare-and-swap. A stale revision conflict therefore cannot publish a new reachability record.
+- Added tenant/project-scoped lookup methods and a global `is_media_referenced_anywhere()` lookup. Any future garbage collector for the shared content-addressed media root must use the global lookup, not a tenant-scoped query, because identical digest paths may be shared across tenants.
+- Added an idempotent schema-initialization backfill that rebuilds the reachability index from existing persisted Bible payloads. Invalid legacy reference IDs fail closed rather than silently entering the index.
+- Added tests for stale-CAS non-publication, multiple Bibles sharing one digest, cross-tenant global reachability, tenant/project isolation, and migration backfill.
+- Commits: `29cfe3b` (transactional index), `ae404bb` (core tests), `2e1d5fa` (global lookup), `2daae7f` / `45b5557` (shared-digest tests), `29e6570` (migration backfill), `e2d7367` (backfill test).
+- **Current verification:** latest PR #42 head observed is `e2d7367f2d6fbd8b749d8c4d3ef245e2548a83f4`. No workflow runs were returned yet for this exact head when queried; these changes are pending CI. The earlier four successful workflows apply to `2618a976`, not to these newer commits.
+- **Important limit:** this is a transactional reachability index for the SQLite repository only. The application still defaults to the local JSON repository unless explicitly wired otherwise. The local JSON adapter has no cross-process transactional ledger.
+- **Not implemented:** durable upload staging/idempotency records, a garbage-collection worker, grace-period leases, atomic object-store/database commit, or integration of the ledger into the HTTP upload route. Do not delete media objects based on this index until a collector has a safe staging/lease protocol and all metadata writers use the same transactional repository.
