@@ -20,8 +20,9 @@ class SQLiteAssetBibleRepository:
 
     def __init__(self, database: str | Path):
         self.database = str(database)
-        if self.database != ":memory:":
-            Path(self.database).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+        if self.database == ":memory:":
+            raise ValueError("SQLiteAssetBibleRepository requires a file-backed database")
+        Path(self.database).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
@@ -29,9 +30,8 @@ class SQLiteAssetBibleRepository:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=30000")
         db.execute("PRAGMA foreign_keys=ON")
-        if self.database != ":memory:":
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("PRAGMA synchronous=FULL")
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=FULL")
         return db
 
     def _initialize(self) -> None:
