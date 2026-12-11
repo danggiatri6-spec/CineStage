@@ -240,7 +240,7 @@ def test_global_media_reachability_accounts_for_cross_tenant_shared_digest(tmp_p
     assert repository.is_media_referenced_anywhere(digest)
 
     repository.save(
-        bible(revision=2),
+        bible(revision=2).model_copy(update={"project_id": "project-2"}),
         tenant_id="tenant-b", project_id="project-2", expected_revision=1,
     )
     assert not repository.is_media_referenced_anywhere(digest)
