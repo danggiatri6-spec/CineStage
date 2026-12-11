@@ -114,3 +114,8 @@ def test_two_repository_instances_cannot_overwrite_same_revision(tmp_path):
     final = first.get(tenant_id="tenant-a", project_id="project-1", bible_id="bible-1")
     assert final.revision == 2
     assert final.assets[0].active_version.description in {"writer-a", "writer-b"}
+
+
+def test_sqlite_repository_rejects_ephemeral_memory_database():
+    with pytest.raises(ValueError, match="file-backed"):
+        SQLiteAssetBibleRepository(":memory:")
