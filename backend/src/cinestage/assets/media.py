@@ -69,14 +69,30 @@ class LocalAssetMediaStore:
         digest = hashlib.sha256(data).hexdigest()
         destination = self._path_for(digest)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        if not destination.exists():
+        if destination.exists():
+            # A digest-shaped filename is not proof that its bytes are intact.
+            # Never silently deduplicate against a corrupt or symlinked object.
+            if destination.is_symlink() or not destination.is_file():
+                raise IOError("stored media path is not a regular file")
+            existing_digest = hashlib.sha256(destination.read_bytes()).hexdigest()
+            if existing_digest != digest:
+                raise IOError("stored media content hash mismatch")
+        else:
             fd, temporary_name = tempfile.mkstemp(prefix=".upload-", dir=destination.parent)
             try:
                 with os.fdopen(fd, "wb") as handle:
                     handle.write(data)
                     handle.flush()
                     os.fsync(handle.fileno())
-                os.replace(temporary_name, destination)
+                # Another writer may have won the race. Its bytes must still
+                # match this digest before we accept the deduplicated object.
+                if destination.exists():
+                    if destination.is_symlink() or not destination.is_file():
+                        raise IOError("stored media path is not a regular file")
+                    if hashlib.sha256(destination.read_bytes()).hexdigest() != digest:
+                        raise IOError("stored media content hash mismatch")
+                else:
+                    os.replace(temporary_name, destination)
             finally:
                 if os.path.exists(temporary_name):
                     os.unlink(temporary_name)
