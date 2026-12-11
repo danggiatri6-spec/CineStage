@@ -274,7 +274,7 @@ def test_media_upload_intent_is_durable_idempotent_and_committed_with_bible_save
         tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
         idempotency_key="upload-001", request_fingerprint=fingerprint,
         asset_id="asset-1", version_id="v1", reference_id=digest,
-        role="front", view="front",
+        role="front", view=None,
     )
     assert repository.stage_media_upload(**args) == "staged"
     assert repository.stage_media_upload(**args) == "staged"
@@ -325,7 +325,7 @@ def test_stale_bible_save_does_not_commit_staged_media_upload(tmp_path):
     )
     with pytest.raises(AssetBibleConflictError):
         repository.save(
-            bible_with_reference(revision=2, digest=digest),
+            bible_with_reference(revision=1, digest=digest),
             tenant_id="tenant-a", project_id="project-1", expected_revision=0,
         )
     assert repository.media_upload_state(
