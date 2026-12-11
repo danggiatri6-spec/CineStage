@@ -98,6 +98,20 @@ class SQLiteAssetBibleRepository:
                 CREATE INDEX IF NOT EXISTS idx_asset_media_upload_gc
                 ON asset_media_uploads(state, lease_expires_at, expired_at, reference_id)
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS asset_media_gc_claims (
+                    reference_id TEXT PRIMARY KEY CHECK(length(reference_id) = 64),
+                    claim_token TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK(state IN ('claimed', 'released')),
+                    claimed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    lease_expires_at TEXT NOT NULL,
+                    released_at TEXT
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_asset_media_gc_claim_lease
+                ON asset_media_gc_claims(state, lease_expires_at, reference_id)
+            """)
             # Idempotent backfill for databases created before the media
             # reachability index existed. Existing Bible payloads remain the
             # source of truth during this schema migration.
@@ -200,6 +214,20 @@ class SQLiteAssetBibleRepository:
                     db.rollback()
                     raise AssetBibleConflictError("Asset Bible changed during transactional save")
 
+            # A live GC claim fences every metadata writer sharing this
+            # SQLite repository. The claim and this check serialize under
+            # BEGIN IMMEDIATE; a writer must retry after the claim is released.
+            if reference_ids:
+                placeholders = ",".join("?" for _ in reference_ids)
+                claimed = db.execute(
+                    f"SELECT reference_id FROM asset_media_gc_claims WHERE state='claimed' "
+                    f"AND lease_expires_at > CURRENT_TIMESTAMP AND reference_id IN ({placeholders}) LIMIT 1",
+                    tuple(sorted(reference_ids)),
+                ).fetchone()
+                if claimed is not None:
+                    db.rollback()
+                    raise AssetBibleConflictError("media reference is currently reserved for garbage collection")
+
             # Keep the reachability index in the same transaction as the Bible
             # revision. A failed CAS cannot publish media references.
             db.execute("""
@@ -257,6 +285,13 @@ class SQLiteAssetBibleRepository:
             raise ValueError("asset_id, version_id and role must be non-empty strings")
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
+            claim = db.execute("""
+                SELECT 1 FROM asset_media_gc_claims
+                WHERE reference_id=? AND state='claimed' AND lease_expires_at > CURRENT_TIMESTAMP
+            """, (reference_id,)).fetchone()
+            if claim is not None:
+                db.rollback()
+                raise AssetBibleConflictError("media reference is currently reserved for garbage collection")
             row = db.execute("""
                 SELECT request_fingerprint, state FROM asset_media_uploads
                 WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
@@ -333,6 +368,72 @@ class SQLiteAssetBibleRepository:
                 LIMIT ?
             """, (f"-{grace_seconds} seconds", limit)).fetchall()
         return [{"reference_id": row["reference_id"], "latest_expired_at": row["latest_expired_at"]} for row in rows]
+
+    def claim_collectible_media_candidate(
+        self, reference_id: str, *, claim_token: str,
+        grace_seconds: int = 86400, lease_seconds: int = 300,
+    ) -> bool:
+        """Atomically reserve an eligible digest; this does not delete its object."""
+        if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
+            raise ValueError("reference_id must be a lowercase SHA-256 digest")
+        if not isinstance(claim_token, str) or not claim_token.strip() or len(claim_token) > 200:
+            raise ValueError("claim_token must be a non-empty string up to 200 characters")
+        if isinstance(grace_seconds, bool) or not isinstance(grace_seconds, int) or grace_seconds < 0:
+            raise ValueError("grace_seconds must be a non-negative integer")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 30 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer between 30 and 3600")
+        self.expire_stale_media_uploads()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            eligible = db.execute("""
+                SELECT 1 FROM asset_media_uploads AS uploads
+                WHERE uploads.reference_id=? AND uploads.state='staged' AND uploads.expired_at IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM asset_media_references AS refs WHERE refs.reference_id=uploads.reference_id)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM asset_media_uploads AS active
+                    WHERE active.reference_id=uploads.reference_id AND active.state='staged'
+                      AND active.lease_expires_at > CURRENT_TIMESTAMP
+                  )
+                GROUP BY uploads.reference_id
+                HAVING MAX(uploads.expired_at) <= datetime('now', ?)
+            """, (reference_id, f"-{grace_seconds} seconds")).fetchone()
+            if eligible is None:
+                db.rollback()
+                return False
+            existing = db.execute("""
+                SELECT claim_token FROM asset_media_gc_claims
+                WHERE reference_id=? AND state='claimed' AND lease_expires_at > CURRENT_TIMESTAMP
+            """, (reference_id,)).fetchone()
+            if existing is not None:
+                db.rollback()
+                return False
+            db.execute("""
+                INSERT INTO asset_media_gc_claims
+                    (reference_id, claim_token, state, claimed_at, lease_expires_at, released_at)
+                VALUES (?, ?, 'claimed', CURRENT_TIMESTAMP, datetime('now', ?), NULL)
+                ON CONFLICT(reference_id) DO UPDATE SET
+                    claim_token=excluded.claim_token, state='claimed',
+                    claimed_at=CURRENT_TIMESTAMP, lease_expires_at=excluded.lease_expires_at,
+                    released_at=NULL
+            """, (reference_id, claim_token, f"+{lease_seconds} seconds"))
+            db.commit()
+        return True
+
+    def release_media_gc_claim(self, reference_id: str, *, claim_token: str) -> bool:
+        """Release only the caller's live claim; expired claims can be reclaimed."""
+        if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
+            raise ValueError("reference_id must be a lowercase SHA-256 digest")
+        if not isinstance(claim_token, str) or not claim_token.strip():
+            raise ValueError("claim_token must be a non-empty string")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""
+                UPDATE asset_media_gc_claims
+                SET state='released', released_at=CURRENT_TIMESTAMP
+                WHERE reference_id=? AND claim_token=? AND state='claimed'
+            """, (reference_id, claim_token))
+            db.commit()
+            return cursor.rowcount == 1
 
     def is_media_referenced(
         self, reference_id: str, *, tenant_id: str, project_id: str,
