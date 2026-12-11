@@ -256,3 +256,15 @@ Do not wire this SQLite-specific capability as the default application repositor
 
 
 - Follow-up CI for `2c95b75`: `526 passed, 11 skipped, 3 failed`; all three failures shared a query parameter-count mismatch introduced while moving the grace-period predicate from `WHERE` to `HAVING` (the SQL now has two placeholders but the parameter tuple still supplied three values). Corrected in `375124a`; rerun required.
+
+
+## 12. Fenced SQLite media-GC claim lifecycle (2026-12-11)
+
+- Added `asset_media_gc_claims` as a durable, digest-keyed claim table in the opt-in SQLite repository. Claims carry an opaque token, state and bounded lease expiry; an expired claim can be reclaimed by a later collector.
+- `claim_collectible_media_candidate()` re-evaluates grace-period eligibility, global Bible reachability and active upload leases inside `BEGIN IMMEDIATE` before reserving a digest. Concurrent collectors cannot both acquire the same live claim.
+- `stage_media_upload()` and `save()` now check for an active claim in their own write transaction. A new upload intent or Bible reference cannot pass the claim fence while the claim is live; callers receive a conflict and must retry after release.
+- `release_media_gc_claim()` requires the matching claim token. Added regression tests for exclusive claims, upload fencing, Bible-reference fencing and successful writer retry after release.
+- Commits: `a666880` (claim schema/lifecycle and writer fencing), `532e1c8` (concurrency/fencing tests).
+- **Safety boundary:** this is a database-side coordination primitive for writers that all use this same SQLite repository/database. It is not a storage-level fencing token and does not make an object deletion safe by itself. There is still no media-store delete API, claim heartbeat/renewal, compare-and-delete operation, hash-verification worker, or crash-safe deletion state machine. Do not delete object bytes based on a claim alone.
+- **Integration boundary:** SQLite remains opt-in; JSON repository writers do not participate in this claim fence. This does not establish multi-node/cloud coordination or production GC safety. Candidate discovery and claims remain non-destructive.
+- CI for these commits is pending; do not mark this slice CI-verified until all required PR workflows complete.
