@@ -245,3 +245,11 @@ Do not wire this SQLite-specific capability as the default application repositor
 - **Destructive collection is intentionally not implemented.** Candidate discovery is not a deletion authorization: a production collector must verify the stored object's bytes against the digest, obtain a storage-level deletion claim/lock, re-scan global references and active leases immediately before deletion, and coordinate with every writer. No media-store delete API, cross-process object claim, lease-renewal heartbeat during streaming, or worker is wired here.
 - **Integration boundary remains:** SQLite staging is opt-in and the default JSON repository does not implement these methods. This does not establish cloud object storage or multi-worker safety.
 - CI for the latest head is pending; do not label this slice CI-verified until all four PR workflows for the resulting head complete.
+
+
+### GC grace-period regression correction (2026-12-11)
+
+- The first CI run for the latest-expiry regression test exposed a SQL aggregation-order bug: filtering individual expired rows in `WHERE` before grouping allowed an older expired attempt to satisfy the grace period even when a newer attempt had only just expired.
+- Corrected candidate selection to aggregate all expired staging attempts by digest first, then apply the grace-period threshold in `HAVING MAX(expired_at)`. This ensures the newest expired attempt controls eligibility.
+- Regression evidence before fix: `528 passed, 11 skipped, 1 failed`; failure was `test_gc_grace_period_uses_latest_expiry_for_all_staged_attempts`.
+- Fix commit: `2c95b75`. CI for this commit is running; no pass claim until completion.
