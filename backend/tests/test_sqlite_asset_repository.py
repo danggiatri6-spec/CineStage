@@ -122,7 +122,7 @@ def test_sqlite_repository_rejects_ephemeral_memory_database():
 
 
 
-def bible_with_reference(*, bible_id="bible-1", revision=1, digest="a" * 64):
+def bible_with_reference(*, bible_id="bible-1", project_id="project-1", revision=1, digest="a" * 64):
     value = bible(revision=revision)
     reference = AssetReferenceImage(
         reference_id=digest,
@@ -135,7 +135,7 @@ def bible_with_reference(*, bible_id="bible-1", revision=1, digest="a" * 64):
             "reference_images": (reference,),
         }),),
     })
-    return value.model_copy(update={"bible_id": bible_id, "assets": (asset,)})
+    return value.model_copy(update={"bible_id": bible_id, "project_id": project_id, "assets": (asset,)})
 
 
 def test_media_reference_index_commits_atomically_with_bible_revision(tmp_path):
@@ -150,7 +150,7 @@ def test_media_reference_index_commits_atomically_with_bible_revision(tmp_path):
 
     with pytest.raises(AssetBibleConflictError):
         repository.save(
-            bible_with_reference(revision=2, digest=digest),
+            bible_with_reference(revision=1, digest=digest),
             tenant_id="tenant-a", project_id="project-1", expected_revision=0,
         )
     assert not repository.is_media_referenced(
@@ -225,7 +225,7 @@ def test_global_media_reachability_accounts_for_cross_tenant_shared_digest(tmp_p
         tenant_id="tenant-a", project_id="project-1", expected_revision=0,
     )
     repository.save(
-        bible_with_reference(digest=digest),
+        bible_with_reference(digest=digest, project_id="project-2"),
         tenant_id="tenant-b", project_id="project-2", expected_revision=0,
     )
     assert repository.is_media_referenced_anywhere(digest)
