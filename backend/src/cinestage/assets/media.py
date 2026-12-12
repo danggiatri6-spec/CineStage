@@ -266,7 +266,6 @@ class LocalAssetMediaStore:
         return data
 
     def exists(self, reference_id: str) -> bool:
-        self._path_for(reference_id)
         try:
             parent_fd = self._open_digest_parent(reference_id)
         except IOError:
