@@ -204,3 +204,33 @@ def test_upload_fails_closed_without_descriptor_relative_unlink(tmp_path, monkey
         store.put_image(PNG, mime_type="image/png")
 
     assert not list(tmp_path.rglob(".upload-*"))
+
+
+
+def test_upload_fsyncs_shard_directory_after_staging_unlink(tmp_path, monkeypatch):
+    import os
+
+    store = LocalAssetMediaStore(tmp_path)
+    events = []
+    real_fsync = os.fsync
+    real_unlink = os.unlink
+
+    def tracked_fsync(fd):
+        events.append("fsync")
+        return real_fsync(fd)
+
+    def tracked_unlink(path, *args, **kwargs):
+        result = real_unlink(path, *args, **kwargs)
+        if str(path).startswith(".upload-"):
+            events.append("unlink")
+        return result
+
+    monkeypatch.setattr(os, "fsync", tracked_fsync)
+    monkeypatch.setattr(os, "unlink", tracked_unlink)
+
+    store.put_image(PNG, mime_type="image/png")
+
+    assert "unlink" in events
+    unlink_index = events.index("unlink")
+    assert events[unlink_index + 1] == "fsync"
+\n
