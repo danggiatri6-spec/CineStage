@@ -346,3 +346,21 @@ Do not wire this SQLite-specific capability as the default application repositor
   - [Frontend Build](https://github.com/danggiatri6-spec/CineStage/actions/runs/48790283773): success.
 - Platform boundary: this implementation fails closed where descriptor-relative `dir_fd`, `O_DIRECTORY`, or `O_NOFOLLOW` are unavailable. Windows support needs a dedicated reparse-point-safe implementation and has not been established by these Linux CI runs.
 - Scope boundary: `put_image()` still uses path-based directory creation and replacement and is not yet protected against intermediate-directory replacement races. This work does not authorize destructive GC or prove storage-level fencing for stale workers.
+
+
+## 17. Descriptor-relative immutable media writes (2026-12-12)
+
+- `LocalAssetMediaStore.put_image()` now creates/opens the digest shard path through directory file descriptors and `O_DIRECTORY | O_NOFOLLOW`, rather than resolving attacker-replaceable intermediate shard paths during the object write.
+- Upload staging files are created in the verified shard directory with exclusive/no-follow flags, written in bounded chunks, and fsynced before publication.
+- Publication uses descriptor-relative hard-link creation as an atomic no-replace operation. If another writer wins the same digest race, the existing object is opened without following symlinks and its regular-file type, size limit, and SHA-256 are verified before the upload is treated as successful.
+- Temporary staging cleanup is descriptor-relative. The implementation fails closed unless the platform advertises the required `dir_fd` and `follow_symlinks=False` capabilities for the relevant operations; this is not a Windows reparse-point-safe implementation.
+- Added regression coverage for concurrent identical uploads creating one immutable object and rejection of a symlinked intermediate shard directory.
+- Corrected PNG/JPEG signature byte literals after CI exposed a double-escaping regression; the current source validates actual binary signatures.
+- Exact PR #42 HEAD `6238e0978377fb2f6a445b25c5e95acaa3bde387` completed all four PR workflows successfully:
+  - [Director Frontend](https://github.com/danggiatri6-spec/CineStage/actions/runs/48976825244): success.
+  - [Frontend Build](https://github.com/danggiatri6-spec/CineStage/actions/runs/48976825296): success.
+  - [Director Core Backend Tests](https://github.com/danggiatri6-spec/CineStage/actions/runs/48976825278): success, 546 passed, 11 skipped, 2 warnings.
+  - [First Frame Composer](https://github.com/danggiatri6-spec/CineStage/actions/runs/48976825225): success.
+- The backend warnings include Starlette/httpx TestClient deprecation and an existing pytest test returning a value; these did not fail the suite. GitHub Actions also reports Node.js 20 deprecation warnings for workflow actions.
+- Remaining boundary: crash-left staging files have no safe automated reclamation protocol yet; age-only deletion is not authorized. This does not add a bytes-delete API, storage-level cross-process fencing, a destructive GC worker, cloud object-store semantics, or Windows-safe filesystem operations.
+- PR #42 remains Draft and is stacked on PR #41 through base `work/multi-reference-first-frame`; do not merge it independently to `main`.
