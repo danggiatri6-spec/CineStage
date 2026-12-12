@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
-import mimetypes
 import os
 from pathlib import Path
 import re
-import tempfile
+import secrets
+import stat
 from typing import Protocol
 
 
@@ -35,11 +35,7 @@ class AssetMediaStore(Protocol):
 
 
 class LocalAssetMediaStore:
-    """Local content-addressed image store.
-
-    Files are named only by their SHA-256 digest, never by user-provided paths
-    or filenames. Writes use a temporary file and atomic replacement.
-    """
+    """Local content-addressed image store with immutable, no-follow writes."""
 
     def __init__(self, root: str | Path, *, max_bytes: int = 20 * 1024 * 1024):
         self.root = Path(root).expanduser().resolve()
@@ -51,10 +47,131 @@ class LocalAssetMediaStore:
         if not _SHA256_RE.fullmatch(reference_id):
             raise ValueError("invalid media reference_id")
         path = self.root / reference_id[:2] / reference_id[2:4] / reference_id
-        # The digest-only path is contained under root even if implementation changes.
         if self.root not in path.resolve().parents:
             raise ValueError("media path escapes storage root")
         return path
+
+    def _open_root_directory(self, *, create: bool) -> int:
+        """Open the configured root by walking every absolute path component."""
+        if os.open not in getattr(os, "supports_dir_fd", set()):
+            raise IOError("safe descriptor-relative media access is unsupported")
+        if create and os.mkdir not in getattr(os, "supports_dir_fd", set()):
+            raise IOError("safe descriptor-relative media root creation is unsupported")
+        directory_flag = getattr(os, "O_DIRECTORY", 0)
+        nofollow_flag = getattr(os, "O_NOFOLLOW", 0)
+        if not directory_flag or not nofollow_flag:
+            raise IOError("safe no-follow directory access is unsupported")
+        flags = os.O_RDONLY | directory_flag | nofollow_flag | getattr(os, "O_CLOEXEC", 0)
+        try:
+            current_fd = os.open(os.path.sep, flags)
+        except OSError as exc:
+            raise IOError("filesystem root cannot be opened safely") from exc
+        try:
+            for component in self.root.parts[1:]:
+                try:
+                    next_fd = os.open(component, flags, dir_fd=current_fd)
+                except FileNotFoundError:
+                    if not create:
+                        raise
+                    try:
+                        os.mkdir(component, mode=0o700, dir_fd=current_fd)
+                    except FileExistsError:
+                        pass
+                    next_fd = os.open(component, flags, dir_fd=current_fd)
+                except OSError as exc:
+                    raise IOError("media storage root path contains an unsafe component") from exc
+                os.close(current_fd)
+                current_fd = next_fd
+            return current_fd
+        except Exception as exc:
+            os.close(current_fd)
+            if isinstance(exc, IOError):
+                raise
+            raise IOError("media storage root path cannot be opened safely") from exc
+
+    def _open_digest_parent(self, reference_id: str) -> int:
+        """Open root and shard directories relative to no-follow descriptors."""
+        if not _SHA256_RE.fullmatch(reference_id):
+            raise ValueError("invalid media reference_id")
+        current_fd = self._open_root_directory(create=False)
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        try:
+            for component in (reference_id[:2], reference_id[2:4]):
+                try:
+                    next_fd = os.open(component, flags, dir_fd=current_fd)
+                except OSError as exc:
+                    raise IOError("media shard directory cannot be opened safely") from exc
+                os.close(current_fd)
+                current_fd = next_fd
+            return current_fd
+        except Exception:
+            os.close(current_fd)
+            raise
+
+    def _ensure_digest_parent(self, reference_id: str) -> int:
+        """Create/open root and shard directories without following symlinks."""
+        if not _SHA256_RE.fullmatch(reference_id):
+            raise ValueError("invalid media reference_id")
+        if os.open not in getattr(os, "supports_dir_fd", set()) or os.mkdir not in getattr(os, "supports_dir_fd", set()):
+            raise IOError("safe descriptor-relative media writes are unsupported")
+        if os.link not in getattr(os, "supports_dir_fd", set()):
+            raise IOError("atomic no-replace media linking is unsupported")
+        if os.link not in getattr(os, "supports_follow_symlinks", set()):
+            raise IOError("no-follow atomic media linking is unsupported")
+        if os.unlink not in getattr(os, "supports_dir_fd", set()):
+            raise IOError("descriptor-relative media staging cleanup is unsupported")
+        current_fd = self._open_root_directory(create=True)
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        try:
+            for component in (reference_id[:2], reference_id[2:4]):
+                try:
+                    next_fd = os.open(component, flags, dir_fd=current_fd)
+                except FileNotFoundError:
+                    try:
+                        os.mkdir(component, mode=0o700, dir_fd=current_fd)
+                    except FileExistsError:
+                        pass
+                    try:
+                        next_fd = os.open(component, flags, dir_fd=current_fd)
+                    except OSError as exc:
+                        raise IOError("media shard directory cannot be opened safely") from exc
+                except OSError as exc:
+                    raise IOError("media shard directory cannot be opened safely") from exc
+                os.close(current_fd)
+                current_fd = next_fd
+            return current_fd
+        except Exception:
+            os.close(current_fd)
+            raise
+
+    def _verify_existing_object(self, parent_fd: int, digest: str) -> None:
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
+        try:
+            fd = os.open(digest, flags, dir_fd=parent_fd)
+        except FileNotFoundError:
+            raise
+        except OSError as exc:
+            raise IOError("stored media path is not a safe regular file") from exc
+        try:
+            metadata = os.fstat(fd)
+            if not stat.S_ISREG(metadata.st_mode):
+                raise IOError("stored media path is not a regular file")
+            if metadata.st_size > self.max_bytes:
+                raise IOError("stored media exceeds max_bytes")
+            hasher = hashlib.sha256()
+            total = 0
+            while True:
+                chunk = os.read(fd, min(1024 * 1024, self.max_bytes + 1 - total))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > self.max_bytes:
+                    raise IOError("stored media exceeds max_bytes")
+                hasher.update(chunk)
+            if hasher.hexdigest() != digest:
+                raise IOError("stored media content hash mismatch")
+        finally:
+            os.close(fd)
 
     def put_image(self, data: bytes, *, mime_type: str) -> StoredMedia:
         if not isinstance(data, bytes) or not data:
@@ -67,36 +184,104 @@ class LocalAssetMediaStore:
             raise ValueError("image bytes do not match declared MIME type")
 
         digest = hashlib.sha256(data).hexdigest()
-        destination = self._path_for(digest)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        if not destination.exists():
-            fd, temporary_name = tempfile.mkstemp(prefix=".upload-", dir=destination.parent)
+        parent_fd = self._ensure_digest_parent(digest)
+        temporary_name = f".upload-{os.getpid()}-{secrets.token_hex(16)}"
+        temp_fd = None
+        try:
             try:
-                with os.fdopen(fd, "wb") as handle:
-                    handle.write(data)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                os.replace(temporary_name, destination)
+                self._verify_existing_object(parent_fd, digest)
+                return StoredMedia(digest, digest, mime_type, len(data))
+            except FileNotFoundError:
+                pass
+
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+            try:
+                temp_fd = os.open(temporary_name, flags, 0o600, dir_fd=parent_fd)
+            except OSError as exc:
+                raise IOError("could not safely create media staging object") from exc
+            view = memoryview(data)
+            offset = 0
+            while offset < len(view):
+                written = os.write(temp_fd, view[offset:])
+                if written <= 0:
+                    raise IOError("short write while storing media")
+                offset += written
+            os.fsync(temp_fd)
+            os.close(temp_fd)
+            temp_fd = None
+
+            try:
+                os.link(
+                    temporary_name,
+                    digest,
+                    src_dir_fd=parent_fd,
+                    dst_dir_fd=parent_fd,
+                    follow_symlinks=False,
+                )
+                os.fsync(parent_fd)
+            except FileExistsError:
+                self._verify_existing_object(parent_fd, digest)
+            return StoredMedia(digest, digest, mime_type, len(data))
+        finally:
+            if temp_fd is not None:
+                os.close(temp_fd)
+            try:
+                os.unlink(temporary_name, dir_fd=parent_fd)
+            except FileNotFoundError:
+                pass
+            else:
+                # Persist removal of the staging directory entry. A crash
+                # after a successful unlink must not resurrect the name.
+                os.fsync(parent_fd)
             finally:
-                if os.path.exists(temporary_name):
-                    os.unlink(temporary_name)
-        return StoredMedia(
-            reference_id=digest,
-            content_sha256=digest,
-            mime_type=mime_type,
-            size_bytes=len(data),
-        )
+                os.close(parent_fd)
 
     def read(self, reference_id: str) -> bytes:
-        path = self._path_for(reference_id)
-        data = path.read_bytes()
+        parent_fd = self._open_digest_parent(reference_id)
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | os.O_NOFOLLOW
+        flags |= getattr(os, "O_NONBLOCK", 0)
+        try:
+            fd = os.open(reference_id, flags, dir_fd=parent_fd)
+        except OSError as exc:
+            raise IOError("stored media path cannot be opened safely") from exc
+        finally:
+            os.close(parent_fd)
+        try:
+            metadata = os.fstat(fd)
+            if not stat.S_ISREG(metadata.st_mode):
+                raise IOError("stored media path is not a regular file")
+            if metadata.st_size > self.max_bytes:
+                raise IOError("stored media exceeds max_bytes")
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = os.read(fd, min(1024 * 1024, self.max_bytes + 1 - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > self.max_bytes:
+                    raise IOError("stored media exceeds max_bytes")
+            data = b"".join(chunks)
+        finally:
+            os.close(fd)
         if hashlib.sha256(data).hexdigest() != reference_id:
             raise IOError("stored media content hash mismatch")
         return data
 
     def exists(self, reference_id: str) -> bool:
-        path = self._path_for(reference_id)
-        return path.is_file()
+        try:
+            parent_fd = self._open_digest_parent(reference_id)
+        except IOError:
+            return False
+        try:
+            try:
+                metadata = os.stat(reference_id, dir_fd=parent_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                return False
+            return stat.S_ISREG(metadata.st_mode)
+        finally:
+            os.close(parent_fd)
 
 
 def _matches_image_signature(data: bytes, mime_type: str) -> bool:

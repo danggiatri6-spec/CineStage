@@ -46,9 +46,14 @@ def test_ltx_output_persister_downloads_valid_mp4_and_registers_durable_asset(tm
     persist = LtxOutputPersister(
         store=store, allowed_hosts={"cdn.ltx.example"}, opener=opener,
     )
-    result = persist(descriptor())
+    result = persist(descriptor(model_id="ltx-2-5-pro", duration_seconds=8,
+                                resolution="1280x720", fps=24))
     assert result["asset_uri"].startswith("asset://video/")
     assert result["content_sha256"]
+    assert result["model_id"] == "ltx-2-5-pro"
+    assert result["duration_seconds"] == 8
+    assert result["resolution"] == "1280x720"
+    assert result["fps"] == 24
     assert store.read_video(result["content_sha256"]) == MP4
     assert opener.requests[0][0].get_method() == "GET"
 

@@ -94,3 +94,14 @@ def test_character_asset_version_mismatch_blocks_compilation():
     result = compile_director_plan(FIXTURE, stale, caps(), CompilationRequest(mode="video"))
     assert result.compilation_blocked
     assert any(f.code == "asset.character_version_mismatch" for f in result.findings)
+
+
+def test_authoritative_revision_status_allows_compiling_approved_snapshot_without_mutating_content():
+    data = dict(FIXTURE)
+    data["status"] = "draft"  # immutable authored payload retains its original status
+    result = compile_director_plan(
+        data, snapshot(), caps(), CompilationRequest(mode="video"),
+        revision_status="approved",
+    )
+    assert result.plan.intent_revision_id == data["revision_id"]
+    assert data["status"] == "draft"

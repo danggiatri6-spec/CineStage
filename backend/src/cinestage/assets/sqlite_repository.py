@@ -1,0 +1,502 @@
+"""Transactional SQLite Asset Bible repository for local and single-node deployments.
+
+The repository serializes revision checks and writes in one BEGIN IMMEDIATE
+transaction. It is safe across independent processes sharing the same SQLite
+database file; it is not a substitute for a managed distributed database in a
+multi-region deployment.
+"""
+from __future__ import annotations
+
+import re
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+from .bible import AssetBible
+from .repository import AssetBibleConflictError, AssetBibleNotFoundError
+
+
+class SQLiteAssetBibleRepository:
+    """Tenant/project-scoped Asset Bible persistence with transactional CAS."""
+
+    def __init__(self, database: str | Path):
+        self.database = str(database)
+        if self.database == ":memory:":
+            raise ValueError("SQLiteAssetBibleRepository requires a file-backed database")
+        Path(self.database).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.database, timeout=30, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=30000")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=FULL")
+        return db
+
+    def _initialize(self) -> None:
+        with closing(self._connect()) as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS asset_bibles (
+                    tenant_id TEXT NOT NULL,
+                    project_id TEXT NOT NULL,
+                    bible_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL CHECK(revision >= 1),
+                    payload_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (tenant_id, project_id, bible_id)
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_asset_bibles_tenant_project
+                ON asset_bibles(tenant_id, project_id, updated_at)
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS asset_media_references (
+                    tenant_id TEXT NOT NULL,
+                    project_id TEXT NOT NULL,
+                    bible_id TEXT NOT NULL,
+                    reference_id TEXT NOT NULL CHECK(length(reference_id) = 64),
+                    PRIMARY KEY (tenant_id, project_id, bible_id, reference_id),
+                    FOREIGN KEY (tenant_id, project_id, bible_id)
+                        REFERENCES asset_bibles(tenant_id, project_id, bible_id)
+                        ON DELETE CASCADE
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_asset_media_reference_lookup
+                ON asset_media_references(tenant_id, project_id, reference_id)
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS asset_media_uploads (
+                    tenant_id TEXT NOT NULL,
+                    project_id TEXT NOT NULL,
+                    bible_id TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL,
+                    request_fingerprint TEXT NOT NULL CHECK(length(request_fingerprint) = 64),
+                    asset_id TEXT NOT NULL,
+                    version_id TEXT NOT NULL,
+                    reference_id TEXT NOT NULL CHECK(length(reference_id) = 64),
+                    role TEXT NOT NULL,
+                    view TEXT,
+                    state TEXT NOT NULL CHECK(state IN ('staged', 'committed')),
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    committed_at TEXT,
+                    lease_expires_at TEXT,
+                    expired_at TEXT,
+                    PRIMARY KEY (tenant_id, project_id, bible_id, idempotency_key)
+                )
+            """)
+            upload_columns = {row["name"] for row in db.execute("PRAGMA table_info(asset_media_uploads)")}
+            if "lease_expires_at" not in upload_columns:
+                db.execute("ALTER TABLE asset_media_uploads ADD COLUMN lease_expires_at TEXT")
+                db.execute("UPDATE asset_media_uploads SET lease_expires_at=datetime(created_at, '+1 hour') WHERE lease_expires_at IS NULL")
+            if "expired_at" not in upload_columns:
+                db.execute("ALTER TABLE asset_media_uploads ADD COLUMN expired_at TEXT")
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_asset_media_upload_gc
+                ON asset_media_uploads(state, lease_expires_at, expired_at, reference_id)
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS asset_media_gc_claims (
+                    reference_id TEXT PRIMARY KEY CHECK(length(reference_id) = 64),
+                    claim_token TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK(state IN ('claimed', 'released')),
+                    claimed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    lease_expires_at TEXT NOT NULL,
+                    released_at TEXT
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_asset_media_gc_claim_lease
+                ON asset_media_gc_claims(state, lease_expires_at, reference_id)
+            """)
+            # Idempotent backfill for databases created before the media
+            # reachability index existed. Existing Bible payloads remain the
+            # source of truth during this schema migration.
+            rows = db.execute("""
+                SELECT tenant_id, project_id, bible_id, payload_json
+                FROM asset_bibles
+            """).fetchall()
+            for row in rows:
+                stored_bible = AssetBible.model_validate_json(row["payload_json"])
+                reference_ids = {
+                    reference.reference_id
+                    for asset in stored_bible.assets
+                    for version in asset.versions
+                    for reference in version.reference_images
+                }
+                for reference_id in reference_ids:
+                    if re.fullmatch(r"[0-9a-f]{64}", reference_id) is None:
+                        raise IOError("stored Asset Bible contains an invalid media reference ID")
+                    db.execute("""
+                        INSERT OR IGNORE INTO asset_media_references
+                        (tenant_id, project_id, bible_id, reference_id)
+                        VALUES (?, ?, ?, ?)
+                    """, (row["tenant_id"], row["project_id"], row["bible_id"], reference_id))
+
+    @staticmethod
+    def _validate_scope(tenant_id: str, project_id: str, bible_id: str) -> None:
+        if any(not isinstance(value, str) or not value.strip()
+               for value in (tenant_id, project_id, bible_id)):
+            raise ValueError("tenant_id, project_id and bible_id must be non-empty strings")
+
+    def get(self, *, tenant_id: str, project_id: str, bible_id: str) -> AssetBible:
+        self._validate_scope(tenant_id, project_id, bible_id)
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT payload_json, revision FROM asset_bibles
+                WHERE tenant_id=? AND project_id=? AND bible_id=?
+            """, (tenant_id, project_id, bible_id)).fetchone()
+        if row is None:
+            raise AssetBibleNotFoundError(bible_id)
+        bible = AssetBible.model_validate_json(row["payload_json"])
+        if (bible.project_id != project_id or bible.bible_id != bible_id
+                or bible.revision != row["revision"]):
+            raise IOError("stored Asset Bible identity or revision does not match its database key")
+        return bible
+
+    def save(
+        self,
+        bible: AssetBible,
+        *,
+        tenant_id: str,
+        project_id: str,
+        expected_revision: int,
+    ) -> AssetBible:
+        self._validate_scope(tenant_id, project_id, bible.bible_id)
+        if bible.project_id != project_id:
+            raise ValueError("Asset Bible project_id does not match authenticated project")
+        if isinstance(expected_revision, bool) or not isinstance(expected_revision, int) or expected_revision < 0:
+            raise ValueError("expected_revision must be a non-negative integer")
+        if bible.revision != expected_revision + 1:
+            raise ValueError("saved Asset Bible revision must increment exactly once")
+
+        reference_ids = {
+            reference.reference_id
+            for asset in bible.assets
+            for version in asset.versions
+            for reference in version.reference_images
+        }
+        if any(re.fullmatch(r"[0-9a-f]{64}", item) is None for item in reference_ids):
+            raise ValueError("Asset Bible media reference IDs must be lowercase SHA-256 digests")
+
+        payload = bible.model_dump_json()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT revision FROM asset_bibles
+                WHERE tenant_id=? AND project_id=? AND bible_id=?
+            """, (tenant_id, project_id, bible.bible_id)).fetchone()
+            current_revision = row["revision"] if row is not None else 0
+            if current_revision != expected_revision:
+                db.rollback()
+                raise AssetBibleConflictError(
+                    f"Asset Bible revision conflict: expected {expected_revision}, found {current_revision}"
+                )
+            if row is None:
+                db.execute("""
+                    INSERT INTO asset_bibles
+                    (tenant_id, project_id, bible_id, revision, payload_json)
+                    VALUES (?, ?, ?, ?, ?)
+                """, (tenant_id, project_id, bible.bible_id, bible.revision, payload))
+            else:
+                cursor = db.execute("""
+                    UPDATE asset_bibles
+                    SET revision=?, payload_json=?, updated_at=CURRENT_TIMESTAMP
+                    WHERE tenant_id=? AND project_id=? AND bible_id=? AND revision=?
+                """, (
+                    bible.revision, payload, tenant_id, project_id,
+                    bible.bible_id, expected_revision,
+                ))
+                if cursor.rowcount != 1:
+                    db.rollback()
+                    raise AssetBibleConflictError("Asset Bible changed during transactional save")
+
+            # A live GC claim fences every metadata writer sharing this
+            # SQLite repository. The claim and this check serialize under
+            # BEGIN IMMEDIATE; a writer must retry after the claim is released.
+            if reference_ids:
+                placeholders = ",".join("?" for _ in reference_ids)
+                claimed = db.execute(
+                    f"SELECT reference_id FROM asset_media_gc_claims WHERE state='claimed' "
+                    f"AND lease_expires_at > CURRENT_TIMESTAMP AND reference_id IN ({placeholders}) LIMIT 1",
+                    tuple(sorted(reference_ids)),
+                ).fetchone()
+                if claimed is not None:
+                    db.rollback()
+                    raise AssetBibleConflictError("media reference is currently reserved for garbage collection")
+
+            # Keep the reachability index in the same transaction as the Bible
+            # revision. A failed CAS cannot publish media references.
+            db.execute("""
+                DELETE FROM asset_media_references
+                WHERE tenant_id=? AND project_id=? AND bible_id=?
+            """, (tenant_id, project_id, bible.bible_id))
+            db.executemany("""
+                INSERT INTO asset_media_references
+                (tenant_id, project_id, bible_id, reference_id)
+                VALUES (?, ?, ?, ?)
+            """, [
+                (tenant_id, project_id, bible.bible_id, reference_id)
+                for reference_id in sorted(reference_ids)
+            ])
+            # Commit only upload intents whose exact semantic reference
+            # appears in this Bible revision. This shares the revision CAS
+            # transaction, so stale saves cannot acknowledge staged uploads.
+            for asset in bible.assets:
+                for version in asset.versions:
+                    for reference in version.reference_images:
+                        db.execute("""
+                            UPDATE asset_media_uploads
+                            SET state='committed', committed_at=CURRENT_TIMESTAMP
+                            WHERE tenant_id=? AND project_id=? AND bible_id=?
+                              AND asset_id=? AND version_id=? AND reference_id=?
+                              AND role=? AND view IS ?
+                              AND state='staged' AND lease_expires_at > CURRENT_TIMESTAMP
+                        """, (tenant_id, project_id, bible.bible_id, asset.asset_id,
+                              version.version_id, reference.reference_id,
+                              reference.role.value, reference.view))
+            db.commit()
+        return bible
+
+    def stage_media_upload(
+        self, *, tenant_id: str, project_id: str, bible_id: str,
+        idempotency_key: str, request_fingerprint: str, asset_id: str,
+        version_id: str, reference_id: str, role: str, view: str | None,
+        lease_seconds: int = 3600,
+    ) -> str:
+        """Durably stage an upload intent before the media object is written.
+
+        Returns the existing state for an identical retry; conflicting reuse of
+        an idempotency key is rejected. A staged row is not a media reference.
+        """
+        self._validate_scope(tenant_id, project_id, bible_id)
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 60 <= lease_seconds <= 86400:
+            raise ValueError("lease_seconds must be an integer between 60 and 86400")
+        if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 200:
+            raise ValueError("idempotency_key must be a non-empty string up to 200 characters")
+        if re.fullmatch(r"[0-9a-f]{64}", request_fingerprint or "") is None:
+            raise ValueError("request_fingerprint must be a lowercase SHA-256 digest")
+        if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
+            raise ValueError("reference_id must be a lowercase SHA-256 digest")
+        if any(not isinstance(value, str) or not value.strip() for value in (asset_id, version_id, role)):
+            raise ValueError("asset_id, version_id and role must be non-empty strings")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            claim = db.execute("""
+                SELECT 1 FROM asset_media_gc_claims
+                WHERE reference_id=? AND state='claimed' AND lease_expires_at > CURRENT_TIMESTAMP
+            """, (reference_id,)).fetchone()
+            if claim is not None:
+                db.rollback()
+                raise AssetBibleConflictError("media reference is currently reserved for garbage collection")
+            row = db.execute("""
+                SELECT request_fingerprint, state FROM asset_media_uploads
+                WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
+            """, (tenant_id, project_id, bible_id, idempotency_key)).fetchone()
+            if row is not None:
+                if row["request_fingerprint"] != request_fingerprint:
+                    db.rollback()
+                    raise AssetBibleConflictError("idempotency key was already used for a different upload request")
+                if row["state"] == "staged":
+                    db.execute("""
+                        UPDATE asset_media_uploads
+                        SET lease_expires_at=datetime('now', ?), expired_at=NULL
+                        WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
+                          AND state='staged'
+                    """, (f"+{lease_seconds} seconds", tenant_id, project_id, bible_id, idempotency_key))
+                db.commit()
+                return row["state"]
+            db.execute("""
+                INSERT INTO asset_media_uploads
+                (tenant_id, project_id, bible_id, idempotency_key, request_fingerprint,
+                 asset_id, version_id, reference_id, role, view, state, lease_expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'staged', datetime('now', ?))
+            """, (tenant_id, project_id, bible_id, idempotency_key, request_fingerprint,
+                  asset_id, version_id, reference_id, role, view, f"+{lease_seconds} seconds"))
+            db.commit()
+        return "staged"
+
+    def media_upload_state(
+        self, *, tenant_id: str, project_id: str, bible_id: str, idempotency_key: str,
+    ) -> str | None:
+        self._validate_scope(tenant_id, project_id, bible_id)
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT state FROM asset_media_uploads
+                WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
+            """, (tenant_id, project_id, bible_id, idempotency_key)).fetchone()
+        return row["state"] if row is not None else None
+
+    def expire_stale_media_uploads(self) -> int:
+        """Mark expired staged intents for audit; this never deletes media bytes."""
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""
+                UPDATE asset_media_uploads
+                SET expired_at=CURRENT_TIMESTAMP
+                WHERE state='staged' AND expired_at IS NULL
+                  AND lease_expires_at IS NOT NULL
+                  AND lease_expires_at <= CURRENT_TIMESTAMP
+            """)
+            db.commit()
+            return cursor.rowcount
+
+    def list_collectible_media_candidates(self, *, grace_seconds: int = 86400, limit: int = 100) -> list[dict[str, str]]:
+        """Return advisory candidates only; this method never deletes media bytes."""
+        if isinstance(grace_seconds, bool) or not isinstance(grace_seconds, int) or grace_seconds < 0:
+            raise ValueError("grace_seconds must be a non-negative integer")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be an integer between 1 and 1000")
+        self.expire_stale_media_uploads()
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT uploads.reference_id, MAX(uploads.expired_at) AS latest_expired_at
+                FROM asset_media_uploads AS uploads
+                WHERE uploads.state='staged' AND uploads.expired_at IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM asset_media_references AS refs WHERE refs.reference_id=uploads.reference_id)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM asset_media_uploads AS active
+                    WHERE active.reference_id=uploads.reference_id AND active.state='staged'
+                      AND active.lease_expires_at > CURRENT_TIMESTAMP
+                  )
+                GROUP BY uploads.reference_id
+                HAVING MAX(uploads.expired_at) <= datetime('now', ?)
+                ORDER BY latest_expired_at ASC, uploads.reference_id ASC
+                LIMIT ?
+            """, (f"-{grace_seconds} seconds", limit)).fetchall()
+        return [{"reference_id": row["reference_id"], "latest_expired_at": row["latest_expired_at"]} for row in rows]
+
+    def claim_collectible_media_candidate(
+        self, reference_id: str, *, claim_token: str,
+        grace_seconds: int = 86400, lease_seconds: int = 300,
+    ) -> bool:
+        """Atomically reserve an eligible digest; this does not delete its object."""
+        if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
+            raise ValueError("reference_id must be a lowercase SHA-256 digest")
+        if not isinstance(claim_token, str) or not claim_token.strip() or len(claim_token) > 200:
+            raise ValueError("claim_token must be a non-empty string up to 200 characters")
+        if isinstance(grace_seconds, bool) or not isinstance(grace_seconds, int) or grace_seconds < 0:
+            raise ValueError("grace_seconds must be a non-negative integer")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 30 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer between 30 and 3600")
+        self.expire_stale_media_uploads()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            eligible = db.execute("""
+                SELECT 1 FROM asset_media_uploads AS uploads
+                WHERE uploads.reference_id=? AND uploads.state='staged' AND uploads.expired_at IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM asset_media_references AS refs WHERE refs.reference_id=uploads.reference_id)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM asset_media_uploads AS active
+                    WHERE active.reference_id=uploads.reference_id AND active.state='staged'
+                      AND active.lease_expires_at > CURRENT_TIMESTAMP
+                  )
+                GROUP BY uploads.reference_id
+                HAVING MAX(uploads.expired_at) <= datetime('now', ?)
+            """, (reference_id, f"-{grace_seconds} seconds")).fetchone()
+            if eligible is None:
+                db.rollback()
+                return False
+            existing = db.execute("""
+                SELECT claim_token FROM asset_media_gc_claims
+                WHERE reference_id=? AND state='claimed' AND lease_expires_at > CURRENT_TIMESTAMP
+            """, (reference_id,)).fetchone()
+            if existing is not None:
+                db.rollback()
+                return False
+            db.execute("""
+                INSERT INTO asset_media_gc_claims
+                    (reference_id, claim_token, state, claimed_at, lease_expires_at, released_at)
+                VALUES (?, ?, 'claimed', CURRENT_TIMESTAMP, datetime('now', ?), NULL)
+                ON CONFLICT(reference_id) DO UPDATE SET
+                    claim_token=excluded.claim_token, state='claimed',
+                    claimed_at=CURRENT_TIMESTAMP, lease_expires_at=excluded.lease_expires_at,
+                    released_at=NULL
+            """, (reference_id, claim_token, f"+{lease_seconds} seconds"))
+            db.commit()
+        return True
+
+    def renew_media_gc_claim(
+        self, reference_id: str, *, claim_token: str, lease_seconds: int = 300,
+    ) -> bool:
+        """Renew only a still-live claim owned by this token.
+
+        An expired claim cannot be revived: once its lease expires, another
+        collector may have reclaimed it and the old worker must stop.
+        """
+        if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
+            raise ValueError("reference_id must be a lowercase SHA-256 digest")
+        if not isinstance(claim_token, str) or not claim_token.strip() or len(claim_token) > 200:
+            raise ValueError("claim_token must be a non-empty string up to 200 characters")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 30 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer between 30 and 3600")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""
+                UPDATE asset_media_gc_claims
+                SET lease_expires_at=datetime('now', ?)
+                WHERE reference_id=? AND claim_token=? AND state='claimed'
+                  AND lease_expires_at > CURRENT_TIMESTAMP
+            """, (f"+{lease_seconds} seconds", reference_id, claim_token))
+            db.commit()
+            return cursor.rowcount == 1
+
+    def release_media_gc_claim(self, reference_id: str, *, claim_token: str) -> bool:
+        """Release only the caller's live claim; expired claims can be reclaimed."""
+        if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
+            raise ValueError("reference_id must be a lowercase SHA-256 digest")
+        if not isinstance(claim_token, str) or not claim_token.strip():
+            raise ValueError("claim_token must be a non-empty string")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""
+                UPDATE asset_media_gc_claims
+                SET state='released', released_at=CURRENT_TIMESTAMP
+                WHERE reference_id=? AND claim_token=? AND state='claimed'
+                  AND lease_expires_at > CURRENT_TIMESTAMP
+            """, (reference_id, claim_token))
+            db.commit()
+            return cursor.rowcount == 1
+
+    def is_media_referenced(
+        self, reference_id: str, *, tenant_id: str, project_id: str,
+    ) -> bool:
+        self._validate_scope(tenant_id, project_id, "media-reference-query")
+        if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
+            raise ValueError("media reference ID must be a lowercase SHA-256 digest")
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT 1 FROM asset_media_references
+                WHERE tenant_id=? AND project_id=? AND reference_id=?
+                LIMIT 1
+            """, (tenant_id, project_id, reference_id)).fetchone()
+        return row is not None
+
+    def referenced_media_ids(self, *, tenant_id: str, project_id: str) -> frozenset[str]:
+        self._validate_scope(tenant_id, project_id, "media-reference-query")
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT DISTINCT reference_id FROM asset_media_references
+                WHERE tenant_id=? AND project_id=?
+            """, (tenant_id, project_id)).fetchall()
+        return frozenset(row["reference_id"] for row in rows)
+
+
+    def is_media_referenced_anywhere(self, reference_id: str) -> bool:
+        """Return global reachability for a shared content-addressed media object.
+
+        Garbage collection must use this method rather than a tenant-scoped
+        query because identical digest paths may be shared across tenants.
+        """
+        if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
+            raise ValueError("media reference ID must be a lowercase SHA-256 digest")
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT 1 FROM asset_media_references
+                WHERE reference_id=?
+                LIMIT 1
+            """, (reference_id,)).fetchone()
+        return row is not None

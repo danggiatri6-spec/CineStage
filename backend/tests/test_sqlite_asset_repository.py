@@ -1,0 +1,645 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+import pytest
+
+from cinestage.assets.bible import AssetBible, AssetKind, AssetRecord, AssetReferenceImage, AssetVersion, ReferenceRole
+from cinestage.assets.repository import AssetBibleConflictError, AssetBibleNotFoundError
+from cinestage.assets.sqlite_repository import SQLiteAssetBibleRepository
+
+
+def bible(revision=1, description="initial"):
+    return AssetBible(
+        project_id="project-1",
+        bible_id="bible-1",
+        revision=revision,
+        assets=(AssetRecord(
+            asset_id="asset-1",
+            entity_id="character-1",
+            kind=AssetKind.CHARACTER,
+            canonical_name="Mina",
+            versions=(AssetVersion(
+                version_id="v1", version_number=1, description=description,
+            ),),
+            active_version_id="v1",
+        ),),
+    )
+
+
+def test_sqlite_repository_round_trip_and_compare_and_swap(tmp_path):
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    saved = repository.save(
+        bible(), tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    assert repository.get(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+    ) == saved
+
+    updated = bible(revision=2, description="updated")
+    repository.save(
+        updated, tenant_id="tenant-a", project_id="project-1", expected_revision=1,
+    )
+    with pytest.raises(AssetBibleConflictError):
+        repository.save(
+            bible(revision=2, description="stale"), tenant_id="tenant-a",
+            project_id="project-1", expected_revision=1,
+        )
+    assert repository.get(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+    ).assets[0].active_version.description == "updated"
+
+
+def test_sqlite_repository_isolates_tenant_and_project(tmp_path):
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    repository.save(
+        bible(), tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    with pytest.raises(AssetBibleNotFoundError):
+        repository.get(tenant_id="tenant-b", project_id="project-1", bible_id="bible-1")
+    with pytest.raises(AssetBibleNotFoundError):
+        repository.get(tenant_id="tenant-a", project_id="project-2", bible_id="bible-1")
+
+
+def test_sqlite_repository_rejects_invalid_revision_contract(tmp_path):
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    with pytest.raises(ValueError, match="increment exactly once"):
+        repository.save(
+            bible(revision=3), tenant_id="tenant-a",
+            project_id="project-1", expected_revision=0,
+        )
+    with pytest.raises(ValueError, match="non-negative integer"):
+        repository.save(
+            bible(), tenant_id="tenant-a",
+            project_id="project-1", expected_revision=True,
+        )
+
+
+def test_two_repository_instances_cannot_overwrite_same_revision(tmp_path):
+    database = tmp_path / "assets.sqlite3"
+    first = SQLiteAssetBibleRepository(database)
+    second = SQLiteAssetBibleRepository(database)
+    first.save(bible(), tenant_id="tenant-a", project_id="project-1", expected_revision=0)
+
+    barrier = Barrier(2)
+
+    def update(repository, description):
+        current = repository.get(
+            tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        )
+        candidate = current.model_copy(update={
+            "revision": current.revision + 1,
+            "assets": (current.assets[0].model_copy(update={
+                "versions": (current.assets[0].versions[0].model_copy(
+                    update={"description": description}
+                ),)
+            }),),
+        })
+        barrier.wait(timeout=5)
+        try:
+            repository.save(
+                candidate, tenant_id="tenant-a", project_id="project-1",
+                expected_revision=current.revision,
+            )
+            return "saved"
+        except AssetBibleConflictError:
+            return "conflict"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(
+            lambda args: update(*args),
+            ((first, "writer-a"), (second, "writer-b")),
+        ))
+
+    assert sorted(outcomes) == ["conflict", "saved"]
+    final = first.get(tenant_id="tenant-a", project_id="project-1", bible_id="bible-1")
+    assert final.revision == 2
+    assert final.assets[0].active_version.description in {"writer-a", "writer-b"}
+
+
+def test_sqlite_repository_rejects_ephemeral_memory_database():
+    with pytest.raises(ValueError, match="file-backed"):
+        SQLiteAssetBibleRepository(":memory:")
+
+
+
+def bible_with_reference(*, bible_id="bible-1", project_id="project-1", revision=1, digest="a" * 64):
+    value = bible(revision=revision)
+    reference = AssetReferenceImage(
+        reference_id=digest,
+        asset_version_id="v1",
+        role=ReferenceRole.FRONT,
+        content_sha256=digest,
+    )
+    asset = value.assets[0].model_copy(update={
+        "versions": (value.assets[0].versions[0].model_copy(update={
+            "reference_images": (reference,),
+        }),),
+    })
+    return value.model_copy(update={"bible_id": bible_id, "project_id": project_id, "assets": (asset,)})
+
+
+def test_media_reference_index_commits_atomically_with_bible_revision(tmp_path):
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    digest = "a" * 64
+    repository.save(
+        bible(), tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    assert not repository.is_media_referenced(
+        digest, tenant_id="tenant-a", project_id="project-1",
+    )
+
+    with pytest.raises(AssetBibleConflictError):
+        repository.save(
+            bible_with_reference(revision=1, digest=digest),
+            tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+        )
+    assert not repository.is_media_referenced(
+        digest, tenant_id="tenant-a", project_id="project-1",
+    )
+
+    repository.save(
+        bible_with_reference(revision=2, digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=1,
+    )
+    assert repository.is_media_referenced(
+        digest, tenant_id="tenant-a", project_id="project-1",
+    )
+    assert repository.referenced_media_ids(
+        tenant_id="tenant-a", project_id="project-1",
+    ) == frozenset({digest})
+
+
+def test_shared_media_digest_remains_referenced_until_all_bibles_drop_it(tmp_path):
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    digest = "b" * 64
+    repository.save(
+        bible_with_reference(bible_id="bible-1", digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    repository.save(
+        bible_with_reference(bible_id="bible-2", digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    assert repository.is_media_referenced(
+        digest, tenant_id="tenant-a", project_id="project-1",
+    )
+
+    repository.save(
+        bible(revision=2).model_copy(update={"bible_id": "bible-1"}),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=1,
+    )
+    assert repository.is_media_referenced(
+        digest, tenant_id="tenant-a", project_id="project-1",
+    )
+
+    repository.save(
+        bible(revision=2).model_copy(update={"bible_id": "bible-2"}),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=1,
+    )
+    assert not repository.is_media_referenced(
+        digest, tenant_id="tenant-a", project_id="project-1",
+    )
+
+
+def test_media_reference_index_isolated_by_tenant_and_project(tmp_path):
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    digest = "c" * 64
+    repository.save(
+        bible_with_reference(digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    assert not repository.is_media_referenced(
+        digest, tenant_id="tenant-b", project_id="project-1",
+    )
+    assert not repository.is_media_referenced(
+        digest, tenant_id="tenant-a", project_id="project-2",
+    )
+
+
+
+def test_global_media_reachability_accounts_for_cross_tenant_shared_digest(tmp_path):
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    digest = "d" * 64
+    repository.save(
+        bible_with_reference(digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    repository.save(
+        bible_with_reference(digest=digest, project_id="project-2"),
+        tenant_id="tenant-b", project_id="project-2", expected_revision=0,
+    )
+    assert repository.is_media_referenced_anywhere(digest)
+
+    repository.save(
+        bible(revision=2),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=1,
+    )
+    assert not repository.is_media_referenced(
+        digest, tenant_id="tenant-a", project_id="project-1",
+    )
+    assert repository.is_media_referenced_anywhere(digest)
+
+    repository.save(
+        bible(revision=2).model_copy(update={"project_id": "project-2"}),
+        tenant_id="tenant-b", project_id="project-2", expected_revision=1,
+    )
+    assert not repository.is_media_referenced_anywhere(digest)
+
+
+
+def test_media_reference_index_initialization_backfills_existing_bibles(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "e" * 64
+    repository.save(
+        bible_with_reference(digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute("DELETE FROM asset_media_references")
+        db.commit()
+
+    migrated = SQLiteAssetBibleRepository(database)
+    assert migrated.is_media_referenced_anywhere(digest)
+
+
+
+def test_media_upload_intent_is_durable_idempotent_and_committed_with_bible_save(tmp_path):
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    digest = "f" * 64
+    fingerprint = "1" * 64
+    args = dict(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="upload-001", request_fingerprint=fingerprint,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    assert repository.stage_media_upload(**args) == "staged"
+    assert repository.stage_media_upload(**args) == "staged"
+    assert repository.media_upload_state(
+        tenant_id="tenant-a", project_id="project-1",
+        bible_id="bible-1", idempotency_key="upload-001",
+    ) == "staged"
+
+    repository.save(
+        bible_with_reference(digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    assert repository.media_upload_state(
+        tenant_id="tenant-a", project_id="project-1",
+        bible_id="bible-1", idempotency_key="upload-001",
+    ) == "committed"
+    assert repository.stage_media_upload(**args) == "committed"
+
+
+def test_media_upload_idempotency_key_rejects_different_fingerprint(tmp_path):
+    from cinestage.assets.repository import AssetBibleConflictError
+
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    args = dict(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="upload-002", request_fingerprint="2" * 64,
+        asset_id="asset-1", version_id="v1", reference_id="a" * 64,
+        role="front", view=None,
+    )
+    repository.stage_media_upload(**args)
+    with pytest.raises(AssetBibleConflictError, match="different upload request"):
+        repository.stage_media_upload(**{**args, "request_fingerprint": "3" * 64})
+
+
+def test_stale_bible_save_does_not_commit_staged_media_upload(tmp_path):
+    from cinestage.assets.repository import AssetBibleConflictError
+
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    digest = "9" * 64
+    repository.save(
+        bible(), tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="upload-003", request_fingerprint="4" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with pytest.raises(AssetBibleConflictError):
+        repository.save(
+            bible_with_reference(revision=1, digest=digest),
+            tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+        )
+    assert repository.media_upload_state(
+        tenant_id="tenant-a", project_id="project-1",
+        bible_id="bible-1", idempotency_key="upload-003",
+    ) == "staged"
+
+
+
+def test_expired_upload_is_only_an_advisory_gc_candidate_after_grace(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "7" * 64
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="lease-expire", request_fingerprint="5" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='lease-expire'"
+        )
+        db.commit()
+
+    assert repository.list_collectible_media_candidates(grace_seconds=3600) == []
+    candidates = repository.list_collectible_media_candidates(grace_seconds=0)
+    assert [item["reference_id"] for item in candidates] == [digest]
+    assert repository.media_upload_state(
+        tenant_id="tenant-a", project_id="project-1",
+        bible_id="bible-1", idempotency_key="lease-expire",
+    ) == "staged"
+    # Candidate discovery is deliberately non-destructive.
+    assert repository.is_media_referenced_anywhere(digest) is False
+
+
+def test_active_upload_lease_blocks_gc_candidate_for_shared_digest(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "8" * 64
+    common = dict(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    repository.stage_media_upload(
+        **common, idempotency_key="expired", request_fingerprint="6" * 64,
+    )
+    repository.stage_media_upload(
+        **common, idempotency_key="active", request_fingerprint="7" * 64,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='expired'"
+        )
+        db.commit()
+
+    assert repository.list_collectible_media_candidates(grace_seconds=0) == []
+
+
+def test_global_bible_reference_blocks_expired_upload_gc_candidate(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "6" * 64
+    repository.save(
+        bible_with_reference(digest=digest),
+        tenant_id="tenant-b", project_id="project-1", expected_revision=0,
+    )
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="expired-but-shared", request_fingerprint="8" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='expired-but-shared'"
+        )
+        db.commit()
+
+    assert repository.list_collectible_media_candidates(grace_seconds=0) == []
+
+
+
+def test_gc_grace_period_uses_latest_expiry_for_all_staged_attempts(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "5" * 64
+    common = dict(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    repository.stage_media_upload(
+        **common, idempotency_key="old-attempt", request_fingerprint="9" * 64,
+    )
+    repository.stage_media_upload(
+        **common, idempotency_key="new-attempt", request_fingerprint="a" * 64,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-2 days'), "
+            "expired_at=datetime('now', '-2 days') WHERE idempotency_key='old-attempt'"
+        )
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='new-attempt'"
+        )
+        db.commit()
+
+    assert repository.list_collectible_media_candidates(grace_seconds=3600) == []
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET expired_at=datetime('now', '-2 days') "
+            "WHERE idempotency_key='new-attempt'"
+        )
+        db.commit()
+    assert [item["reference_id"] for item in repository.list_collectible_media_candidates(grace_seconds=3600)] == [digest]
+
+
+def test_gc_claim_is_exclusive_and_fences_new_uploads(tmp_path):
+    import sqlite3
+    from cinestage.assets.repository import AssetBibleConflictError
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "c" * 64
+    common = dict(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    repository.stage_media_upload(
+        **common, idempotency_key="expired-claim", request_fingerprint="b" * 64,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='expired-claim'"
+        )
+        db.commit()
+
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="collector-1", grace_seconds=0,
+    ) is True
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="collector-2", grace_seconds=0,
+    ) is False
+    with pytest.raises(AssetBibleConflictError, match="reserved for garbage collection"):
+        repository.stage_media_upload(
+            **common, idempotency_key="new-upload", request_fingerprint="d" * 64,
+        )
+    assert repository.release_media_gc_claim(digest, claim_token="wrong-token") is False
+    assert repository.release_media_gc_claim(digest, claim_token="collector-1") is True
+    assert repository.stage_media_upload(
+        **common, idempotency_key="new-upload", request_fingerprint="d" * 64,
+    ) == "staged"
+
+
+def test_gc_claim_fences_bible_reference_commit_until_released(tmp_path):
+    import sqlite3
+    from cinestage.assets.repository import AssetBibleConflictError
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "e" * 64
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="expired-reference", request_fingerprint="e" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='expired-reference'"
+        )
+        db.commit()
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="collector", grace_seconds=0,
+    ) is True
+
+    with pytest.raises(AssetBibleConflictError, match="reserved for garbage collection"):
+        repository.save(
+            bible_with_reference(digest=digest),
+            tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+        )
+    assert not repository.is_media_referenced_anywhere(digest)
+
+    assert repository.release_media_gc_claim(digest, claim_token="collector") is True
+    repository.save(
+        bible_with_reference(digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    assert repository.is_media_referenced_anywhere(digest)
+
+
+
+def test_expired_gc_claim_can_be_reclaimed_and_old_token_cannot_release_new_claim(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "f" * 64
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="expired-claim-recovery", request_fingerprint="f" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='expired-claim-recovery'"
+        )
+        db.commit()
+
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="old-worker", grace_seconds=0, lease_seconds=30,
+    ) is True
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_gc_claims SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE reference_id=?", (digest,),
+        )
+        db.commit()
+
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="new-worker", grace_seconds=0, lease_seconds=30,
+    ) is True
+    assert repository.release_media_gc_claim(digest, claim_token="old-worker") is False
+    assert repository.release_media_gc_claim(digest, claim_token="new-worker") is True
+
+
+def test_gc_claim_rejects_digest_with_global_bible_reference(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "a" * 64
+    repository.save(
+        bible_with_reference(digest=digest).model_copy(update={"project_id": "project-2"}),
+        tenant_id="tenant-b", project_id="project-2", expected_revision=0,
+    )
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="expired-shared-claim", request_fingerprint="a" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='expired-shared-claim'"
+        )
+        db.commit()
+
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="collector", grace_seconds=0,
+    ) is False
+
+
+
+def test_gc_claim_renewal_requires_current_unexpired_owner(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = "7" * 64
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="expired-renewal", request_fingerprint="7" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE idempotency_key='expired-renewal'"
+        )
+        db.commit()
+
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="renewable-worker", grace_seconds=0, lease_seconds=30,
+    ) is True
+    assert repository.renew_media_gc_claim(
+        digest, claim_token="renewable-worker", lease_seconds=60,
+    ) is True
+    assert repository.renew_media_gc_claim(
+        digest, claim_token="other-worker", lease_seconds=60,
+    ) is False
+
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE asset_media_gc_claims SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE reference_id=?", (digest,),
+        )
+        db.commit()
+
+    # An expired owner cannot mutate the claim, even before another worker reclaims it.
+    assert repository.release_media_gc_claim(
+        digest, claim_token="renewable-worker",
+    ) is False
+    assert repository.renew_media_gc_claim(
+        digest, claim_token="renewable-worker", lease_seconds=60,
+    ) is False

@@ -47,6 +47,8 @@ class RevisionRecord:
     approved_at: str | None
     approved_by: str | None
     locked_at: str | None
+    tenant_id: str | None = None
+    project_id: str | None = None
 
 
 class RevisionStore:
@@ -84,12 +86,35 @@ class RevisionStore:
                     created_by TEXT NOT NULL,
                     approved_at TEXT NULL,
                     approved_by TEXT NULL,
-                    locked_at TEXT NULL
+                    locked_at TEXT NULL,
+                    tenant_id TEXT NULL,
+                    project_id TEXT NULL
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(director_revisions)")}
+            if "tenant_id" not in columns:
+                db.execute("ALTER TABLE director_revisions ADD COLUMN tenant_id TEXT NULL")
+            if "project_id" not in columns:
+                db.execute("ALTER TABLE director_revisions ADD COLUMN project_id TEXT NULL")
+            # Backfill project scope from immutable authored content. Legacy rows
+            # remain tenant_id=NULL and are deliberately invisible to tenant APIs.
+            rows = db.execute(
+                "SELECT revision_id, content_json FROM director_revisions WHERE project_id IS NULL"
+            ).fetchall()
+            for row in rows:
+                content = json.loads(row["content_json"])
+                project_id = content.get("project_id")
+                if isinstance(project_id, str) and project_id:
+                    db.execute(
+                        "UPDATE director_revisions SET project_id=? WHERE revision_id=?",
+                        (project_id, row["revision_id"]),
+                    )
             db.execute("CREATE INDEX IF NOT EXISTS idx_director_revisions_intent ON director_revisions(intent_id, created_at)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_director_revisions_scope ON director_revisions(tenant_id, project_id, status, created_at)")
 
-    def create_revision(self, intent: dict[str, Any], *, created_by: str) -> RevisionRecord:
+    def create_revision(
+        self, intent: dict[str, Any], *, created_by: str, tenant_id: str | None = None,
+    ) -> RevisionRecord:
         if not created_by.strip():
             raise DirectorIntentError("created_by must not be empty")
         validate_director_intent(intent)
@@ -101,6 +126,9 @@ class RevisionStore:
         if parent_id:
             parent_id = str(UUID(parent_id))
         content = dict(intent)
+        project_id = content.get("project_id")
+        if project_id is not None and (not isinstance(project_id, str) or not project_id.strip()):
+            raise DirectorIntentError("project_id must be a non-empty string when provided")
         content["created_by"] = created_by
         content.setdefault("created_at", _now())
         serialized = _canonical(content)
@@ -109,25 +137,35 @@ class RevisionStore:
             db.execute("BEGIN IMMEDIATE")
             if parent_id:
                 parent = db.execute(
-                    "SELECT intent_id FROM director_revisions WHERE revision_id = ?", (parent_id,)
+                    "SELECT intent_id, tenant_id, project_id FROM director_revisions WHERE revision_id = ?", (parent_id,)
                 ).fetchone()
                 if parent is None:
                     raise DirectorIntentError(f"parent revision {parent_id} does not exist")
                 if parent["intent_id"] != intent_id:
                     raise DirectorIntentError("parent revision belongs to a different intent")
+                if parent["tenant_id"] != tenant_id or parent["project_id"] != project_id:
+                    raise DirectorIntentError("parent revision belongs to a different tenant or project")
             db.execute("""
                 INSERT INTO director_revisions
-                (revision_id,intent_id,parent_revision_id,status,content_json,content_sha256,created_at,created_by)
-                VALUES (?,?,?,?,?,?,?,?)
+                (revision_id,intent_id,parent_revision_id,status,content_json,content_sha256,created_at,created_by,tenant_id,project_id)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
             """, (
                 revision_id, intent_id, parent_id, content["status"], serialized, digest,
-                content["created_at"], created_by,
+                content["created_at"], created_by, tenant_id, project_id,
             ))
         return self.get_revision(revision_id)
 
-    def get_revision(self, revision_id: str) -> RevisionRecord:
+    def get_revision(self, revision_id: str, *, tenant_id: str | None = None, project_id: str | None = None) -> RevisionRecord:
+        query = "SELECT * FROM director_revisions WHERE revision_id = ?"
+        params: list[Any] = [revision_id]
+        if tenant_id is not None:
+            query += " AND tenant_id = ?"
+            params.append(tenant_id)
+        if project_id is not None:
+            query += " AND project_id = ?"
+            params.append(project_id)
         with self._connect() as db:
-            row = db.execute("SELECT * FROM director_revisions WHERE revision_id = ?", (revision_id,)).fetchone()
+            row = db.execute(query, tuple(params)).fetchone()
         if row is None:
             raise KeyError(revision_id)
         content = json.loads(row["content_json"])
@@ -137,38 +175,81 @@ class RevisionStore:
             content=content, content_sha256=row["content_sha256"],
             created_at=row["created_at"], created_by=row["created_by"],
             approved_at=row["approved_at"], approved_by=row["approved_by"],
-            locked_at=row["locked_at"],
+            locked_at=row["locked_at"], tenant_id=row["tenant_id"], project_id=row["project_id"],
         )
 
-    def approve_revision(self, revision_id: str, *, approved_by: str) -> RevisionRecord:
+    def approve_revision(self, revision_id: str, *, approved_by: str, tenant_id: str | None = None, project_id: str | None = None) -> RevisionRecord:
         if not approved_by.strip():
             raise DirectorIntentError("approved_by must not be empty")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT status FROM director_revisions WHERE revision_id = ?", (revision_id,)).fetchone()
+            query = "SELECT status FROM director_revisions WHERE revision_id = ?"
+            params: list[Any] = [revision_id]
+            if tenant_id is not None:
+                query += " AND tenant_id = ?"
+                params.append(tenant_id)
+            if project_id is not None:
+                query += " AND project_id = ?"
+                params.append(project_id)
+            row = db.execute(query, tuple(params)).fetchone()
             if row is None:
                 raise KeyError(revision_id)
             if row["status"] not in {"draft", "proposed", "review_required"}:
                 raise DirectorIntentError(f"cannot approve revision in status {row['status']!r}")
             db.execute(
-                "UPDATE director_revisions SET status='approved', approved_at=?, approved_by=? WHERE revision_id=?",
-                (_now(), approved_by, revision_id),
+                "UPDATE director_revisions SET status='approved', approved_at=?, approved_by=? WHERE revision_id=? "
+                + ("AND tenant_id=? " if tenant_id is not None else "")
+                + ("AND project_id=? " if project_id is not None else ""),
+                (_now(), approved_by, revision_id, *([tenant_id] if tenant_id is not None else []), *([project_id] if project_id is not None else [])),
             )
-        return self.get_revision(revision_id)
+        return self.get_revision(revision_id, tenant_id=tenant_id, project_id=project_id)
 
-    def lock_revision(self, revision_id: str) -> RevisionRecord:
+    def lock_revision(self, revision_id: str, *, tenant_id: str | None = None, project_id: str | None = None) -> RevisionRecord:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT status FROM director_revisions WHERE revision_id = ?", (revision_id,)).fetchone()
+            query = "SELECT status FROM director_revisions WHERE revision_id = ?"
+            params: list[Any] = [revision_id]
+            if tenant_id is not None:
+                query += " AND tenant_id = ?"
+                params.append(tenant_id)
+            if project_id is not None:
+                query += " AND project_id = ?"
+                params.append(project_id)
+            row = db.execute(query, tuple(params)).fetchone()
             if row is None:
                 raise KeyError(revision_id)
             if row["status"] != "approved":
                 raise DirectorIntentError("only an approved revision can be locked")
             db.execute(
-                "UPDATE director_revisions SET status='locked', locked_at=? WHERE revision_id=?",
-                (_now(), revision_id),
+                "UPDATE director_revisions SET status='locked', locked_at=? WHERE revision_id=? "
+                + ("AND tenant_id=? " if tenant_id is not None else "")
+                + ("AND project_id=? " if project_id is not None else ""),
+                (_now(), revision_id, *([tenant_id] if tenant_id is not None else []), *([project_id] if project_id is not None else [])),
             )
-        return self.get_revision(revision_id)
+        return self.get_revision(revision_id, tenant_id=tenant_id, project_id=project_id)
+
+    def list_approved_revisions(
+        self, *, tenant_id: str, project_id: str, shot_id: str | None = None,
+    ) -> list[RevisionRecord]:
+        """List only approved/locked revisions owned by the exact tenant/project."""
+        if not tenant_id or not project_id:
+            raise DirectorIntentError("tenant_id and project_id are required")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT revision_id, content_json FROM director_revisions "
+                "WHERE tenant_id=? AND project_id=? AND status IN ('approved','locked') "
+                "ORDER BY created_at DESC, rowid DESC",
+                (tenant_id, project_id),
+            ).fetchall()
+        records = []
+        for row in rows:
+            content = json.loads(row["content_json"])
+            if shot_id is not None and content.get("shot_id") != shot_id:
+                continue
+            records.append(self.get_revision(
+                row["revision_id"], tenant_id=tenant_id, project_id=project_id
+            ))
+        return records
 
     def list_revisions(self, intent_id: str) -> list[RevisionRecord]:
         with self._connect() as db:
@@ -185,9 +266,12 @@ class RevisionStore:
         """Create a new immutable child snapshot, binding its parent explicitly."""
         parent = self.get_revision(parent_revision_id)
         child = dict(intent)
+        if child.get("project_id") not in {None, parent.project_id}:
+            raise DirectorIntentError("child revision cannot change project ownership")
+        child["project_id"] = parent.project_id
         child["intent_id"] = parent.intent_id
         child["parent_revision_id"] = parent.revision_id
-        return self.create_revision(child, created_by=created_by)
+        return self.create_revision(child, created_by=created_by, tenant_id=parent.tenant_id)
 
     def diff_revisions(self, before_revision_id: str, after_revision_id: str) -> list[RevisionChange]:
         """Return a deterministic leaf-level JSON diff between two revisions."""

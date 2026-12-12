@@ -1,10 +1,12 @@
 from fastapi.testclient import TestClient
+import pytest
 
 from cinestage.assets.bible import (
     AssetBible, AssetKind, AssetRecord, AssetVersion,
 )
 from cinestage.assets.media import LocalAssetMediaStore
 from cinestage.assets.repository import LocalJsonAssetBibleRepository
+from cinestage.assets.sqlite_repository import SQLiteAssetBibleRepository
 from cinestage.director.api import configure_asset_services, create_app
 from cinestage.execution.principal import ExecutionPrincipal
 
@@ -16,7 +18,7 @@ class TestAuthenticator:
     def authenticate(self, request):
         return ExecutionPrincipal(
             user_id="user-1", tenant_id="tenant-1", project_id="project-1",
-            scopes=frozenset({"assets:read", "assets:write", "assets:review"}),
+            scopes=frozenset({"assets:read", "assets:write", "assets:review", "execution:read"}),
         )
 
 
@@ -227,3 +229,207 @@ def test_generation_snapshot_rejects_unapproved_active_version(tmp_path):
     response = client.get("/api/v1/assets/bibles/bible-1/snapshot")
     assert response.status_code == 409
     assert "not generation-ready" in response.json()["detail"]
+
+
+
+def test_generated_video_keyframe_import_creates_unapproved_asset_reference(tmp_path):
+    from types import SimpleNamespace
+
+    client, repository = configured_client(tmp_path)
+    app = client.app
+    import hashlib
+    mp4_bytes = b"\x00\x00\x00\x18ftypisom" + b"test-video-payload"
+    mp4_digest = hashlib.sha256(mp4_bytes).hexdigest()
+    app.state.execution_service = SimpleNamespace(get_job=lambda job_id, principal: SimpleNamespace(
+        job_id=job_id, status="succeeded",
+        output={
+            "asset_uri": f"asset://video/{mp4_digest}",
+            "content_sha256": mp4_digest,
+            "duration_seconds": 8,
+            "provenance": {"review_status": "pending_review"},
+        },
+    ))
+    app.state.generated_video_store = SimpleNamespace(read_video=lambda digest: mp4_bytes)
+    jpeg = b"\xff\xd8\xffgenerated-frame\xff\xd9"
+    app.state.video_keyframe_extractor = SimpleNamespace(
+        extract_jpeg=lambda data, timestamp_seconds: jpeg,
+    )
+    response = client.post(
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions/character-v1/references/from-job/job-123",
+        json={"expected_revision": 1, "timestamp_seconds": 2.5, "role": "expression", "view": "close-up"},
+    )
+    assert response.status_code == 201, response.text
+    payload = response.json()
+    assert payload["review_required"] is True
+    assert payload["source"]["job_id"] == "job-123"
+    assert payload["source"]["video_sha256"] == mp4_digest
+    assert payload["reference"]["approved"] is False
+    assert payload["reference"]["role"] == "expression"
+    saved = repository.get(tenant_id="tenant-1", project_id="project-1", bible_id="bible-1")
+    assert saved.revision == 2
+    assert saved.assets[0].versions[0].reference_images[0].approved is False
+
+
+def test_generated_video_keyframe_import_rejects_non_pending_or_forged_output(tmp_path):
+    from types import SimpleNamespace
+
+    client, _ = configured_client(tmp_path)
+    client.app.state.execution_service = SimpleNamespace(get_job=lambda job_id, principal: SimpleNamespace(
+        job_id=job_id, status="succeeded",
+        output={"asset_uri": "https://evil.example/video.mp4", "content_sha256": "b" * 64,
+                "provenance": {"review_status": "approved"}},
+    ))
+    client.app.state.generated_video_store = SimpleNamespace(read_video=lambda digest: b"")
+    client.app.state.video_keyframe_extractor = SimpleNamespace(extract_jpeg=lambda *args, **kwargs: b"")
+    response = client.post(
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions/character-v1/references/from-job/job-123",
+        json={"expected_revision": 1, "timestamp_seconds": 1, "role": "front"},
+    )
+    assert response.status_code == 409
+
+
+
+def test_generated_video_keyframe_import_rejects_store_bytes_with_wrong_hash(tmp_path):
+    from types import SimpleNamespace
+    import hashlib
+
+    client, _ = configured_client(tmp_path)
+    mp4_bytes = b"\x00\x00\x00\x18ftypisom" + b"actual-video"
+    expected_digest = hashlib.sha256(b"different-video").hexdigest()
+    client.app.state.execution_service = SimpleNamespace(get_job=lambda job_id, principal: SimpleNamespace(
+        job_id=job_id, status="succeeded",
+        output={
+            "asset_uri": f"asset://video/{expected_digest}",
+            "content_sha256": expected_digest,
+            "provenance": {"review_status": "pending_review"},
+        },
+    ))
+    client.app.state.generated_video_store = SimpleNamespace(read_video=lambda digest: mp4_bytes)
+    client.app.state.video_keyframe_extractor = SimpleNamespace(
+        extract_jpeg=lambda *args, **kwargs: pytest.fail("extractor must not run for mismatched bytes"),
+    )
+    response = client.post(
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions/character-v1/references/from-job/job-123",
+        json={"expected_revision": 1, "timestamp_seconds": 1, "role": "front"},
+    )
+    assert response.status_code == 409
+    assert "SHA-256" in response.json()["detail"]
+
+
+
+def test_generated_video_keyframe_import_rejects_oversized_store_object_before_read(tmp_path):
+    from types import SimpleNamespace
+    import hashlib
+    from cinestage.execution.video_keyframes import FFmpegKeyframeExtractor
+
+    client, _ = configured_client(tmp_path)
+    video = b"\\x00\\x00\\x00\\x18ftypisom" + b"oversized-video"
+    digest = hashlib.sha256(video).hexdigest()
+    client.app.state.execution_service = SimpleNamespace(get_job=lambda job_id, principal: SimpleNamespace(
+        job_id=job_id, status="succeeded",
+        output={
+            "asset_uri": f"asset://video/{digest}",
+            "content_sha256": digest,
+            "duration_seconds": 9,
+            "provenance": {"review_status": "pending_review"},
+        },
+    ))
+
+    class SizedStore:
+        def video_size(self, requested):
+            assert requested == digest
+            return 1024
+
+        def read_video(self, requested):
+            pytest.fail("oversized video must be rejected before allocating its bytes")
+
+    client.app.state.generated_video_store = SizedStore()
+    client.app.state.video_keyframe_extractor = FFmpegKeyframeExtractor(max_input_bytes=32)
+    response = client.post(
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions/character-v1/references/from-job/job-large",
+        json={"expected_revision": 1, "timestamp_seconds": 1, "role": "front"},
+    )
+    assert response.status_code == 413
+    assert "input limit" in response.json()["detail"]
+
+
+def test_generated_video_keyframe_import_is_idempotent_for_same_frame(tmp_path):
+    from types import SimpleNamespace
+    import hashlib
+
+    client, repository = configured_client(tmp_path)
+    video = b"\x00\x00\x00\x18ftypisom" + b"stable-video-payload"
+    digest = hashlib.sha256(video).hexdigest()
+    client.app.state.execution_service = SimpleNamespace(get_job=lambda job_id, principal: SimpleNamespace(
+        job_id=job_id, status="succeeded",
+        output={
+            "asset_uri": f"asset://video/{digest}",
+            "content_sha256": digest,
+            "duration_seconds": 9,
+            "provenance": {"review_status": "pending_review"},
+        },
+    ))
+    client.app.state.generated_video_store = SimpleNamespace(read_video=lambda requested: video)
+    frame = b"\xff\xd8\xffsame-frame\xff\xd9"
+    client.app.state.video_keyframe_extractor = SimpleNamespace(
+        extract_jpeg=lambda data, timestamp_seconds: frame,
+    )
+    path = (
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions/"
+        "character-v1/references/from-job/job-idempotent"
+    )
+    first = client.post(path, json={
+        "expected_revision": 1, "timestamp_seconds": 2.0, "role": "expression",
+    })
+    assert first.status_code == 201, first.text
+    reference_id = first.json()["reference"]["reference_id"]
+    assert first.json()["bible_revision"] == 2
+
+    retry = client.post(path, json={
+        "expected_revision": 2, "timestamp_seconds": 2.0, "role": "expression",
+    })
+    assert retry.status_code == 201, retry.text
+    assert retry.json()["reference"]["reference_id"] == reference_id
+    assert retry.json()["bible_revision"] == 2
+    saved = repository.get(tenant_id="tenant-1", project_id="project-1", bible_id="bible-1")
+    assert saved.revision == 2
+    assert len(saved.assets[0].versions[0].reference_images) == 1
+
+
+
+def test_sqlite_backed_upload_api_uses_durable_idempotency_key(tmp_path):
+    app = create_app()
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    repository.save(
+        make_bible(), tenant_id="tenant-1", project_id="project-1", expected_revision=0,
+    )
+    configure_asset_services(
+        app, repository=repository, media_store=LocalAssetMediaStore(tmp_path / "media"),
+    )
+    app.state.execution_authenticator = TestAuthenticator()
+    client = TestClient(app)
+    path = (
+        "/api/v1/assets/bibles/bible-1/assets/asset-1/versions/"
+        "character-v1/references?role=front&view=front"
+    )
+    headers = {"content-type": "image/png", "idempotency-key": "upload-api-001"}
+
+    first = client.post(path, content=PNG, headers=headers)
+    assert first.status_code == 201, first.text
+    assert first.json()["bible_revision"] == 2
+    assert repository.media_upload_state(
+        tenant_id="tenant-1", project_id="project-1",
+        bible_id="bible-1", idempotency_key="upload-api-001",
+    ) == "committed"
+
+    retry = client.post(path, content=PNG, headers=headers)
+    assert retry.status_code == 201, retry.text
+    assert retry.json()["bible_revision"] == 2
+    assert retry.json()["reference"]["reference_id"] == first.json()["reference"]["reference_id"]
+
+    conflict = client.post(
+        path, content=PNG + b"different",
+        headers={**headers, "content-type": "image/png"},
+    )
+    assert conflict.status_code == 409
+    assert "different upload request" in conflict.json()["detail"]

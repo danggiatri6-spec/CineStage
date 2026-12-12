@@ -92,3 +92,89 @@ def test_child_revision_helper_binds_parent_and_diff_reports_changed_fields(tmp_
         and change.after == "Hold eye contact before reaching"
         for change in changes
     )
+
+
+def test_approved_revision_listing_is_scoped_to_tenant_project_and_shot(tmp_path):
+    store = RevisionStore(tmp_path / "director.sqlite3")
+    first = new_revision()
+    first["project_id"] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    first["shot_id"] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    record_a = store.create_revision(first, created_by="director-a", tenant_id="tenant-a")
+    store.approve_revision(record_a.revision_id, approved_by="reviewer-a")
+
+    other_tenant = new_revision()
+    other_tenant["project_id"] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    other_tenant["shot_id"] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    record_b = store.create_revision(other_tenant, created_by="director-b", tenant_id="tenant-b")
+    store.approve_revision(record_b.revision_id, approved_by="reviewer-b")
+
+    other_project = new_revision()
+    other_project["project_id"] = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    other_project["shot_id"] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    record_c = store.create_revision(other_project, created_by="director-c", tenant_id="tenant-a")
+    store.approve_revision(record_c.revision_id, approved_by="reviewer-c")
+
+    other_shot = new_revision()
+    other_shot["project_id"] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    other_shot["shot_id"] = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    record_d = store.create_revision(other_shot, created_by="director-d", tenant_id="tenant-a")
+    store.approve_revision(record_d.revision_id, approved_by="reviewer-d")
+
+    results = store.list_approved_revisions(
+        tenant_id="tenant-a", project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", shot_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    )
+    assert [item.revision_id for item in results] == [record_a.revision_id]
+    assert results[0].tenant_id == "tenant-a"
+    assert results[0].project_id == "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+
+def test_legacy_revision_rows_without_tenant_binding_are_not_visible(tmp_path):
+    database = tmp_path / "legacy.sqlite3"
+    store = RevisionStore(database)
+    record = store.create_revision(new_revision(), created_by="legacy")
+    store.approve_revision(record.revision_id, approved_by="reviewer")
+    with store._connect() as db:
+        db.execute("UPDATE director_revisions SET tenant_id=NULL WHERE revision_id=?", (record.revision_id,))
+    assert store.list_approved_revisions(
+        tenant_id="tenant-a", project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    ) == []
+
+
+def test_tenant_scoped_approval_cannot_mutate_another_tenants_revision(tmp_path):
+    store = RevisionStore(tmp_path / "director.sqlite3")
+    intent = new_revision()
+    intent["project_id"] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    record = store.create_revision(intent, created_by="director", tenant_id="tenant-a")
+    with pytest.raises(KeyError):
+        store.approve_revision(
+            record.revision_id, approved_by="intruder",
+            tenant_id="tenant-b", project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        )
+    assert store.get_revision(record.revision_id).status == "draft"
+    approved = store.approve_revision(
+        record.revision_id, approved_by="reviewer",
+        tenant_id="tenant-a", project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    )
+    assert approved.status == "approved"
+
+
+def test_child_revision_cannot_cross_tenant_or_project_boundary(tmp_path):
+    store = RevisionStore(tmp_path / "director.sqlite3")
+    parent_intent = new_revision()
+    parent_intent["project_id"] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    parent = store.create_revision(parent_intent, created_by="director", tenant_id="tenant-a")
+
+    cross_tenant = new_revision(parent.revision_id)
+    cross_tenant["project_id"] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    with pytest.raises(DirectorIntentError):
+        store.create_revision(cross_tenant, created_by="intruder", tenant_id="tenant-b")
+
+    cross_project = new_revision(parent.revision_id)
+    cross_project["project_id"] = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    with pytest.raises(DirectorIntentError):
+        store.create_revision(cross_project, created_by="director", tenant_id="tenant-a")
+
+    with pytest.raises(DirectorIntentError):
+        store.create_child_revision(
+            parent.revision_id, {**new_revision(), "project_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}, created_by="director"
+        )

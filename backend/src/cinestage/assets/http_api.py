@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from enum import Enum
 import hashlib
+import hmac
 import json
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
@@ -13,6 +14,8 @@ from .repository import AssetBibleConflictError, AssetBibleNotFoundError
 from .service import AssetMediaService
 from cinestage.director.compiler_models import AssetSnapshot
 from cinestage.execution.principal import ExecutionPrincipal, require_execution_principal
+from cinestage.execution.video_keyframes import FFmpegKeyframeExtractor
+import re
 
 router = APIRouter(prefix="/api/v1/assets", tags=["assets"])
 _MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -21,6 +24,14 @@ _MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 class ReferenceReviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     approved: bool
+
+
+class GeneratedKeyframeImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=1)
+    timestamp_seconds: float = Field(ge=0)
+    role: ReferenceRole
+    view: str | None = Field(default=None, max_length=128)
 
 
 class CreateAssetVersionRequest(BaseModel):
@@ -208,6 +219,30 @@ async def upload_reference_image(
         chunks.append(chunk)
     data = b"".join(chunks)
     bible = _bible(repository, principal, bible_id)
+    idempotency_key = request.headers.get("idempotency-key")
+    stage_upload = getattr(repository, "stage_media_upload", None)
+    if idempotency_key and callable(stage_upload):
+        digest = hashlib.sha256(data).hexdigest()
+        fingerprint_payload = {
+            "asset_id": asset_id, "version_id": version_id,
+            "reference_id": digest, "mime_type": mime_type,
+            "role": role.value, "view": view,
+        }
+        fingerprint = hashlib.sha256(json.dumps(
+            fingerprint_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        ).encode("utf-8")).hexdigest()
+        try:
+            stage_upload(
+                tenant_id=principal.tenant_id, project_id=principal.project_id,
+                bible_id=bible_id, idempotency_key=idempotency_key,
+                request_fingerprint=fingerprint, asset_id=asset_id,
+                version_id=version_id, reference_id=digest,
+                role=role.value, view=view,
+            )
+        except AssetBibleConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
         result = media_service.add_reference_image(
             bible, asset_id=asset_id, version_id=version_id, data=data,
@@ -227,6 +262,100 @@ async def upload_reference_image(
                 "mime_type": result.media.mime_type,
                 "size_bytes": result.media.size_bytes,
             },
+        }
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except AssetBibleConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/bibles/{bible_id}/assets/{asset_id}/versions/{version_id}/references/from-job/{job_id}", status_code=201)
+def import_generated_video_keyframe(
+    bible_id: str, asset_id: str, version_id: str, job_id: str,
+    payload: GeneratedKeyframeImportRequest, request: Request,
+    principal: ExecutionPrincipal = Depends(require_execution_principal),
+):
+    """Extract a frame from a tenant-owned completed video into an unapproved Asset Bible reference."""
+    _scope(principal, "assets:write")
+    _scope(principal, "execution:read")
+    repository, media_service = _services(request)
+    execution = getattr(request.app.state, "execution_service", None)
+    video_store = getattr(request.app.state, "generated_video_store", None)
+    extractor = getattr(request.app.state, "video_keyframe_extractor", None)
+    if execution is None or video_store is None:
+        raise HTTPException(status_code=503, detail="generated video services are not configured")
+    if extractor is None:
+        extractor = FFmpegKeyframeExtractor()
+    try:
+        job = execution.get_job(job_id, principal=principal)
+    except Exception as exc:
+        from cinestage.execution.service import AuthorizationError
+        from cinestage.execution.store import JobNotFoundError
+        if isinstance(exc, AuthorizationError):
+            raise HTTPException(status_code=403, detail="execution job is not accessible") from exc
+        if isinstance(exc, JobNotFoundError):
+            raise HTTPException(status_code=404, detail="execution job not found") from exc
+        raise
+    status = getattr(job.status, "value", job.status)
+    output = job.output or {}
+    provenance = output.get("provenance") if isinstance(output, dict) else None
+    asset_uri = output.get("asset_uri") if isinstance(output, dict) else None
+    digest = output.get("content_sha256") if isinstance(output, dict) else None
+    match = re.fullmatch(r"asset://video/([0-9a-f]{64})", asset_uri or "")
+    if status != "succeeded" or not isinstance(provenance, dict) or provenance.get("review_status") != "pending_review":
+        raise HTTPException(status_code=409, detail="job output is not available for keyframe review")
+    if match is None or digest != match.group(1):
+        raise HTTPException(status_code=409, detail="generated video content identity is invalid")
+    duration = output.get("duration_seconds")
+    if duration is not None and payload.timestamp_seconds > float(duration):
+        raise HTTPException(status_code=422, detail="keyframe timestamp exceeds generated video duration")
+    try:
+        # Reject oversized objects before read_video() allocates the complete MP4.
+        # Production stores should implement video_size(); adapters without it
+        # retain the extractor's post-read byte limit as a compatibility fallback.
+        size_reader = getattr(video_store, "video_size", None)
+        max_input_bytes = getattr(extractor, "max_input_bytes", None)
+        if callable(size_reader) and isinstance(max_input_bytes, int):
+            stored_size = size_reader(digest)
+            if not isinstance(stored_size, int) or stored_size < 1:
+                raise ValueError("generated video store returned an invalid object size")
+            if stored_size > max_input_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail="generated video exceeds the configured keyframe extraction input limit",
+                )
+        video = video_store.read_video(digest)
+        if not isinstance(video, bytes) or not video:
+            raise ValueError("generated video store returned an empty or invalid payload")
+        actual_digest = hashlib.sha256(video).hexdigest()
+        if not hmac.compare_digest(actual_digest, digest):
+            raise HTTPException(status_code=409, detail="generated video bytes do not match the job output SHA-256")
+        frame = extractor.extract_jpeg(video, timestamp_seconds=payload.timestamp_seconds)
+    except HTTPException:
+        raise
+    except (FileNotFoundError, ValueError, OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=422, detail=f"keyframe extraction failed: {exc}") from exc
+    bible = _bible(repository, principal, bible_id)
+    if bible.revision != payload.expected_revision:
+        raise HTTPException(status_code=409, detail=f"Asset Bible revision conflict: expected {payload.expected_revision}, found {bible.revision}")
+    try:
+        result = media_service.add_reference_image(
+            bible, asset_id=asset_id, version_id=version_id, data=frame,
+            mime_type="image/jpeg", role=payload.role, view=payload.view,
+            notes=(f"Extracted from generated video job {job.job_id} at "
+                   f"{payload.timestamp_seconds:.3f}s; source SHA-256 {digest}. Human review required."),
+        )
+        if result.bible is not bible:
+            repository.save(result.bible, tenant_id=principal.tenant_id,
+                project_id=principal.project_id, expected_revision=bible.revision)
+        return {
+            "bible_revision": result.bible.revision,
+            "reference": result.reference.model_dump(mode="json"),
+            "source": {"job_id": job.job_id, "video_sha256": digest,
+                       "timestamp_seconds": payload.timestamp_seconds},
+            "review_required": True,
         }
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

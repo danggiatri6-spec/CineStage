@@ -1,4 +1,5 @@
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -63,3 +64,172 @@ def test_detects_corrupted_stored_content(tmp_path):
 
     with pytest.raises(IOError, match="hash mismatch"):
         store.read(stored.reference_id)
+
+
+def test_upload_refuses_to_deduplicate_corrupted_existing_object(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    path = tmp_path / stored.reference_id[:2] / stored.reference_id[2:4] / stored.reference_id
+    path.write_bytes(b"tampered")
+
+    with pytest.raises(IOError, match="hash mismatch"):
+        store.put_image(PNG, mime_type="image/png")
+
+
+def test_upload_refuses_symlink_at_content_addressed_path(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    path = tmp_path / stored.reference_id[:2] / stored.reference_id[2:4] / stored.reference_id
+    path.unlink()
+    outside = tmp_path / "outside"
+    outside.write_bytes(PNG)
+    path.symlink_to(outside)
+
+    with pytest.raises(IOError, match="regular file"):
+        store.put_image(PNG, mime_type="image/png")
+
+
+def test_read_rejects_symlinked_intermediate_shard_directory(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    shard = tmp_path / stored.reference_id[:2]
+    alternate = tmp_path / "alternate-shard"
+    shard.rename(alternate)
+    shard.symlink_to(alternate, target_is_directory=True)
+
+    # The target remains inside the configured root, so path-resolution-only
+    # containment checks are insufficient; descriptor traversal must reject it.
+    with pytest.raises(IOError, match="shard directory"):
+        store.read(stored.reference_id)
+
+
+def test_exists_rejects_symlinked_intermediate_shard_directory(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    shard = tmp_path / stored.reference_id[:2]
+    alternate = tmp_path / "alternate-shard"
+    shard.rename(alternate)
+    shard.symlink_to(alternate, target_is_directory=True)
+
+    assert store.exists(stored.reference_id) is False
+
+
+
+def test_concurrent_identical_uploads_create_one_immutable_object(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: store.put_image(PNG, mime_type="image/png"), range(24)))
+
+    assert all(result == results[0] for result in results)
+    assert store.read(results[0].reference_id) == PNG
+    assert len(list(tmp_path.rglob(results[0].reference_id))) == 1
+    assert not list(tmp_path.rglob(".upload-*"))
+
+
+def test_upload_rejects_symlinked_intermediate_shard_directory(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    shard = tmp_path / stored.reference_id[:2]
+    alternate = tmp_path / "alternate-shard"
+    shard.rename(alternate)
+    shard.symlink_to(alternate, target_is_directory=True)
+
+    with pytest.raises(IOError, match="shard directory"):
+        store.put_image(PNG, mime_type="image/png")
+
+def test_read_rejects_symlinked_storage_root_ancestor_after_initialization(tmp_path):
+    parent = tmp_path / "storage-parent"
+    parent.mkdir()
+    root = parent / "media"
+    store = LocalAssetMediaStore(root)
+    stored = store.put_image(PNG, mime_type="image/png")
+
+    moved = tmp_path / "moved-parent"
+    parent.rename(moved)
+    parent.symlink_to(moved, target_is_directory=True)
+
+    with pytest.raises(IOError, match="storage root path"):
+        store.read(stored.reference_id)
+
+
+def test_upload_rejects_symlinked_storage_root_ancestor_after_initialization(tmp_path):
+    parent = tmp_path / "storage-parent"
+    parent.mkdir()
+    root = parent / "media"
+    store = LocalAssetMediaStore(root)
+
+    moved = tmp_path / "moved-parent"
+    parent.rename(moved)
+    parent.symlink_to(moved, target_is_directory=True)
+
+    with pytest.raises(IOError, match="storage root path"):
+        store.put_image(PNG, mime_type="image/png")
+
+
+
+def test_exists_uses_descriptor_traversal_without_path_resolution(tmp_path, monkeypatch):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+
+    def reject_path_resolution(_reference_id):
+        raise AssertionError("exists() must not resolve a filesystem path")
+
+    monkeypatch.setattr(store, "_path_for", reject_path_resolution)
+    assert store.exists(stored.reference_id) is True
+
+
+def test_upload_fails_closed_without_no_follow_hardlink_support(tmp_path, monkeypatch):
+    import os
+
+    supported = set(os.supports_follow_symlinks)
+    supported.discard(os.link)
+    monkeypatch.setattr(os, "supports_follow_symlinks", supported)
+    store = LocalAssetMediaStore(tmp_path)
+
+    with pytest.raises(IOError, match="no-follow atomic media linking"):
+        store.put_image(PNG, mime_type="image/png")
+
+    assert not list(tmp_path.rglob(".upload-*"))
+
+
+def test_upload_fails_closed_without_descriptor_relative_unlink(tmp_path, monkeypatch):
+    import os
+
+    supported = set(os.supports_dir_fd)
+    supported.discard(os.unlink)
+    monkeypatch.setattr(os, "supports_dir_fd", supported)
+    store = LocalAssetMediaStore(tmp_path)
+
+    with pytest.raises(IOError, match="descriptor-relative media staging cleanup"):
+        store.put_image(PNG, mime_type="image/png")
+
+    assert not list(tmp_path.rglob(".upload-*"))
+
+
+
+def test_upload_fsyncs_shard_directory_after_staging_unlink(tmp_path, monkeypatch):
+    import os
+
+    store = LocalAssetMediaStore(tmp_path)
+    events = []
+    real_fsync = os.fsync
+    real_unlink = os.unlink
+
+    def tracked_fsync(fd):
+        events.append("fsync")
+        return real_fsync(fd)
+
+    def tracked_unlink(path, *args, **kwargs):
+        result = real_unlink(path, *args, **kwargs)
+        if str(path).startswith(".upload-"):
+            events.append("unlink")
+        return result
+
+    monkeypatch.setattr(os, "fsync", tracked_fsync)
+    monkeypatch.setattr(os, "unlink", tracked_unlink)
+
+    store.put_image(PNG, mime_type="image/png")
+
+    assert "unlink" in events
+    unlink_index = events.index("unlink")
+    assert events[unlink_index + 1] == "fsync"
