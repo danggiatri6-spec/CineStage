@@ -176,3 +176,31 @@ def test_exists_uses_descriptor_traversal_without_path_resolution(tmp_path, monk
 
     monkeypatch.setattr(store, "_path_for", reject_path_resolution)
     assert store.exists(stored.reference_id) is True
+
+
+def test_upload_fails_closed_without_no_follow_hardlink_support(tmp_path, monkeypatch):
+    import os
+
+    supported = set(os.supports_follow_symlinks)
+    supported.discard(os.link)
+    monkeypatch.setattr(os, "supports_follow_symlinks", supported)
+    store = LocalAssetMediaStore(tmp_path)
+
+    with pytest.raises(IOError, match="no-follow atomic media linking"):
+        store.put_image(PNG, mime_type="image/png")
+
+    assert not list(tmp_path.rglob(".upload-*"))
+
+
+def test_upload_fails_closed_without_descriptor_relative_unlink(tmp_path, monkeypatch):
+    import os
+
+    supported = set(os.supports_dir_fd)
+    supported.discard(os.unlink)
+    monkeypatch.setattr(os, "supports_dir_fd", supported)
+    store = LocalAssetMediaStore(tmp_path)
+
+    with pytest.raises(IOError, match="descriptor-relative media staging cleanup"):
+        store.put_image(PNG, mime_type="image/png")
+
+    assert not list(tmp_path.rglob(".upload-*"))
