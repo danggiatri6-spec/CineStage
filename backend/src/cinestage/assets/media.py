@@ -114,22 +114,14 @@ class LocalAssetMediaStore:
             raise ValueError("invalid media reference_id")
         if os.open not in getattr(os, "supports_dir_fd", set()) or os.mkdir not in getattr(os, "supports_dir_fd", set()):
             raise IOError("safe descriptor-relative media writes are unsupported")
-        current_fd = self._open_root_directory(create=True)
         if os.link not in getattr(os, "supports_dir_fd", set()):
             raise IOError("atomic no-replace media linking is unsupported")
         if os.link not in getattr(os, "supports_follow_symlinks", set()):
             raise IOError("no-follow atomic media linking is unsupported")
         if os.unlink not in getattr(os, "supports_dir_fd", set()):
             raise IOError("descriptor-relative media staging cleanup is unsupported")
-        directory_flag = getattr(os, "O_DIRECTORY", 0)
-        nofollow_flag = getattr(os, "O_NOFOLLOW", 0)
-        if not directory_flag or not nofollow_flag:
-            raise IOError("safe no-follow directory access is unsupported")
-        flags = os.O_RDONLY | directory_flag | nofollow_flag | getattr(os, "O_CLOEXEC", 0)
-        try:
-            current_fd = os.open(self.root, flags)
-        except OSError as exc:
-            raise IOError("media storage root cannot be opened safely") from exc
+        current_fd = self._open_root_directory(create=True)
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
         try:
             for component in (reference_id[:2], reference_id[2:4]):
                 try:
