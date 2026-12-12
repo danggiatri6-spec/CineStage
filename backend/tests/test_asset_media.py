@@ -136,3 +136,32 @@ def test_upload_rejects_symlinked_intermediate_shard_directory(tmp_path):
 
     with pytest.raises(IOError, match="shard directory"):
         store.put_image(PNG, mime_type="image/png")
+
+def test_read_rejects_symlinked_storage_root_ancestor_after_initialization(tmp_path):
+    parent = tmp_path / "storage-parent"
+    parent.mkdir()
+    root = parent / "media"
+    store = LocalAssetMediaStore(root)
+    stored = store.put_image(PNG, mime_type="image/png")
+
+    moved = tmp_path / "moved-parent"
+    parent.rename(moved)
+    parent.symlink_to(moved, target_is_directory=True)
+
+    with pytest.raises(IOError, match="storage root path"):
+        store.read(stored.reference_id)
+
+
+def test_upload_rejects_symlinked_storage_root_ancestor_after_initialization(tmp_path):
+    parent = tmp_path / "storage-parent"
+    parent.mkdir()
+    root = parent / "media"
+    store = LocalAssetMediaStore(root)
+
+    moved = tmp_path / "moved-parent"
+    parent.rename(moved)
+    parent.symlink_to(moved, target_is_directory=True)
+
+    with pytest.raises(IOError, match="storage root path"):
+        store.put_image(PNG, mime_type="image/png")
+
