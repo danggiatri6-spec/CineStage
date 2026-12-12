@@ -364,3 +364,19 @@ Do not wire this SQLite-specific capability as the default application repositor
 - The backend warnings include Starlette/httpx TestClient deprecation and an existing pytest test returning a value; these did not fail the suite. GitHub Actions also reports Node.js 20 deprecation warnings for workflow actions.
 - Remaining boundary: crash-left staging files have no safe automated reclamation protocol yet; age-only deletion is not authorized. This does not add a bytes-delete API, storage-level cross-process fencing, a destructive GC worker, cloud object-store semantics, or Windows-safe filesystem operations.
 - PR #42 remains Draft and is stacked on PR #41 through base `work/multi-reference-first-frame`; do not merge it independently to `main`.
+
+
+## 17. Descriptor-safe storage-root traversal (2026-12-12)
+
+- Extended local media path hardening beyond the two content-addressed shard directories. `_open_root_directory()` now opens the filesystem root and walks every component of the configured absolute storage-root path using directory file descriptors with `O_DIRECTORY | O_NOFOLLOW`.
+- The upload path creates missing root components through `mkdir(..., dir_fd=...)`; it no longer calls path-based `Path.mkdir(parents=True)` before opening the root. Read and write paths therefore reject a storage-root ancestor replaced by a symlink after store initialization.
+- `read()` no longer performs a preliminary `Path.resolve()` traversal; it validates the digest and relies on descriptor-relative root/shard traversal before opening the object.
+- Added regressions: `test_read_rejects_symlinked_storage_root_ancestor_after_initialization` and `test_upload_rejects_symlinked_storage_root_ancestor_after_initialization`.
+- Commits: `8236c835` (root traversal), `b642a162` (descriptor lifecycle correction), `2b616be2` (read path uses descriptor traversal), `6238e097` (ancestor-symlink regressions; current PR #42 HEAD).
+- All four workflows for exact HEAD `6238e0978377fb2f6a445b25c5e95acaa3bde387` completed successfully:
+  - [Director Core Backend Tests](https://github.com/danggiatri6-spec/CineStage/actions/runs/48976825278): success.
+  - [First Frame Composer](https://github.com/danggiatri6-spec/CineStage/actions/runs/48976825225): success.
+  - [Director Frontend](https://github.com/danggiatri6-spec/CineStage/actions/runs/48976825244): success.
+  - [Frontend Build](https://github.com/danggiatri6-spec/CineStage/actions/runs/48976825296): success.
+- These are the configured CI workflows only. They do not establish Windows reparse-point safety, cloud object-store semantics, multi-host coordination, crash-safe staging cleanup, or permission to run destructive media GC.
+- The implementation fails closed where descriptor-relative directory operations or no-follow flags are unavailable. Windows still requires a dedicated reparse-point-safe adapter and is not verified by these CI runs.
