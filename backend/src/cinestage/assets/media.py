@@ -229,6 +229,10 @@ class LocalAssetMediaStore:
                 os.unlink(temporary_name, dir_fd=parent_fd)
             except FileNotFoundError:
                 pass
+            else:
+                # Persist removal of the staging directory entry. A crash
+                # after a successful unlink must not resurrect the name.
+                os.fsync(parent_fd)
             finally:
                 os.close(parent_fd)
 
