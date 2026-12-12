@@ -233,4 +233,3 @@ def test_upload_fsyncs_shard_directory_after_staging_unlink(tmp_path, monkeypatc
     assert "unlink" in events
     unlink_index = events.index("unlink")
     assert events[unlink_index + 1] == "fsync"
-\n
