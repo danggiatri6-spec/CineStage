@@ -165,3 +165,14 @@ def test_upload_rejects_symlinked_storage_root_ancestor_after_initialization(tmp
     with pytest.raises(IOError, match="storage root path"):
         store.put_image(PNG, mime_type="image/png")
 
+
+
+def test_exists_uses_descriptor_traversal_without_path_resolution(tmp_path, monkeypatch):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+
+    def reject_path_resolution(_reference_id):
+        raise AssertionError("exists() must not resolve a filesystem path")
+
+    monkeypatch.setattr(store, "_path_for", reject_path_resolution)
+    assert store.exists(stored.reference_id) is True
