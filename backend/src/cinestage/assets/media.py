@@ -88,6 +88,10 @@ class LocalAssetMediaStore:
             raise IOError("safe descriptor-relative media writes are unsupported")
         if os.link not in getattr(os, "supports_dir_fd", set()):
             raise IOError("atomic no-replace media linking is unsupported")
+        if os.link not in getattr(os, "supports_follow_symlinks", set()):
+            raise IOError("no-follow atomic media linking is unsupported")
+        if os.unlink not in getattr(os, "supports_dir_fd", set()):
+            raise IOError("descriptor-relative media staging cleanup is unsupported")
         directory_flag = getattr(os, "O_DIRECTORY", 0)
         nofollow_flag = getattr(os, "O_NOFOLLOW", 0)
         if not directory_flag or not nofollow_flag:
