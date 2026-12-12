@@ -233,7 +233,6 @@ class LocalAssetMediaStore:
                 os.close(parent_fd)
 
     def read(self, reference_id: str) -> bytes:
-        self._path_for(reference_id)
         parent_fd = self._open_digest_parent(reference_id)
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | os.O_NOFOLLOW
         flags |= getattr(os, "O_NONBLOCK", 0)
