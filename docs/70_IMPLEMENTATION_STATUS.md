@@ -434,3 +434,11 @@ Do not wire this SQLite-specific capability as the default application repositor
 - Code commit: `2798194bcebbc4ccc1d5e8114780f04318e0eeef`; test commit: `3d02010e7c02f2b4721f5bb16fc549b8f08f173f`.
 - **Important limitation:** the existing HTTP upload path does not yet pass this identity into the media store or validate it under a shared storage-level digest lock. This is identity bookkeeping only, not an effective filesystem fencing mechanism. No destructive GC or staging cleanup is enabled.
 - CI for the current PR head is pending until GitHub Actions reports the workflows. Do not treat earlier green runs as verification of these commits.
+
+
+### Attempt identity CI follow-up
+
+- The first CI for implementation head `4467908334d94b2bb3c9b23fb6856ac178f3ef40` reported 3 non-backend workflows successful; backend tests had 1 failure and 561 passed / 11 skipped.
+- The sole failure was a test assumption that two lease timestamps must differ at one-second SQLite timestamp precision. The expired attempt and its renewed lease both landed in the same second; the attempt ID and generation assertions had passed.
+- Removed the brittle timestamp-order assertion in commit `565dc7d2c3991239a0765700992ee42f29922b40`. This is a test-only correction; the implementation remains unchanged.
+- CI for the corrected head is pending. The earlier backend failure is not being represented as a pass.
