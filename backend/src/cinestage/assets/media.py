@@ -191,7 +191,7 @@ class LocalAssetMediaStore:
             os.close(fd)
 
     @contextmanager
-    def digest_lock(self, reference_id: str) -> Iterator[None]:
+    def digest_lock(self, reference_id: str) -> Iterator[int]:
         """Acquire the stable per-digest Linux advisory lock used by writers.
 
         Lock files are persistent coordination objects: they must never be
@@ -219,7 +219,7 @@ class LocalAssetMediaStore:
             current = os.stat(lock_name, dir_fd=parent_fd, follow_symlinks=False)
             if (current.st_dev, current.st_ino) != (metadata.st_dev, metadata.st_ino):
                 raise IOError("media digest lock identity changed while acquiring it")
-            yield
+            yield parent_fd
         finally:
             if lock_fd is not None:
                 try:
@@ -242,17 +242,16 @@ class LocalAssetMediaStore:
             raise ValueError("image bytes do not match declared MIME type")
 
         digest = hashlib.sha256(data).hexdigest()
-        with self.digest_lock(digest):
+        with self.digest_lock(digest) as parent_fd:
             return self._put_image_locked(
                 data, mime_type=mime_type, digest=digest,
-                publication_check=publication_check,
+                parent_fd=parent_fd, publication_check=publication_check,
             )
 
     def _put_image_locked(
-        self, data: bytes, *, mime_type: str, digest: str,
+        self, data: bytes, *, mime_type: str, digest: str, parent_fd: int,
         publication_check: Callable[[str], None] | None,
     ) -> StoredMedia:
-        parent_fd = self._ensure_digest_parent(digest)
         temporary_name = f".upload-{os.getpid()}-{secrets.token_hex(16)}"
         temp_fd = None
         try:
@@ -306,7 +305,7 @@ class LocalAssetMediaStore:
                 # after a successful unlink must not resurrect the name.
                 os.fsync(parent_fd)
             finally:
-                os.close(parent_fd)
+                pass
 
     def inventory_staging_files(self, *, limit: int = 1000) -> tuple[StagingFileCandidate, ...]:
         """Return a bounded, read-only snapshot of safe regular .upload-* entries.
