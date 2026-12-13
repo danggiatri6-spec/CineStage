@@ -380,3 +380,20 @@ Do not wire this SQLite-specific capability as the default application repositor
   - [Frontend Build](https://github.com/danggiatri6-spec/CineStage/actions/runs/48976825296): success.
 - These are the configured CI workflows only. They do not establish Windows reparse-point safety, cloud object-store semantics, multi-host coordination, crash-safe staging cleanup, or permission to run destructive media GC.
 - The implementation fails closed where descriptor-relative directory operations or no-follow flags are unavailable. Windows still requires a dedicated reparse-point-safe adapter and is not verified by these CI runs.
+
+
+
+## 18. Staging unlink directory durability and exact-head CI (2026-12-13)
+
+- After a successful descriptor-relative unlink of the temporary `.upload-*` staging entry, `LocalAssetMediaStore.put_image()` now fsyncs the already-open shard parent directory. This persists the directory-entry removal under the filesystem durability contract, rather than only persisting the staged file contents and final hard-link publication.
+- Added `test_upload_fsyncs_shard_directory_after_staging_unlink` to assert that the directory fsync immediately follows successful staging unlink. The test wrapper preserves the platform's `os.supports_dir_fd` capability declaration so the test continues exercising the production fail-closed capability check.
+- The first test attempt exposed a test instrumentation issue: monkeypatching `os.unlink` without updating `os.supports_dir_fd` caused the safe-write preflight to reject the wrapper. The current test fix adds the wrapper to the copied capability set; production storage logic is unchanged by that correction.
+- Exact PR #42 HEAD `38b7185d225004c0e89f475c1da8881e41991bec` completed all four configured `pull_request` workflows successfully:
+  - [Director Core Backend Tests](https://github.com/danggiatri6-spec/CineStage/actions/runs/49052016704): success, **550 passed, 11 skipped, 2 warnings**.
+  - [First Frame Composer](https://github.com/danggiatri6-spec/CineStage/actions/runs/49052016696): success.
+  - [Director Frontend](https://github.com/danggiatri6-spec/CineStage/actions/runs/49052016688): success.
+  - [Frontend Build](https://github.com/danggiatri6-spec/CineStage/actions/runs/49052016681): success.
+- The backend warnings are a Starlette/httpx TestClient deprecation and an existing pytest test returning a value; neither failed the suite.
+- **Durability boundary:** this fsync covers normal successful staging-entry cleanup. It does not implement crash-recovery inventory, prove that all crash-left staging files can be safely reclaimed, or authorize age-only deletion. No media bytes delete API, storage-level cross-process fencing, or automatic GC worker is added.
+- **Platform boundary:** the descriptor-relative implementation still fails closed where required `dir_fd`, `O_DIRECTORY`, `O_NOFOLLOW`, or no-follow hard-link capabilities are unavailable. These Linux CI runs do not establish Windows reparse-point safety.
+- PR #42 remains open and Draft, based on `work/multi-reference-first-frame`; it is stacked on PR #41 and must not be merged independently to `main`.
