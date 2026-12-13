@@ -7,6 +7,7 @@ this module stores bytes and returns stable, content-derived identifiers.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -284,7 +285,7 @@ class LocalAssetMediaStore:
                     continue
                 except OSError as exc:
                     # A replaced symlink or non-directory is not traversed.
-                    if exc.errno in (getattr(__import__("errno"), "ELOOP"), getattr(__import__("errno"), "ENOTDIR")):
+                    if exc.errno in (errno.ELOOP, errno.ENOTDIR):
                         continue
                     raise IOError("staging inventory could not safely open first shard") from exc
                 try:
