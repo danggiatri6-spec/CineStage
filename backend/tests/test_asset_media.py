@@ -335,3 +335,41 @@ def test_inventory_staging_files_does_not_follow_replaced_shard_symlink(tmp_path
 
     assert store.inventory_staging_files() == ()
     assert outside_entry.read_bytes() == b"outside"
+
+
+
+def test_media_publication_check_runs_while_stable_digest_lock_is_held(tmp_path):
+    import fcntl
+    import os
+
+    store = LocalAssetMediaStore(tmp_path)
+    digest = hashlib.sha256(PNG).hexdigest()
+    lock_path = tmp_path / digest[:2] / digest[2:4] / f".lock-{digest}"
+    observed = []
+
+    def check(locked_digest):
+        assert locked_digest == digest
+        fd = os.open(lock_path, os.O_RDWR)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            observed.append(True)
+        finally:
+            os.close(fd)
+
+    stored = store.put_image(PNG, mime_type="image/png", publication_check=check)
+    assert stored.reference_id == digest
+    assert observed == [True]
+    assert lock_path.is_file()
+
+
+def test_rejected_media_publication_check_does_not_publish_object(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    digest = hashlib.sha256(PNG).hexdigest()
+
+    def reject(_digest):
+        raise RuntimeError("stale upload attempt")
+
+    with pytest.raises(RuntimeError, match="stale upload attempt"):
+        store.put_image(PNG, mime_type="image/png", publication_check=reject)
+    assert not store.exists(digest)
