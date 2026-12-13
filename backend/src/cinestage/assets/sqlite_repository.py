@@ -209,6 +209,7 @@ class SQLiteAssetBibleRepository:
         tenant_id: str,
         project_id: str,
         expected_revision: int,
+        media_upload_attempt: dict[str, str | int | None] | None = None,
     ) -> AssetBible:
         self._validate_scope(tenant_id, project_id, bible.bible_id)
         if bible.project_id != project_id:
@@ -259,6 +260,32 @@ class SQLiteAssetBibleRepository:
                     db.rollback()
                     raise AssetBibleConflictError("Asset Bible changed during transactional save")
 
+            if media_upload_attempt is not None:
+                attempt_id = media_upload_attempt.get("attempt_id")
+                fencing_generation = media_upload_attempt.get("fencing_generation")
+                reference_id = media_upload_attempt.get("reference_id")
+                idempotency_key = media_upload_attempt.get("idempotency_key")
+                if (not isinstance(attempt_id, str) or not isinstance(idempotency_key, str)
+                        or not isinstance(reference_id, str)
+                        or isinstance(fencing_generation, bool) or not isinstance(fencing_generation, int)
+                        or reference_id not in reference_ids):
+                    db.rollback()
+                    raise AssetBibleConflictError("media upload commit identity is invalid or absent from the saved Bible")
+                attempt = db.execute("""
+                    SELECT attempt_id, fencing_generation, reference_id, state, lease_expires_at
+                    FROM asset_media_uploads
+                    WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
+                """, (tenant_id, project_id, bible.bible_id, idempotency_key)).fetchone()
+                now = db.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]
+                if (attempt is None or attempt["attempt_id"] != attempt_id
+                        or attempt["fencing_generation"] != fencing_generation
+                        or attempt["reference_id"] != reference_id
+                        or attempt["state"] != "staged"
+                        or attempt["lease_expires_at"] is None
+                        or attempt["lease_expires_at"] <= now):
+                    db.rollback()
+                    raise AssetBibleConflictError("media upload attempt was superseded or expired before metadata commit")
+
             # A live GC claim fences every metadata writer sharing this
             # SQLite repository. The claim and this check serialize under
             # BEGIN IMMEDIATE; a writer must retry after the claim is released.
@@ -287,22 +314,39 @@ class SQLiteAssetBibleRepository:
                 (tenant_id, project_id, bible.bible_id, reference_id)
                 for reference_id in sorted(reference_ids)
             ])
-            # Commit only upload intents whose exact semantic reference
-            # appears in this Bible revision. This shares the revision CAS
-            # transaction, so stale saves cannot acknowledge staged uploads.
-            for asset in bible.assets:
-                for version in asset.versions:
-                    for reference in version.reference_images:
-                        db.execute("""
-                            UPDATE asset_media_uploads
-                            SET state='committed', committed_at=CURRENT_TIMESTAMP
-                            WHERE tenant_id=? AND project_id=? AND bible_id=?
-                              AND asset_id=? AND version_id=? AND reference_id=?
-                              AND role=? AND view IS ?
-                              AND state='staged' AND lease_expires_at > CURRENT_TIMESTAMP
-                        """, (tenant_id, project_id, bible.bible_id, asset.asset_id,
-                              version.version_id, reference.reference_id,
-                              reference.role.value, reference.view))
+            # Commit only the exact attempt when the HTTP upload path supplies
+            # its fencing identity. Other trusted metadata saves retain the
+            # legacy semantic-match behavior.
+            if media_upload_attempt is not None:
+                cursor = db.execute("""
+                    UPDATE asset_media_uploads
+                    SET state='committed', committed_at=CURRENT_TIMESTAMP
+                    WHERE tenant_id=? AND project_id=? AND bible_id=?
+                      AND idempotency_key=? AND attempt_id=? AND fencing_generation=?
+                      AND reference_id=? AND state='staged'
+                      AND lease_expires_at > CURRENT_TIMESTAMP
+                """, (tenant_id, project_id, bible.bible_id,
+                      media_upload_attempt["idempotency_key"],
+                      media_upload_attempt["attempt_id"],
+                      media_upload_attempt["fencing_generation"],
+                      media_upload_attempt["reference_id"]))
+                if cursor.rowcount != 1:
+                    db.rollback()
+                    raise AssetBibleConflictError("media upload attempt lost its fence before metadata commit")
+            else:
+                for asset in bible.assets:
+                    for version in asset.versions:
+                        for reference in version.reference_images:
+                            db.execute("""
+                                UPDATE asset_media_uploads
+                                SET state='committed', committed_at=CURRENT_TIMESTAMP
+                                WHERE tenant_id=? AND project_id=? AND bible_id=?
+                                  AND asset_id=? AND version_id=? AND reference_id=?
+                                  AND role=? AND view IS ?
+                                  AND state='staged' AND lease_expires_at > CURRENT_TIMESTAMP
+                            """, (tenant_id, project_id, bible.bible_id, asset.asset_id,
+                                  version.version_id, reference.reference_id,
+                                  reference.role.value, reference.view))
             db.commit()
         return bible
 
