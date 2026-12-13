@@ -373,3 +373,18 @@ def test_rejected_media_publication_check_does_not_publish_object(tmp_path):
     with pytest.raises(RuntimeError, match="stale upload attempt"):
         store.put_image(PNG, mime_type="image/png", publication_check=reject)
     assert not store.exists(digest)
+
+
+
+def test_media_store_rejects_symlinked_digest_lock(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    lock_path = tmp_path / stored.reference_id[:2] / stored.reference_id[2:4] / f".lock-{stored.reference_id}"
+    lock_path.unlink()
+    outside = tmp_path / "outside-lock"
+    outside.write_bytes(b"must not be opened as a lock")
+    lock_path.symlink_to(outside)
+
+    with pytest.raises(IOError, match="lock cannot be opened safely"):
+        store.put_image(PNG, mime_type="image/png")
+    assert outside.read_bytes() == b"must not be opened as a lock"
