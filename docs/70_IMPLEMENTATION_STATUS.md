@@ -411,3 +411,14 @@ Do not wire this SQLite-specific capability as the default application repositor
 - Follow-up symlink-swap regression tests were added in commit `6f7403ce49b58d4869099046c9a459b5231fa10d`; CI for that newer test commit is pending. Do not extend the earlier CI result to the new tests until the latest head is green.
 - **Safety boundary:** inventory is advisory only. A listed file may belong to an active writer; mtime, PID-shaped filename, inode and lease expiry do not prove writer death or grant deletion authority. No staging-file deletion, recovery worker, media bytes delete API, storage-level fencing or crash-safe reclamation protocol is introduced.
 - **Platform boundary:** descriptor-relative scanning requires `os.scandir(fd)`, `dir_fd`, `O_DIRECTORY` and `O_NOFOLLOW`; unsupported platforms fail closed. Linux CI does not establish Windows reparse-point safety.
+
+
+
+## 20. Upload/GC storage-level fencing design (2026-12-13)
+
+- Added `docs/71_MEDIA_UPLOAD_GC_FENCING.md` in commit `3578f40bc931147696262b140f2b93409f332536`.
+- The document records why SQLite lease expiry and GC claims do not revoke a paused writer's ability to resume filesystem operations, and defines the required storage-level exclusion, durable upload-attempt ID, monotonic fencing generation, writer/collector ordering, crash recovery and independent-process race tests.
+- It explicitly treats the proposed local Linux per-digest OS lock as a candidate single-host profile only; advisory-lock cooperation, filesystem semantics and lock-object lifecycle must be proven before implementation. Multi-host filesystems and cloud object stores require their own conditional-operation adapters.
+- **Status: design contract only.** No attempt-generation schema, storage lock, destructive delete API, staging cleanup worker or automatic GC has been implemented by this commit. Existing staging inventory and SQLite claims remain non-destructive.
+- Exact PR #42 head is `3578f40bc931147696262b140f2b93409f332536`. The workflow-run query returned no `pull_request` runs at the time of this update; CI for this documentation commit is pending and is not claimed green.
+- PR #42 remains open and Draft, stacked on PR #41 through base `work/multi-reference-first-frame`; do not merge it independently to `main`.
