@@ -239,6 +239,36 @@ async def upload_reference_image(
                 version_id=version_id, reference_id=digest,
                 role=role.value, view=view,
             )
+            attempt_reader = getattr(repository, "media_upload_attempt", None)
+            attempt_validator = getattr(repository, "validate_media_upload_attempt", None)
+            if not callable(attempt_reader) or not callable(attempt_validator):
+                raise HTTPException(
+                    status_code=503,
+                    detail="durable upload fencing is not configured for this repository",
+                )
+            attempt = attempt_reader(
+                tenant_id=principal.tenant_id, project_id=principal.project_id,
+                bible_id=bible_id, idempotency_key=idempotency_key,
+            )
+            if attempt is None or attempt["reference_id"] != digest:
+                raise AssetBibleConflictError("durable media upload attempt is missing or mismatched")
+            publication_check = None
+            if attempt["state"] == "staged":
+                attempt_id = attempt["attempt_id"]
+                fencing_generation = attempt["fencing_generation"]
+                if not isinstance(attempt_id, str) or not isinstance(fencing_generation, int):
+                    raise AssetBibleConflictError("durable media upload attempt has no valid fencing identity")
+                def publication_check(locked_digest: str) -> None:
+                    if locked_digest != digest:
+                        raise AssetBibleConflictError("media digest changed during upload publication")
+                    attempt_validator(
+                        tenant_id=principal.tenant_id, project_id=principal.project_id,
+                        bible_id=bible_id, idempotency_key=idempotency_key,
+                        attempt_id=attempt_id, fencing_generation=fencing_generation,
+                        reference_id=digest,
+                    )
+            elif attempt["state"] != "committed":
+                raise AssetBibleConflictError("durable media upload attempt is not publishable")
         except AssetBibleConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
@@ -247,6 +277,7 @@ async def upload_reference_image(
         result = media_service.add_reference_image(
             bible, asset_id=asset_id, version_id=version_id, data=data,
             mime_type=mime_type, role=role, view=view,
+            publication_check=publication_check if idempotency_key and callable(stage_upload) else None,
         )
         if result.bible is not bible:
             repository.save(
