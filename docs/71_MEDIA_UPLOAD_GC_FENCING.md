@@ -130,7 +130,7 @@ The following code now exists in the PR #42 branch:
 ### Boundaries still open
 
 - The collector does not yet acquire `.lock-{digest}`. Existing DB claims remain advisory and no bytes are deleted.
-- No independent-process race suite yet proves writer/collector ordering or crash recovery.
+- Independent-process regression tests now prove that separate processes exclude each other on the digest lock and that the kernel releases the lock when its holder process dies. They do not yet cover full writer/collector interleavings, stale publication races, or delete crash idempotence.
 - The callback transaction commits before the filesystem link; safety against a paused writer depends on the writer retaining the digest lock through publication and on the future collector acquiring the same lock before its final DB recheck and deletion.
 - The HTTP route releases the digest lock when `put_image()` returns, before the Bible metadata transaction. The future collector must acquire that same lock and perform its final global-reference/attempt check while holding it. The metadata save and collector claim are serialized by SQLite: whichever commits first determines whether the reference becomes a root or the upload is rejected.
 - `flock` behavior is assumed only for supported Linux local filesystems. Do not claim NFS, multi-host, Windows or cloud-object-store fencing.
