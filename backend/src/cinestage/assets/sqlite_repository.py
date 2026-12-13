@@ -431,6 +431,43 @@ class SQLiteAssetBibleRepository:
             db.commit()
         return "staged"
 
+    def validate_media_upload_attempt(
+        self, *, tenant_id: str, project_id: str, bible_id: str,
+        idempotency_key: str, attempt_id: str, fencing_generation: int,
+        reference_id: str,
+    ) -> None:
+        """Validate the exact live attempt while its digest storage lock is held."""
+        self._validate_scope(tenant_id, project_id, bible_id)
+        if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
+            raise ValueError("reference_id must be a lowercase SHA-256 digest")
+        if isinstance(fencing_generation, bool) or not isinstance(fencing_generation, int) or fencing_generation < 1:
+            raise ValueError("fencing_generation must be a positive integer")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT attempt_id, fencing_generation, reference_id, state, lease_expires_at
+                FROM asset_media_uploads
+                WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
+            """, (tenant_id, project_id, bible_id, idempotency_key)).fetchone()
+            claim = db.execute("""
+                SELECT 1 FROM asset_media_gc_claims
+                WHERE reference_id=? AND state='claimed' AND lease_expires_at > CURRENT_TIMESTAMP
+            """, (reference_id,)).fetchone()
+            valid = (
+                row is not None
+                and row["attempt_id"] == attempt_id
+                and row["fencing_generation"] == fencing_generation
+                and row["reference_id"] == reference_id
+                and row["state"] == "staged"
+                and row["lease_expires_at"] is not None
+                and row["lease_expires_at"] > db.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]
+                and claim is None
+            )
+            if not valid:
+                db.rollback()
+                raise AssetBibleConflictError("media upload attempt is stale, expired, or reserved for garbage collection")
+            db.commit()
+
     def media_upload_state(
         self, *, tenant_id: str, project_id: str, bible_id: str, idempotency_key: str,
     ) -> str | None:
