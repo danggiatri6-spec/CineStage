@@ -299,7 +299,7 @@ class LocalAssetMediaStore:
                         except FileNotFoundError:
                             continue
                         except OSError as exc:
-                            if exc.errno in (getattr(__import__("errno"), "ELOOP"), getattr(__import__("errno"), "ENOTDIR")):
+                            if exc.errno in (errno.ELOOP, errno.ENOTDIR):
                                 continue
                             raise IOError("staging inventory could not safely open second shard") from exc
                         try:
@@ -322,7 +322,7 @@ class LocalAssetMediaStore:
                                     continue
                                 except OSError as exc:
                                     # Do not follow a raced symlink or include an unsafe entry.
-                                    if exc.errno in (getattr(__import__("errno"), "ELOOP"), getattr(__import__("errno"), "ENOTDIR")):
+                                    if exc.errno in (errno.ELOOP, errno.ENOTDIR):
                                         continue
                                     raise IOError("staging inventory could not safely open an entry") from exc
                                 try:
