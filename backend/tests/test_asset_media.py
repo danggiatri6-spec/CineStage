@@ -298,3 +298,40 @@ def test_inventory_staging_files_fails_closed_without_fd_scandir(tmp_path, monke
 
     with pytest.raises(IOError, match="descriptor-relative directory scanning"):
         store.inventory_staging_files()
+
+
+def test_inventory_staging_files_does_not_follow_replaced_storage_root_symlink(tmp_path):
+    store = LocalAssetMediaStore(tmp_path / "media")
+    store.put_image(PNG, mime_type="image/png")
+
+    root = tmp_path / "media"
+    moved_root = tmp_path / "media-original"
+    outside = tmp_path / "outside-root"
+    outside.mkdir()
+    (outside / ".upload-escape").write_bytes(b"outside")
+
+    root.rename(moved_root)
+    root.symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(IOError, match="unsafe component"):
+        store.inventory_staging_files()
+
+    assert (outside / ".upload-escape").read_bytes() == b"outside"
+
+
+def test_inventory_staging_files_does_not_follow_replaced_shard_symlink(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+
+    first_shard = tmp_path / stored.reference_id[:2]
+    second_shard = first_shard / stored.reference_id[2:4]
+    moved_shard = tmp_path / "moved-shard"
+    moved_shard.mkdir()
+    outside_entry = moved_shard / ".upload-escape"
+    outside_entry.write_bytes(b"outside")
+
+    second_shard.rename(tmp_path / "original-shard")
+    second_shard.symlink_to(moved_shard, target_is_directory=True)
+
+    assert store.inventory_staging_files() == ()
+    assert outside_entry.read_bytes() == b"outside"
