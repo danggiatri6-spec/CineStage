@@ -272,7 +272,8 @@ class SQLiteAssetBibleRepository:
                     db.rollback()
                     raise AssetBibleConflictError("media upload commit identity is invalid or absent from the saved Bible")
                 attempt = db.execute("""
-                    SELECT attempt_id, fencing_generation, reference_id, state, lease_expires_at
+                    SELECT attempt_id, fencing_generation, reference_id, state, lease_expires_at,
+                           asset_id, version_id, role, view
                     FROM asset_media_uploads
                     WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
                 """, (tenant_id, project_id, bible.bible_id, idempotency_key)).fetchone()
@@ -285,6 +286,19 @@ class SQLiteAssetBibleRepository:
                         or attempt["lease_expires_at"] <= now):
                     db.rollback()
                     raise AssetBibleConflictError("media upload attempt was superseded or expired before metadata commit")
+                semantic_match = any(
+                    asset.asset_id == attempt["asset_id"]
+                    and version.version_id == attempt["version_id"]
+                    and reference.reference_id == reference_id
+                    and reference.role.value == attempt["role"]
+                    and reference.view == attempt["view"]
+                    for asset in bible.assets
+                    for version in asset.versions
+                    for reference in version.reference_images
+                )
+                if not semantic_match:
+                    db.rollback()
+                    raise AssetBibleConflictError("saved media reference does not match the exact upload attempt semantics")
 
             # A live GC claim fences every metadata writer sharing this
             # SQLite repository. The claim and this check serialize under
