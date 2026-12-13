@@ -8,6 +8,7 @@ multi-region deployment.
 from __future__ import annotations
 
 import re
+import secrets
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -89,11 +90,55 @@ class SQLiteAssetBibleRepository:
                 )
             """)
             upload_columns = {row["name"] for row in db.execute("PRAGMA table_info(asset_media_uploads)")}
+            if "attempt_id" not in upload_columns:
+                db.execute("ALTER TABLE asset_media_uploads ADD COLUMN attempt_id TEXT")
+            if "fencing_generation" not in upload_columns:
+                db.execute("ALTER TABLE asset_media_uploads ADD COLUMN fencing_generation INTEGER")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS asset_media_fencing_generations (
+                    reference_id TEXT PRIMARY KEY CHECK(length(reference_id) = 64),
+                    generation INTEGER NOT NULL CHECK(generation >= 0)
+                )
+            """)
             if "lease_expires_at" not in upload_columns:
                 db.execute("ALTER TABLE asset_media_uploads ADD COLUMN lease_expires_at TEXT")
                 db.execute("UPDATE asset_media_uploads SET lease_expires_at=datetime(created_at, '+1 hour') WHERE lease_expires_at IS NULL")
             if "expired_at" not in upload_columns:
                 db.execute("ALTER TABLE asset_media_uploads ADD COLUMN expired_at TEXT")
+            # Assign durable identities to pre-fencing rows. These legacy
+            # generations are metadata only; no old in-flight process is fenced
+            # until every writer path validates the attempt under storage lock.
+            legacy_rows = db.execute("""
+                SELECT tenant_id, project_id, bible_id, idempotency_key, reference_id
+                FROM asset_media_uploads
+                WHERE attempt_id IS NULL OR fencing_generation IS NULL
+                ORDER BY reference_id, created_at, idempotency_key
+            """).fetchall()
+            for legacy in legacy_rows:
+                current = db.execute("""
+                    SELECT generation FROM asset_media_fencing_generations
+                    WHERE reference_id=?
+                """, (legacy["reference_id"],)).fetchone()
+                generation = (current["generation"] if current else 0) + 1
+                db.execute("""
+                    INSERT INTO asset_media_fencing_generations(reference_id, generation)
+                    VALUES (?, ?)
+                    ON CONFLICT(reference_id) DO UPDATE SET generation=excluded.generation
+                """, (legacy["reference_id"], generation))
+                db.execute("""
+                    UPDATE asset_media_uploads
+                    SET attempt_id=?, fencing_generation=?
+                    WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
+                """, (secrets.token_hex(24), generation, legacy["tenant_id"],
+                      legacy["project_id"], legacy["bible_id"], legacy["idempotency_key"]))
+            db.execute("""
+                INSERT INTO asset_media_fencing_generations(reference_id, generation)
+                SELECT reference_id, MAX(fencing_generation)
+                FROM asset_media_uploads
+                GROUP BY reference_id
+                ON CONFLICT(reference_id) DO UPDATE SET
+                    generation=MAX(generation, excluded.generation)
+            """)
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_asset_media_upload_gc
                 ON asset_media_uploads(state, lease_expires_at, expired_at, reference_id)
@@ -261,6 +306,44 @@ class SQLiteAssetBibleRepository:
             db.commit()
         return bible
 
+    @staticmethod
+    def _next_fencing_generation(db: sqlite3.Connection, reference_id: str) -> int:
+        row = db.execute("""
+            SELECT generation FROM asset_media_fencing_generations WHERE reference_id=?
+        """, (reference_id,)).fetchone()
+        generation = (row["generation"] if row else 0) + 1
+        db.execute("""
+            INSERT INTO asset_media_fencing_generations(reference_id, generation)
+            VALUES (?, ?)
+            ON CONFLICT(reference_id) DO UPDATE SET generation=excluded.generation
+        """, (reference_id, generation))
+        return generation
+
+    def media_upload_attempt(
+        self, *, tenant_id: str, project_id: str, bible_id: str, idempotency_key: str,
+    ) -> dict[str, str | int | None] | None:
+        """Return the durable identity of the current upload attempt.
+
+        Consumers must still validate this identity while holding the shared
+        storage-level digest exclusion before publishing any object bytes.
+        """
+        self._validate_scope(tenant_id, project_id, bible_id)
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT attempt_id, fencing_generation, reference_id, state, lease_expires_at
+                FROM asset_media_uploads
+                WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
+            """, (tenant_id, project_id, bible_id, idempotency_key)).fetchone()
+        if row is None:
+            return None
+        return {
+            "attempt_id": row["attempt_id"],
+            "fencing_generation": row["fencing_generation"],
+            "reference_id": row["reference_id"],
+            "state": row["state"],
+            "lease_expires_at": row["lease_expires_at"],
+        }
+
     def stage_media_upload(
         self, *, tenant_id: str, project_id: str, bible_id: str,
         idempotency_key: str, request_fingerprint: str, asset_id: str,
@@ -293,7 +376,8 @@ class SQLiteAssetBibleRepository:
                 db.rollback()
                 raise AssetBibleConflictError("media reference is currently reserved for garbage collection")
             row = db.execute("""
-                SELECT request_fingerprint, state FROM asset_media_uploads
+                SELECT request_fingerprint, state, lease_expires_at, attempt_id, fencing_generation
+                FROM asset_media_uploads
                 WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
             """, (tenant_id, project_id, bible_id, idempotency_key)).fetchone()
             if row is not None:
@@ -301,21 +385,49 @@ class SQLiteAssetBibleRepository:
                     db.rollback()
                     raise AssetBibleConflictError("idempotency key was already used for a different upload request")
                 if row["state"] == "staged":
-                    db.execute("""
-                        UPDATE asset_media_uploads
-                        SET lease_expires_at=datetime('now', ?), expired_at=NULL
-                        WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
-                          AND state='staged'
-                    """, (f"+{lease_seconds} seconds", tenant_id, project_id, bible_id, idempotency_key))
+                    if row["lease_expires_at"] and row["lease_expires_at"] > db.execute(
+                        "SELECT CURRENT_TIMESTAMP"
+                    ).fetchone()[0]:
+                        # A live retry renews the same concrete attempt.
+                        db.execute("""
+                            UPDATE asset_media_uploads
+                            SET lease_expires_at=datetime('now', ?), expired_at=NULL
+                            WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
+                              AND state='staged' AND attempt_id=? AND fencing_generation=?
+                        """, (f"+{lease_seconds} seconds", tenant_id, project_id, bible_id,
+                              idempotency_key, row["attempt_id"], row["fencing_generation"]))
+                    else:
+                        # An expired attempt is never resurrected. Allocate a
+                        # fresh identity and a strictly increasing digest fence.
+                        generation_row = db.execute("""
+                            SELECT generation FROM asset_media_fencing_generations
+                            WHERE reference_id=?
+                        """, (reference_id,)).fetchone()
+                        generation = (generation_row["generation"] if generation_row else 0) + 1
+                        db.execute("""
+                            INSERT INTO asset_media_fencing_generations(reference_id, generation)
+                            VALUES (?, ?)
+                            ON CONFLICT(reference_id) DO UPDATE SET generation=excluded.generation
+                        """, (reference_id, generation))
+                        db.execute("""
+                            UPDATE asset_media_uploads
+                            SET attempt_id=?, fencing_generation=?,
+                                lease_expires_at=datetime('now', ?), expired_at=NULL
+                            WHERE tenant_id=? AND project_id=? AND bible_id=? AND idempotency_key=?
+                              AND state='staged'
+                        """, (secrets.token_hex(24), generation, f"+{lease_seconds} seconds",
+                              tenant_id, project_id, bible_id, idempotency_key))
                 db.commit()
                 return row["state"]
             db.execute("""
                 INSERT INTO asset_media_uploads
                 (tenant_id, project_id, bible_id, idempotency_key, request_fingerprint,
-                 asset_id, version_id, reference_id, role, view, state, lease_expires_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'staged', datetime('now', ?))
+                 asset_id, version_id, reference_id, role, view, state, lease_expires_at,
+                 attempt_id, fencing_generation)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'staged', datetime('now', ?), ?, ?)
             """, (tenant_id, project_id, bible_id, idempotency_key, request_fingerprint,
-                  asset_id, version_id, reference_id, role, view, f"+{lease_seconds} seconds"))
+                  asset_id, version_id, reference_id, role, view, f"+{lease_seconds} seconds",
+                  secrets.token_hex(24), self._next_fencing_generation(db, reference_id)))
             db.commit()
         return "staged"
 
