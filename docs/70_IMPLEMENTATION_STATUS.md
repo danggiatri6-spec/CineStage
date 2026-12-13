@@ -397,3 +397,16 @@ Do not wire this SQLite-specific capability as the default application repositor
 - **Durability boundary:** this fsync covers normal successful staging-entry cleanup. It does not implement crash-recovery inventory, prove that all crash-left staging files can be safely reclaimed, or authorize age-only deletion. No media bytes delete API, storage-level cross-process fencing, or automatic GC worker is added.
 - **Platform boundary:** the descriptor-relative implementation still fails closed where required `dir_fd`, `O_DIRECTORY`, `O_NOFOLLOW`, or no-follow hard-link capabilities are unavailable. These Linux CI runs do not establish Windows reparse-point safety.
 - PR #42 remains open and Draft, based on `work/multi-reference-first-frame`; it is stacked on PR #41 and must not be merged independently to `main`.
+
+
+
+## 19. Read-only staging-file inventory (2026-12-13)
+
+- Added `StagingFileCandidate` and `LocalAssetMediaStore.inventory_staging_files(limit=1000)` to enumerate regular `.upload-*` entries through descriptor-relative directory handles.
+- Traversal validates the two-level lowercase hexadecimal shard layout, opens each directory with `O_DIRECTORY | O_NOFOLLOW`, opens candidate files with `O_NOFOLLOW | O_NONBLOCK`, and uses `fstat()` to include regular files only. Symlinks, non-directories and entries that disappear during enumeration are skipped; unexpected filesystem errors fail closed.
+- The result is a bounded tuple of relative path, byte size, nanosecond mtime, device and inode observations. The limit is constrained to an integer from 1 through 10,000.
+- Added tests for read-only behavior, exclusion of symlinks/directories, metadata reporting, bounded results, invalid limits and fail-closed behavior when descriptor-based `scandir(fd)` is unavailable.
+- Exact code/test commit: `1e699f395c6cdc1318d2805ac43d3acfa2218437`.
+- **Verification status:** all four PR #42 workflows were created for this exact head (Director Core Backend Tests run `49053889649`, Director Frontend `49053889653`, First Frame Composer `49053889647`, Frontend Build `49053889640`), but were still queued at the time of this update. No CI pass is claimed for this inventory slice.
+- **Safety boundary:** inventory is advisory only. A listed file may belong to an active writer; mtime, PID-shaped filename, inode and lease expiry do not prove writer death or grant deletion authority. No staging-file deletion, recovery worker, media bytes delete API, storage-level fencing or crash-safe reclamation protocol is introduced.
+- **Platform boundary:** descriptor-relative scanning requires `os.scandir(fd)`, `dir_fd`, `O_DIRECTORY` and `O_NOFOLLOW`; unsupported platforms fail closed. Linux CI does not establish Windows reparse-point safety.
