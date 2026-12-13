@@ -221,6 +221,7 @@ async def upload_reference_image(
     bible = _bible(repository, principal, bible_id)
     idempotency_key = request.headers.get("idempotency-key")
     stage_upload = getattr(repository, "stage_media_upload", None)
+    media_upload_attempt = None
     if idempotency_key and callable(stage_upload):
         digest = hashlib.sha256(data).hexdigest()
         fingerprint_payload = {
@@ -252,6 +253,8 @@ async def upload_reference_image(
             )
             if attempt is None or attempt["reference_id"] != digest:
                 raise AssetBibleConflictError("durable media upload attempt is missing or mismatched")
+            if attempt["state"] == "staged":
+                media_upload_attempt = {**attempt, "idempotency_key": idempotency_key}
             publication_check = None
             if attempt["state"] == "staged":
                 attempt_id = attempt["attempt_id"]
@@ -280,10 +283,14 @@ async def upload_reference_image(
             publication_check=publication_check if idempotency_key and callable(stage_upload) else None,
         )
         if result.bible is not bible:
-            repository.save(
-                result.bible, tenant_id=principal.tenant_id,
-                project_id=principal.project_id, expected_revision=bible.revision,
-            )
+            save_kwargs = {
+                "tenant_id": principal.tenant_id,
+                "project_id": principal.project_id,
+                "expected_revision": bible.revision,
+            }
+            if media_upload_attempt is not None:
+                save_kwargs["media_upload_attempt"] = media_upload_attempt
+            repository.save(result.bible, **save_kwargs)
         return {
             "bible_revision": result.bible.revision,
             "reference": result.reference.model_dump(mode="json"),
