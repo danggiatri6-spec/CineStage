@@ -1,0 +1,116 @@
+# Media Upload / Garbage-Collection Fencing Protocol
+
+**Status: design contract only — not implemented.** This document defines the safety conditions required before CineStage may add destructive media deletion or automatic staging-file reclamation. Existing inventory and SQLite claims remain advisory/non-destructive.
+
+## 1. Problem statement
+
+The current SQLite repository serializes metadata operations with `BEGIN IMMEDIATE` and stores upload leases and per-digest GC claims. The local media store publishes immutable content-addressed objects with descriptor-relative, no-follow filesystem operations.
+
+These controls do not fence a process that has already passed a database check and is then paused. After its lease expires, a collector may claim the digest and remove the object; the old process can later resume and publish, unlink, or otherwise mutate the same digest path. A database lease cannot revoke a file descriptor or an already-authorized filesystem operation.
+
+Therefore, **lease expiry is not proof that a writer has stopped**, and a database claim alone is not deletion authorization.
+
+## 2. Required invariants
+
+1. Every writer publication and every destructive collector operation for a digest must participate in the same storage-level coordination primitive.
+2. A writer must prove that its exact durable upload attempt is still current immediately before publication. A retry must not revive an older attempt.
+3. A collector must acquire the storage-level primitive before its final reachability/lease recheck and retain it through object deletion and directory durability work.
+4. The final metadata recheck and storage mutation must occur while the same storage-level exclusion remains held. No check-then-release-then-delete sequence is allowed.
+5. A stale writer that resumes after its lease/attempt has been superseded must fail closed; it must not publish merely because it still has staged bytes or an open descriptor.
+6. A digest may be deleted only after verifying its regular-file type and content hash, and only when no tenant/project/Bible reference or valid upload attempt can reach it.
+7. Failure, timeout, unsupported locking semantics, database unavailability, or ambiguous ownership must preserve the object. Never fall back to age-only deletion.
+8. The protocol must be explicit about its coordination domain. A local filesystem lock is not automatically a cross-host lock or a cloud object-store conditional operation.
+
+## 3. Durable upload-attempt model
+
+The current idempotency row is keyed by tenant/project/Bible/idempotency key. The implementation phase should extend it with:
+
+- `attempt_id`: cryptographically random identifier for one concrete execution attempt.
+- `fencing_generation`: monotonically increasing integer allocated transactionally for the digest (or another rigorously defined conflict domain).
+- `state`: at minimum `staged`, `publishing`, `committed`, `expired`, `aborted`.
+- `lease_expires_at`, `created_at`, `updated_at`, and terminal timestamps.
+- An immutable request fingerprint and exact semantic metadata (asset, version, role, view).
+
+Rules:
+
+- Repeating the same idempotency key and fingerprint may return the existing committed result.
+- A retry after an expired/aborted attempt creates a **new attempt_id and a strictly greater fencing_generation**; it does not revive the old attempt.
+- A retry with a different fingerprint remains a conflict.
+- State transitions use compare-and-swap predicates over attempt_id, generation, expected state and lease validity.
+- Generation allocation must be transactional and must never decrease or be reused, including after process restart.
+
+## 4. Storage coordination contract
+
+Introduce a storage adapter contract conceptually equivalent to:
+
+- `acquire_digest_exclusive(reference_id, timeout) -> guard`
+- `publish_if_current(reference_id, staged_object, attempt_id, fencing_generation, guard)`
+- `delete_if_unreachable(reference_id, expected_digest, guard)`
+
+The guard is an unforgeable in-process handle to an acquired storage-level exclusion, not a caller-supplied boolean. Implementations must verify that it refers to the same digest and remains held for the entire operation.
+
+For the local Linux filesystem adapter, a candidate implementation is a per-digest advisory OS lock held on a stable lock object in the verified shard directory. The lock object itself must be opened without following symlinks and must not be unlinked/replaced while participants may hold it. All writer and collector processes must use the same lock namespace and filesystem.
+
+Important limitations:
+
+- Advisory locks protect only cooperating processes.
+- The lock's crash-release behavior and semantics must be verified for the supported filesystem.
+- This is initially a **single-host/local-filesystem** coordination profile, not a multi-host/NFS guarantee.
+- Unsupported platforms/filesystems must fail closed until an equivalent primitive is implemented and tested.
+- Cloud object storage needs a separate adapter based on provider-supported conditional writes/deletes, generation preconditions or equivalent atomic compare-and-swap semantics. Do not emulate it with SQLite leases alone.
+
+## 5. Writer protocol
+
+1. Validate bytes and compute the content digest before allocating the durable attempt.
+2. In a database transaction, reject an active GC claim and create/renew only the exact current attempt. Allocate a fresh attempt ID and monotonically increasing generation when a new attempt is required.
+3. Write bytes to a unique staging object. Flush file contents and required directory metadata.
+4. Acquire the storage-level digest exclusion.
+5. While holding the exclusion, transactionally re-read the upload attempt and GC claim. Require exact attempt ID and generation, an allowed state, a live lease, and no active GC claim. Transition to `publishing` using compare-and-swap.
+6. Publish with atomic no-replace semantics while still holding the exclusion. Verify any pre-existing content-addressed object by regular-file type, size bound and SHA-256.
+7. Persist publication state and release the exclusion only after the storage mutation is durable.
+8. Commit the Asset Bible reference and upload attempt in one metadata transaction. The reference commit must be rejected if a collector claim has become active. If publication succeeds but metadata commit fails, leave the immutable object for delayed, fenced collection; do not eagerly delete it.
+
+The implementation must resolve the publication-to-metadata-commit interval. Acceptable designs include retaining the same digest exclusion through the metadata commit, or a durable published-attempt state that remains a GC root until committed/aborted under a new fenced transition. Simply releasing the lock after publication and relying on an expiring lease is insufficient.
+
+## 6. Collector protocol
+
+1. Discover advisory candidates; discovery itself grants no authority.
+2. Acquire the storage-level digest exclusion.
+3. In a fresh `BEGIN IMMEDIATE` transaction, recheck all-tenant reachability, every upload attempt, live leases, attempt generations and the collector claim. Require the grace period to have elapsed and no writer attempt to be publishable.
+4. Persist a collector generation/claim tied to the digest while still holding the storage exclusion.
+5. Open the object relative to verified directory descriptors with no-follow semantics; require a regular file, enforce size limits, and recompute SHA-256 equal to the requested digest.
+6. Delete the exact opened object without following/re-resolving an attacker-controlled path. Ensure the implementation cannot delete a replacement object that appeared after verification; use descriptor-relative identity checks and the platform's supported atomic unlink semantics.
+7. Fsync the containing directory where required by the durability contract.
+8. Mark the collector operation complete and release the storage exclusion.
+
+If any step cannot establish exact object identity or coordination ownership, abort without deletion. A crash after unlink but before recording completion must be recoverable and idempotent; a retry must treat an absent object as a completed deletion only after the durable claim and exact digest scope are reconciled.
+
+## 7. Required race tests
+
+Use independent processes, not only threads or mocked repository calls. Tests must deterministically pause workers at synchronization barriers and cover:
+
+- Writer pauses before acquiring storage exclusion; lease expires; collector deletes; old writer resumes and is rejected by stale attempt/generation.
+- Writer holds storage exclusion while paused; collector cannot delete; writer resumes and completes; collector rechecks and preserves the now-referenced object.
+- Writer publishes but pauses before metadata commit; collector must preserve the object because the published attempt remains a GC root.
+- Old attempt resumes after a retry has allocated a higher generation; old attempt cannot publish or commit.
+- Two collectors contend for the same digest; only one obtains the storage exclusion and deletion authority.
+- Process death releases the local lock; recovery safely resumes without treating PID/mtime as proof of writer death.
+- Symlink replacement of root, shard, lock object and object path does not redirect lock acquisition, verification or deletion.
+- Hash mismatch, non-regular object, oversized object, DB outage, lock timeout and unsupported filesystem all fail closed.
+- Same digest referenced from another tenant/project/Bible is never deleted.
+- Crash at each boundary (before/after claim, before/after unlink, before/after directory fsync, before/after completion record) is idempotently recoverable.
+
+## 8. Rollout gates
+
+Do not add a destructive worker until all are true:
+
+- The repository schema and migrations support immutable attempts and monotonic fencing generations.
+- The storage adapter exposes one shared, tested exclusion primitive used by every writer and collector path.
+- The metadata/storage ordering closes the publication-to-reference-commit gap.
+- Independent-process race tests pass on every supported filesystem profile.
+- Deletion verifies object identity and digest and fsyncs directory metadata as required.
+- Operational controls include dry-run mode, bounded batches, audit records, metrics, pause/kill switch and recovery runbook.
+- The exact PR head has all required CI workflows green.
+- The deployment explicitly selects a supported coordination profile; SQLite WAL on an arbitrary network filesystem is not accepted as a distributed lock service.
+
+Until then, `inventory_staging_files()`, candidate listing and SQLite GC claims remain non-destructive primitives. No staging-file cleanup worker, media delete API or automatic GC is authorized by this design document.
