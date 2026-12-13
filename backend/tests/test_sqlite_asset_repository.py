@@ -705,3 +705,79 @@ def test_live_upload_retry_keeps_same_attempt_identity(tmp_path):
     )
     assert first["attempt_id"] == second["attempt_id"]
     assert first["fencing_generation"] == second["fencing_generation"]
+
+
+
+def test_upload_attempt_validator_rejects_superseded_generation(tmp_path):
+    from cinestage.assets.repository import AssetBibleConflictError
+
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    args = dict(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="fenced-attempt", request_fingerprint="a" * 64,
+        asset_id="asset-1", version_id="v1", reference_id="b" * 64,
+        role="front", view=None,
+    )
+    repository.stage_media_upload(**args)
+    first = repository.media_upload_attempt(
+        tenant_id="tenant-a", project_id="project-1",
+        bible_id="bible-1", idempotency_key="fenced-attempt",
+    )
+    repository.validate_media_upload_attempt(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="fenced-attempt", attempt_id=first["attempt_id"],
+        fencing_generation=first["fencing_generation"], reference_id="b" * 64,
+    )
+
+    import sqlite3
+    with sqlite3.connect(repository.database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second') WHERE idempotency_key=?",
+            ("fenced-attempt",),
+        )
+        db.commit()
+    repository.stage_media_upload(**args)
+    second = repository.media_upload_attempt(
+        tenant_id="tenant-a", project_id="project-1",
+        bible_id="bible-1", idempotency_key="fenced-attempt",
+    )
+    assert second["fencing_generation"] > first["fencing_generation"]
+    with pytest.raises(AssetBibleConflictError, match="stale, expired"):
+        repository.validate_media_upload_attempt(
+            tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+            idempotency_key="fenced-attempt", attempt_id=first["attempt_id"],
+            fencing_generation=first["fencing_generation"], reference_id="b" * 64,
+        )
+
+
+def test_bible_save_commits_only_the_exact_upload_attempt(tmp_path):
+    from cinestage.assets.repository import AssetBibleConflictError
+
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    digest = "c" * 64
+    args = dict(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="exact-commit", request_fingerprint="b" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    repository.stage_media_upload(**args)
+    attempt = repository.media_upload_attempt(
+        tenant_id="tenant-a", project_id="project-1",
+        bible_id="bible-1", idempotency_key="exact-commit",
+    )
+    repository.save(
+        bible_with_reference(digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+        media_upload_attempt={**attempt, "idempotency_key": "exact-commit"},
+    )
+    assert repository.media_upload_state(
+        tenant_id="tenant-a", project_id="project-1",
+        bible_id="bible-1", idempotency_key="exact-commit",
+    ) == "committed"
+    with pytest.raises(AssetBibleConflictError, match="superseded or expired"):
+        repository.save(
+            bible_with_reference(digest=digest, revision=2),
+            tenant_id="tenant-a", project_id="project-1", expected_revision=1,
+            media_upload_attempt={**attempt, "idempotency_key": "exact-commit"},
+        )
