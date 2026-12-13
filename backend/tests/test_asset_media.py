@@ -227,6 +227,8 @@ def test_upload_fsyncs_shard_directory_after_staging_unlink(tmp_path, monkeypatc
 
     monkeypatch.setattr(os, "fsync", tracked_fsync)
     monkeypatch.setattr(os, "unlink", tracked_unlink)
+    # Preserve the dir_fd capability declaration for the wrapped function.
+    monkeypatch.setattr(os, "supports_dir_fd", set(os.supports_dir_fd) | {tracked_unlink})
 
     store.put_image(PNG, mime_type="image/png")
 
