@@ -9,7 +9,10 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 import errno
-import fcntl
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - unsupported platforms fail closed at use time
+    fcntl = None
 import hashlib
 import os
 from pathlib import Path
@@ -249,61 +252,61 @@ class LocalAssetMediaStore:
         self, data: bytes, *, mime_type: str, digest: str,
         publication_check: Callable[[str], None] | None,
     ) -> StoredMedia:
-            parent_fd = self._ensure_digest_parent(digest)
-            temporary_name = f".upload-{os.getpid()}-{secrets.token_hex(16)}"
-            temp_fd = None
+        parent_fd = self._ensure_digest_parent(digest)
+        temporary_name = f".upload-{os.getpid()}-{secrets.token_hex(16)}"
+        temp_fd = None
+        try:
             try:
-                try:
-                    self._verify_existing_object(parent_fd, digest)
-                    if publication_check is not None:
-                        publication_check(digest)
-                    return StoredMedia(digest, digest, mime_type, len(data))
-                except FileNotFoundError:
-                    pass
-
-                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
-                try:
-                    temp_fd = os.open(temporary_name, flags, 0o600, dir_fd=parent_fd)
-                except OSError as exc:
-                    raise IOError("could not safely create media staging object") from exc
-                view = memoryview(data)
-                offset = 0
-                while offset < len(view):
-                    written = os.write(temp_fd, view[offset:])
-                    if written <= 0:
-                        raise IOError("short write while storing media")
-                    offset += written
-                os.fsync(temp_fd)
-                os.close(temp_fd)
-                temp_fd = None
-
+                self._verify_existing_object(parent_fd, digest)
                 if publication_check is not None:
                     publication_check(digest)
-                try:
-                    os.link(
-                        temporary_name,
-                        digest,
-                        src_dir_fd=parent_fd,
-                        dst_dir_fd=parent_fd,
-                        follow_symlinks=False,
-                    )
-                    os.fsync(parent_fd)
-                except FileExistsError:
-                    self._verify_existing_object(parent_fd, digest)
                 return StoredMedia(digest, digest, mime_type, len(data))
+            except FileNotFoundError:
+                pass
+
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+            try:
+                temp_fd = os.open(temporary_name, flags, 0o600, dir_fd=parent_fd)
+            except OSError as exc:
+                raise IOError("could not safely create media staging object") from exc
+            view = memoryview(data)
+            offset = 0
+            while offset < len(view):
+                written = os.write(temp_fd, view[offset:])
+                if written <= 0:
+                    raise IOError("short write while storing media")
+                offset += written
+            os.fsync(temp_fd)
+            os.close(temp_fd)
+            temp_fd = None
+
+            if publication_check is not None:
+                publication_check(digest)
+            try:
+                os.link(
+                    temporary_name,
+                    digest,
+                    src_dir_fd=parent_fd,
+                    dst_dir_fd=parent_fd,
+                    follow_symlinks=False,
+                )
+                os.fsync(parent_fd)
+            except FileExistsError:
+                self._verify_existing_object(parent_fd, digest)
+            return StoredMedia(digest, digest, mime_type, len(data))
+        finally:
+            if temp_fd is not None:
+                os.close(temp_fd)
+            try:
+                os.unlink(temporary_name, dir_fd=parent_fd)
+            except FileNotFoundError:
+                pass
+            else:
+                # Persist removal of the staging directory entry. A crash
+                # after a successful unlink must not resurrect the name.
+                os.fsync(parent_fd)
             finally:
-                if temp_fd is not None:
-                    os.close(temp_fd)
-                try:
-                    os.unlink(temporary_name, dir_fd=parent_fd)
-                except FileNotFoundError:
-                    pass
-                else:
-                    # Persist removal of the staging directory entry. A crash
-                    # after a successful unlink must not resurrect the name.
-                    os.fsync(parent_fd)
-                finally:
-                    os.close(parent_fd)
+                os.close(parent_fd)
 
     def inventory_staging_files(self, *, limit: int = 1000) -> tuple[StagingFileCandidate, ...]:
         """Return a bounded, read-only snapshot of safe regular .upload-* entries.
