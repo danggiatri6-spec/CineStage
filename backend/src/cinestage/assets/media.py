@@ -304,8 +304,6 @@ class LocalAssetMediaStore:
                 # Persist removal of the staging directory entry. A crash
                 # after a successful unlink must not resurrect the name.
                 os.fsync(parent_fd)
-            finally:
-                pass
 
     def inventory_staging_files(self, *, limit: int = 1000) -> tuple[StagingFileCandidate, ...]:
         """Return a bounded, read-only snapshot of safe regular .upload-* entries.
