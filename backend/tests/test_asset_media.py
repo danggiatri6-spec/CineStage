@@ -235,3 +235,66 @@ def test_upload_fsyncs_shard_directory_after_staging_unlink(tmp_path, monkeypatc
     assert "unlink" in events
     unlink_index = events.index("unlink")
     assert events[unlink_index + 1] == "fsync"
+
+
+def test_inventory_staging_files_is_read_only_and_excludes_symlinks_and_directories(tmp_path):
+    import os
+
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    shard = tmp_path / stored.reference_id[:2] / stored.reference_id[2:4]
+
+    staging = shard / ".upload-crash-left"
+    staging.write_bytes(b"partial upload")
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"must not be followed")
+    (shard / ".upload-symlink").symlink_to(outside)
+    (shard / ".upload-directory").mkdir()
+
+    candidates = store.inventory_staging_files()
+
+    assert len(candidates) == 1
+    candidate = candidates[0]
+    metadata = staging.stat()
+    assert candidate.relative_path == (
+        f"{stored.reference_id[:2]}/{stored.reference_id[2:4]}/.upload-crash-left"
+    )
+    assert candidate.size_bytes == len(b"partial upload")
+    assert candidate.mtime_ns == metadata.st_mtime_ns
+    assert candidate.device == metadata.st_dev
+    assert candidate.inode == metadata.st_ino
+    # Inventory is advisory and must not remove or mutate any entry.
+    assert staging.read_bytes() == b"partial upload"
+    assert outside.read_bytes() == b"must not be followed"
+
+
+def test_inventory_staging_files_enforces_a_bounded_limit(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    shard = tmp_path / stored.reference_id[:2] / stored.reference_id[2:4]
+    (shard / ".upload-one").write_bytes(b"1")
+    (shard / ".upload-two").write_bytes(b"22")
+
+    candidates = store.inventory_staging_files(limit=1)
+
+    assert len(candidates) == 1
+    assert candidates[0].relative_path.endswith(".upload-one")
+
+
+@pytest.mark.parametrize("limit", [0, -1, 10001, True, 1.5])
+def test_inventory_staging_files_rejects_invalid_limits(tmp_path, limit):
+    store = LocalAssetMediaStore(tmp_path)
+    with pytest.raises(ValueError, match="limit"):
+        store.inventory_staging_files(limit=limit)
+
+
+def test_inventory_staging_files_fails_closed_without_fd_scandir(tmp_path, monkeypatch):
+    import os
+
+    supported = set(os.supports_fd)
+    supported.discard(os.scandir)
+    monkeypatch.setattr(os, "supports_fd", supported)
+    store = LocalAssetMediaStore(tmp_path)
+
+    with pytest.raises(IOError, match="descriptor-relative directory scanning"):
+        store.inventory_staging_files()
