@@ -643,3 +643,65 @@ def test_gc_claim_renewal_requires_current_unexpired_owner(tmp_path):
     assert repository.renew_media_gc_claim(
         digest, claim_token="renewable-worker", lease_seconds=60,
     ) is False
+
+
+
+def test_expired_upload_retry_allocates_new_attempt_and_monotonic_fence(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "assets.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    args = dict(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="attempt-retry", request_fingerprint="c" * 64,
+        asset_id="asset-1", version_id="v1", reference_id="e" * 64,
+        role="front", view=None,
+    )
+    assert repository.stage_media_upload(**args) == "staged"
+    first = repository.media_upload_attempt(
+        tenant_id="tenant-a", project_id="project-1",
+        bible_id="bible-1", idempotency_key="attempt-retry",
+    )
+    assert first is not None
+    assert first["attempt_id"]
+    assert first["fencing_generation"] == 1
+
+    with sqlite3.connect(database) as db:
+        db.execute("""
+            UPDATE asset_media_uploads
+            SET lease_expires_at=datetime('now', '-1 second')
+            WHERE idempotency_key='attempt-retry'
+        """)
+        db.commit()
+
+    assert repository.stage_media_upload(**args) == "staged"
+    second = repository.media_upload_attempt(
+        tenant_id="tenant-a", project_id="project-1",
+        bible_id="bible-1", idempotency_key="attempt-retry",
+    )
+    assert second is not None
+    assert second["attempt_id"] != first["attempt_id"]
+    assert second["fencing_generation"] == first["fencing_generation"] + 1
+    assert second["lease_expires_at"] > first["lease_expires_at"]
+
+
+def test_live_upload_retry_keeps_same_attempt_identity(tmp_path):
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    args = dict(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="live-attempt", request_fingerprint="d" * 64,
+        asset_id="asset-1", version_id="v1", reference_id="d" * 64,
+        role="front", view=None,
+    )
+    repository.stage_media_upload(**args)
+    first = repository.media_upload_attempt(
+        tenant_id="tenant-a", project_id="project-1",
+        bible_id="bible-1", idempotency_key="live-attempt",
+    )
+    repository.stage_media_upload(**args)
+    second = repository.media_upload_attempt(
+        tenant_id="tenant-a", project_id="project-1",
+        bible_id="bible-1", idempotency_key="live-attempt",
+    )
+    assert first["attempt_id"] == second["attempt_id"]
+    assert first["fencing_generation"] == second["fencing_generation"]
