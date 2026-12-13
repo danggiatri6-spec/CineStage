@@ -1,6 +1,6 @@
 # Media Upload / Garbage-Collection Fencing Protocol
 
-**Status: design contract only — not implemented.** This document defines the safety conditions required before CineStage may add destructive media deletion or automatic staging-file reclamation. Existing inventory and SQLite claims remain advisory/non-destructive.
+**Status: partial writer-side implementation; destructive GC remains disabled and unimplemented.** The Linux local media store now has a persistent per-digest `flock` lock used by every `put_image` call. The idempotent HTTP upload path validates its exact durable attempt under SQLite `BEGIN IMMEDIATE` while holding that lock immediately before publication, and its subsequent Bible save commits only that exact attempt ID/generation. The lock file is persistent and must never be unlinked or replaced. This is a single-host/local-filesystem profile only. No collector currently acquires this lock, no object-delete API exists, and no destructive GC worker is enabled.nt defines the safety conditions required before CineStage may add destructive media deletion or automatic staging-file reclamation. Existing inventory and SQLite claims remain advisory/non-destructive.
 
 ## 1. Problem statement
 
@@ -114,3 +114,26 @@ Do not add a destructive worker until all are true:
 - The deployment explicitly selects a supported coordination profile; SQLite WAL on an arbitrary network filesystem is not accepted as a distributed lock service.
 
 Until then, `inventory_staging_files()`, candidate listing and SQLite GC claims remain non-destructive primitives. No staging-file cleanup worker, media delete API or automatic GC is authorized by this design document.
+
+
+## 9. Implemented writer-side fencing slice (2026-12-13)
+
+The following code now exists in the PR #42 branch:
+
+- `LocalAssetMediaStore.digest_lock(reference_id)` opens a stable `.lock-{digest}` regular file relative to the verified shard directory with no-follow semantics and holds an exclusive Linux advisory `flock`.
+- Lock files are intentionally persistent. They are not staging files and must never be unlinked as part of cleanup.
+- `put_image()` always acquires the digest lock, including deduplicated-object paths. It accepts an optional `publication_check` callback and invokes it while the lock is held immediately before returning a verified existing object or publishing a newly staged object.
+- The HTTP idempotent upload route retrieves the durable attempt identity after staging and passes a callback to the media service. The SQLite validator checks the exact attempt ID, generation, digest, staged state, unexpired lease and absence of an active GC claim in a `BEGIN IMMEDIATE` transaction.
+- The subsequent Asset Bible save accepts the exact attempt identity and only commits that attempt. A superseded or expired attempt cannot use a later retry's row to commit its own save.
+- The non-idempotent upload path also uses the storage lock for publication, but has no durable attempt identity to validate.
+
+### Boundaries still open
+
+- The collector does not yet acquire `.lock-{digest}`. Existing DB claims remain advisory and no bytes are deleted.
+- No independent-process race suite yet proves writer/collector ordering or crash recovery.
+- The callback transaction commits before the filesystem link; safety against a paused writer depends on the writer retaining the digest lock through publication and on the future collector acquiring the same lock before its final DB recheck and deletion.
+- The HTTP route releases the digest lock when `put_image()` returns, before the Bible metadata transaction. The future collector must acquire that same lock and perform its final global-reference/attempt check while holding it. The metadata save and collector claim are serialized by SQLite: whichever commits first determines whether the reference becomes a root or the upload is rejected.
+- `flock` behavior is assumed only for supported Linux local filesystems. Do not claim NFS, multi-host, Windows or cloud-object-store fencing.
+- The persistent lock namespace still requires deployment ownership/permission controls; same-user hostile replacement is outside this initial local profile.
+
+The implementation must not enable destructive GC until the collector side, exact-object deletion, fsync ordering and independent-process tests are complete.
