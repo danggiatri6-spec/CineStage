@@ -388,3 +388,73 @@ def test_media_store_rejects_symlinked_digest_lock(tmp_path):
     with pytest.raises(IOError, match="lock cannot be opened safely"):
         store.put_image(PNG, mime_type="image/png")
     assert outside.read_bytes() == b"must not be opened as a lock"
+
+
+
+def _hold_media_digest_lock(root, digest, acquired, release):
+    from cinestage.assets.media import LocalAssetMediaStore
+
+    store = LocalAssetMediaStore(root)
+    with store.digest_lock(digest):
+        acquired.set()
+        release.wait(10)
+
+
+def test_digest_lock_excludes_an_independent_process(tmp_path):
+    import fcntl
+    import multiprocessing
+    import os
+
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    context = multiprocessing.get_context("spawn")
+    acquired = context.Event()
+    release = context.Event()
+    process = context.Process(
+        target=_hold_media_digest_lock,
+        args=(str(tmp_path), stored.reference_id, acquired, release),
+    )
+    process.start()
+    try:
+        assert acquired.wait(10)
+        lock_path = (
+            tmp_path / stored.reference_id[:2] / stored.reference_id[2:4]
+            / f".lock-{stored.reference_id}"
+        )
+        fd = os.open(lock_path, os.O_RDWR)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+    finally:
+        release.set()
+        process.join(10)
+        if process.is_alive():
+            process.terminate()
+            process.join(5)
+    assert process.exitcode == 0
+
+
+def test_digest_lock_is_released_when_holder_process_dies(tmp_path):
+    import multiprocessing
+
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    context = multiprocessing.get_context("spawn")
+    acquired = context.Event()
+    release = context.Event()
+    process = context.Process(
+        target=_hold_media_digest_lock,
+        args=(str(tmp_path), stored.reference_id, acquired, release),
+    )
+    process.start()
+    assert acquired.wait(10)
+    process.terminate()
+    process.join(10)
+    assert process.exitcode is not None
+
+    # Kernel advisory locks are released on process death; the same digest
+    # can be safely acquired by a recovering worker.
+    with store.digest_lock(stored.reference_id):
+        assert store.read(stored.reference_id) == PNG
