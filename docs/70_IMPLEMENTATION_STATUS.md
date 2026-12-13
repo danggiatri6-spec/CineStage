@@ -422,3 +422,15 @@ Do not wire this SQLite-specific capability as the default application repositor
 - **Status: design contract only.** No attempt-generation schema, storage lock, destructive delete API, staging cleanup worker or automatic GC has been implemented by this commit. Existing staging inventory and SQLite claims remain non-destructive.
 - Exact PR #42 head is `3578f40bc931147696262b140f2b93409f332536`. The workflow-run query returned no `pull_request` runs at the time of this update; CI for this documentation commit is pending and is not claimed green.
 - PR #42 remains open and Draft, stacked on PR #41 through base `work/multi-reference-first-frame`; do not merge it independently to `main`.
+
+
+
+## 21. Durable upload attempt identity groundwork (2026-12-13)
+
+- Added `attempt_id` and per-digest monotonic `fencing_generation` columns to SQLite upload intents, plus the `asset_media_fencing_generations` allocator table.
+- Existing databases receive additive migration identities; the allocator is backfilled to at least the maximum persisted generation for each digest.
+- A retry with a still-live lease retains its current attempt identity. A retry after lease expiry allocates a new random attempt ID and strictly higher digest generation instead of reviving the expired attempt.
+- Added `media_upload_attempt()` to inspect the current durable identity and tests for live-retry identity stability and expired-retry generation advancement.
+- Code commit: `2798194bcebbc4ccc1d5e8114780f04318e0eeef`; test commit: `3d02010e7c02f2b4721f5bb16fc549b8f08f173f`.
+- **Important limitation:** the existing HTTP upload path does not yet pass this identity into the media store or validate it under a shared storage-level digest lock. This is identity bookkeeping only, not an effective filesystem fencing mechanism. No destructive GC or staging cleanup is enabled.
+- CI for the current PR head is pending until GitHub Actions reports the workflows. Do not treat earlier green runs as verification of these commits.
