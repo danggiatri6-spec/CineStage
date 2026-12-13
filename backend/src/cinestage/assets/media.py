@@ -28,6 +28,17 @@ class StoredMedia:
     size_bytes: int
 
 
+@dataclass(frozen=True)
+class StagingFileCandidate:
+    """Read-only snapshot of a crash-left or currently active staging entry."""
+
+    relative_path: str
+    size_bytes: int
+    mtime_ns: int
+    device: int
+    inode: int
+
+
 class AssetMediaStore(Protocol):
     def put_image(self, data: bytes, *, mime_type: str) -> StoredMedia: ...
     def read(self, reference_id: str) -> bytes: ...
@@ -235,6 +246,113 @@ class LocalAssetMediaStore:
                 os.fsync(parent_fd)
             finally:
                 os.close(parent_fd)
+
+    def inventory_staging_files(self, *, limit: int = 1000) -> tuple[StagingFileCandidate, ...]:
+        """Return a bounded, read-only snapshot of safe regular .upload-* entries.
+
+        Results are advisory only. A file may still belong to a live writer, and
+        this method does not establish ownership, age-based eligibility, or
+        permission to delete any entry.
+        """
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise ValueError("limit must be an integer between 1 and 10000")
+        if os.open not in getattr(os, "supports_dir_fd", set()):
+            raise IOError("descriptor-relative staging inventory is unsupported")
+        if os.scandir not in getattr(os, "supports_fd", set()):
+            raise IOError("descriptor-relative directory scanning is unsupported")
+        directory_flags = (
+            os.O_RDONLY
+            | getattr(os, "O_DIRECTORY", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_CLOEXEC", 0)
+        )
+        if not getattr(os, "O_DIRECTORY", 0) or not getattr(os, "O_NOFOLLOW", 0):
+            raise IOError("safe no-follow staging inventory is unsupported")
+
+        candidates: list[StagingFileCandidate] = []
+        root_fd = self._open_root_directory(create=False)
+        try:
+            with os.scandir(root_fd) as first_entries:
+                first_names = sorted(entry.name for entry in first_entries)
+            stop = False
+            for first_name in first_names:
+                if not re.fullmatch(r"[0-9a-f]{2}", first_name):
+                    continue
+                try:
+                    first_fd = os.open(first_name, directory_flags, dir_fd=root_fd)
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    # A replaced symlink or non-directory is not traversed.
+                    if exc.errno in (getattr(__import__("errno"), "ELOOP"), getattr(__import__("errno"), "ENOTDIR")):
+                        continue
+                    raise IOError("staging inventory could not safely open first shard") from exc
+                try:
+                    with os.scandir(first_fd) as second_entries:
+                        second_names = sorted(entry.name for entry in second_entries)
+                    for second_name in second_names:
+                        if not re.fullmatch(r"[0-9a-f]{2}", second_name):
+                            continue
+                        try:
+                            second_fd = os.open(second_name, directory_flags, dir_fd=first_fd)
+                        except FileNotFoundError:
+                            continue
+                        except OSError as exc:
+                            if exc.errno in (getattr(__import__("errno"), "ELOOP"), getattr(__import__("errno"), "ENOTDIR")):
+                                continue
+                            raise IOError("staging inventory could not safely open second shard") from exc
+                        try:
+                            with os.scandir(second_fd) as entries:
+                                staging_names = sorted(
+                                    entry.name for entry in entries if entry.name.startswith(".upload-")
+                                )
+                            for name in staging_names:
+                                try:
+                                    fd = os.open(
+                                        name,
+                                        os.O_RDONLY
+                                        | getattr(os, "O_BINARY", 0)
+                                        | getattr(os, "O_NOFOLLOW", 0)
+                                        | getattr(os, "O_NONBLOCK", 0)
+                                        | getattr(os, "O_CLOEXEC", 0),
+                                        dir_fd=second_fd,
+                                    )
+                                except FileNotFoundError:
+                                    continue
+                                except OSError as exc:
+                                    # Do not follow a raced symlink or include an unsafe entry.
+                                    if exc.errno in (getattr(__import__("errno"), "ELOOP"), getattr(__import__("errno"), "ENOTDIR")):
+                                        continue
+                                    raise IOError("staging inventory could not safely open an entry") from exc
+                                try:
+                                    metadata = os.fstat(fd)
+                                    if not stat.S_ISREG(metadata.st_mode):
+                                        continue
+                                    candidates.append(
+                                        StagingFileCandidate(
+                                            relative_path=f"{first_name}/{second_name}/{name}",
+                                            size_bytes=metadata.st_size,
+                                            mtime_ns=metadata.st_mtime_ns,
+                                            device=metadata.st_dev,
+                                            inode=metadata.st_ino,
+                                        )
+                                    )
+                                finally:
+                                    os.close(fd)
+                                if len(candidates) >= limit:
+                                    stop = True
+                                    break
+                        finally:
+                            os.close(second_fd)
+                        if stop:
+                            break
+                finally:
+                    os.close(first_fd)
+                if stop:
+                    break
+        finally:
+            os.close(root_fd)
+        return tuple(candidates)
 
     def read(self, reference_id: str) -> bytes:
         parent_fd = self._open_digest_parent(reference_id)
