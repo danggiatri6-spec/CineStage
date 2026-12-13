@@ -206,14 +206,17 @@ class LocalAssetMediaStore:
         lock_name = f".lock-{reference_id}"
         lock_fd = None
         try:
-            flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+            flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
             try:
                 lock_fd = os.open(lock_name, flags, 0o600, dir_fd=parent_fd)
             except OSError as exc:
                 raise IOError("media digest lock cannot be opened safely") from exc
             metadata = os.fstat(lock_fd)
-            if not stat.S_ISREG(metadata.st_mode):
-                raise IOError("media digest lock is not a regular file")
+            if (not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1
+                    or stat.S_IMODE(metadata.st_mode) & 0o077):
+                raise IOError("media digest lock is not a private regular file")
+            if hasattr(os, "geteuid") and metadata.st_uid != os.geteuid():
+                raise IOError("media digest lock is not owned by the current user")
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
             # Confirm the directory entry still names the inode we locked.
             current = os.stat(lock_name, dir_fd=parent_fd, follow_symlinks=False)
