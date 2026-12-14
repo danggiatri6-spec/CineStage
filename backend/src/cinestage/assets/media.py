@@ -308,6 +308,63 @@ class LocalAssetMediaStore:
                 # after a successful unlink must not resurrect the name.
                 os.fsync(parent_fd)
 
+    def delete_image_if_authorized(
+        self, reference_id: str, *,
+        deletion_check: Callable[[str], bool],
+    ) -> bool:
+        """Delete one verified object while holding its stable digest lock.
+
+        The callback must perform the final transactional GC-claim, global
+        reference and live-upload checks. It is invoked again immediately
+        before unlink so a long verification cannot silently outlive authority.
+        This primitive is not wired to an automatic worker.
+        """
+        if not _SHA256_RE.fullmatch(reference_id or ""):
+            raise ValueError("invalid media reference_id")
+        if not callable(deletion_check):
+            raise TypeError("deletion_check must be callable")
+        with self.digest_lock(reference_id) as parent_fd:
+            if not deletion_check(reference_id):
+                return False
+            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+            try:
+                fd = os.open(reference_id, flags, dir_fd=parent_fd)
+            except FileNotFoundError:
+                return False
+            except OSError as exc:
+                raise IOError("media object cannot be opened safely for deletion") from exc
+            try:
+                metadata = os.fstat(fd)
+                if not stat.S_ISREG(metadata.st_mode):
+                    raise IOError("media deletion target is not a regular file")
+                if metadata.st_size > self.max_bytes:
+                    raise IOError("media deletion target exceeds max_bytes")
+                hasher = hashlib.sha256()
+                total = 0
+                while True:
+                    chunk = os.read(fd, min(1024 * 1024, self.max_bytes + 1 - total))
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > self.max_bytes:
+                        raise IOError("media deletion target exceeds max_bytes")
+                    hasher.update(chunk)
+                if hasher.hexdigest() != reference_id:
+                    raise IOError("media deletion target content hash mismatch")
+                current = os.stat(reference_id, dir_fd=parent_fd, follow_symlinks=False)
+                if (current.st_dev, current.st_ino) != (metadata.st_dev, metadata.st_ino):
+                    raise IOError("media deletion target identity changed during verification")
+                if not deletion_check(reference_id):
+                    return False
+                current = os.stat(reference_id, dir_fd=parent_fd, follow_symlinks=False)
+                if (current.st_dev, current.st_ino) != (metadata.st_dev, metadata.st_ino):
+                    raise IOError("media deletion target identity changed before unlink")
+                os.unlink(reference_id, dir_fd=parent_fd)
+                os.fsync(parent_fd)
+                return True
+            finally:
+                os.close(fd)
+
     def inventory_staging_files(self, *, limit: int = 1000) -> tuple[StagingFileCandidate, ...]:
         """Return a bounded, read-only snapshot of safe regular .upload-* entries.
 
