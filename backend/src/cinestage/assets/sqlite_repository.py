@@ -443,9 +443,6 @@ class SQLiteAssetBibleRepository:
             if claim is not None:
                 db.rollback()
                 raise AssetBibleConflictError("media reference is currently reserved for garbage collection")
-            # A new durable upload intent means this digest may be recreated;
-            # clear any prior deletion tombstone in the same transaction.
-            db.execute("DELETE FROM asset_media_gc_deletions WHERE reference_id=?", (reference_id,))
             row = db.execute("""
                 SELECT request_fingerprint, state, lease_expires_at, attempt_id, fencing_generation
                 FROM asset_media_uploads
@@ -470,6 +467,7 @@ class SQLiteAssetBibleRepository:
                     else:
                         # An expired attempt is never resurrected. Allocate a
                         # fresh identity and a strictly increasing digest fence.
+                        db.execute("DELETE FROM asset_media_gc_deletions WHERE reference_id=?", (reference_id,))
                         generation_row = db.execute("""
                             SELECT generation FROM asset_media_fencing_generations
                             WHERE reference_id=?
@@ -490,6 +488,8 @@ class SQLiteAssetBibleRepository:
                               tenant_id, project_id, bible_id, idempotency_key))
                 db.commit()
                 return row["state"]
+            # A genuinely new upload intent may recreate a previously collected digest.
+            db.execute("DELETE FROM asset_media_gc_deletions WHERE reference_id=?", (reference_id,))
             db.execute("""
                 INSERT INTO asset_media_uploads
                 (tenant_id, project_id, bible_id, idempotency_key, request_fingerprint,
