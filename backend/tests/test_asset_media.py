@@ -458,3 +458,50 @@ def test_digest_lock_is_released_when_holder_process_dies(tmp_path):
     # can be safely acquired by a recovering worker.
     with store.digest_lock(stored.reference_id):
         assert store.read(stored.reference_id) == PNG
+
+
+
+def test_authorized_media_delete_verifies_hash_and_rechecks_under_digest_lock(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    checks = []
+
+    def authorize(digest):
+        checks.append(digest)
+        assert store.exists(digest)
+        return True
+
+    assert store.delete_image_if_authorized(
+        stored.reference_id, deletion_check=authorize,
+    )
+    assert checks == [stored.reference_id, stored.reference_id]
+    assert not store.exists(stored.reference_id)
+
+
+def test_media_delete_fails_closed_when_final_authorization_is_revoked(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    checks = 0
+
+    def revoke_on_second_check(_digest):
+        nonlocal checks
+        checks += 1
+        return checks == 1
+
+    assert not store.delete_image_if_authorized(
+        stored.reference_id, deletion_check=revoke_on_second_check,
+    )
+    assert checks == 2
+    assert store.exists(stored.reference_id)
+
+
+def test_media_delete_rejects_object_hash_mismatch(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    parent = tmp_path / stored.reference_id[:2] / stored.reference_id[2:4]
+    (parent / stored.reference_id).write_bytes(b"not the content addressed bytes")
+    with pytest.raises(IOError, match="content hash mismatch"):
+        store.delete_image_if_authorized(
+            stored.reference_id, deletion_check=lambda _digest: True,
+        )
+    assert (parent / stored.reference_id).exists()
