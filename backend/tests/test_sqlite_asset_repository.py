@@ -795,7 +795,7 @@ def test_gc_delete_authorization_rechecks_global_references_and_live_attempts(tm
     )
     repository.stage_media_upload(**args)
     repository.save(
-        bible(project_id="project-b"), tenant_id="tenant-b",
+        bible().model_copy(update={"project_id": "project-b"}), tenant_id="tenant-b",
         project_id="project-b", expected_revision=0,
     )
     import sqlite3
