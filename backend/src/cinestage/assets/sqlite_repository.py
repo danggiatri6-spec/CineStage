@@ -626,6 +626,57 @@ class SQLiteAssetBibleRepository:
             db.commit()
         return True
 
+    def authorize_media_gc_delete(
+        self, reference_id: str, *, claim_token: str, lease_seconds: int = 300,
+    ) -> bool:
+        """Revalidate and extend a live GC claim immediately before storage deletion.
+
+        Caller must already hold the storage-level digest lock. This transaction
+        is the final global reachability/active-upload check; it never deletes bytes.
+        """
+        if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
+            raise ValueError("reference_id must be a lowercase SHA-256 digest")
+        if not isinstance(claim_token, str) or not claim_token.strip() or len(claim_token) > 200:
+            raise ValueError("claim_token must be a non-empty string up to 200 characters")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 30 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer between 30 and 3600")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            claim = db.execute("""
+                SELECT 1 FROM asset_media_gc_claims
+                WHERE reference_id=? AND claim_token=? AND state='claimed'
+                  AND lease_expires_at > CURRENT_TIMESTAMP
+            """, (reference_id, claim_token)).fetchone()
+            referenced = db.execute("""
+                SELECT 1 FROM asset_media_references WHERE reference_id=? LIMIT 1
+            """, (reference_id,)).fetchone()
+            active_upload = db.execute("""
+                SELECT 1 FROM asset_media_uploads
+                WHERE reference_id=? AND state='staged'
+                  AND lease_expires_at > CURRENT_TIMESTAMP
+                LIMIT 1
+            """, (reference_id,)).fetchone()
+            eligible = db.execute("""
+                SELECT 1 FROM asset_media_uploads
+                WHERE reference_id=? AND state='staged' AND expired_at IS NOT NULL
+                GROUP BY reference_id
+                HAVING MAX(expired_at) <= datetime('now', '-86400 seconds')
+            """, (reference_id,)).fetchone()
+            if claim is None or referenced is not None or active_upload is not None or eligible is None:
+                db.rollback()
+                return False
+            cursor = db.execute("""
+                UPDATE asset_media_gc_claims
+                SET lease_expires_at=datetime('now', ?)
+                WHERE reference_id=? AND claim_token=? AND state='claimed'
+                  AND lease_expires_at > CURRENT_TIMESTAMP
+            """, (f"+{lease_seconds} seconds", reference_id, claim_token))
+            if cursor.rowcount != 1:
+                db.rollback()
+                return False
+            db.commit()
+            return True
+
     def renew_media_gc_claim(
         self, reference_id: str, *, claim_token: str, lease_seconds: int = 300,
     ) -> bool:
