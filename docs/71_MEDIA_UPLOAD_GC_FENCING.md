@@ -1,6 +1,6 @@
 # Media Upload / Garbage-Collection Fencing Protocol
 
-**Status: partial writer-side implementation; destructive GC remains disabled and unimplemented.** The Linux local media store now has a persistent per-digest `flock` lock used by every `put_image` call. The idempotent HTTP upload path validates its exact durable attempt under SQLite `BEGIN IMMEDIATE` while holding that lock immediately before publication, and its subsequent Bible save commits only that exact attempt ID/generation. The lock file is persistent and must never be unlinked or replaced. This is a single-host/local-filesystem profile only. No collector currently acquires this lock, no object-delete API exists, and no destructive GC worker is enabled.nt defines the safety conditions required before CineStage may add destructive media deletion or automatic staging-file reclamation. Existing inventory and SQLite claims remain advisory/non-destructive.
+**Status: partial writer-side implementation; destructive GC remains disabled and unimplemented.** The Linux local media store now has a persistent per-digest `flock` lock used by every `put_image` call. The idempotent HTTP upload path validates its exact durable attempt under SQLite `BEGIN IMMEDIATE` while holding that lock immediately before publication, and its subsequent Bible save commits only that exact attempt ID/generation. The lock file is persistent and must never be unlinked or replaced. This is a single-host/local-filesystem profile only. No automatic collector or destructive GC worker is enabled. The storage adapter now exposes a locked, hash-verifying deletion primitive, but it is not wired to a background worker or API.
 
 ## 1. Problem statement
 
@@ -137,3 +137,17 @@ The following code now exists in the PR #42 branch:
 - The persistent lock namespace still requires deployment ownership/permission controls; same-user hostile replacement is outside this initial local profile.
 
 The implementation must not enable destructive GC until the collector side, exact-object deletion, fsync ordering and independent-process tests are complete.
+
+
+## 10. Implemented collector-side deletion primitives (2026-12-14)
+
+The PR branch now includes the following non-worker building blocks:
+
+- `SQLiteAssetBibleRepository.authorize_media_gc_delete()` requires the exact live claim token, performs a fresh all-tenant reference lookup, rejects any still-live staged upload, verifies the expired-upload grace period, and extends the claim lease. It is intended to be called only while the caller holds the storage digest lock.
+- `LocalAssetMediaStore.delete_image_if_authorized()` acquires that same persistent digest lock used by writers, calls the authorization callback, opens the object descriptor-relative with no-follow/nonblocking flags, verifies regular-file type, maximum size and SHA-256, checks the directory entry still identifies the opened inode, repeats the transactional authorization immediately before unlink, then fsyncs the shard directory.
+- If authorization is revoked during object verification, deletion is aborted and the object is preserved.
+- Regression tests cover global-reference rechecks, claim-token ownership, hash mismatch, and authorization revocation between the two checks.
+
+This is still **not an end-to-end collector**. There is no batch worker, claim completion state, audit/metrics surface, retry/recovery loop, or full process-level writer-versus-collector race suite. The deletion primitive is not called by production request paths or background jobs. Automatic GC remains disabled.
+
+The current local-filesystem threat model assumes the storage root and shard directories are not writable by untrusted same-UID processes. Advisory `flock` coordinates cooperating processes; it does not defend against a hostile process that can replace directory entries while deletion runs. Deployments requiring that threat model need stronger directory ownership/isolation or a platform-specific atomic deletion primitive.
