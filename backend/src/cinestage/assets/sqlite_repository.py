@@ -157,6 +157,16 @@ class SQLiteAssetBibleRepository:
                 CREATE INDEX IF NOT EXISTS idx_asset_media_gc_claim_lease
                 ON asset_media_gc_claims(state, lease_expires_at, reference_id)
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS asset_media_gc_deletions (
+                    reference_id TEXT PRIMARY KEY CHECK(length(reference_id) = 64),
+                    claim_token TEXT NOT NULL,
+                    deleted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    size_bytes INTEGER NOT NULL CHECK(size_bytes >= 0),
+                    device INTEGER NOT NULL,
+                    inode INTEGER NOT NULL
+                )
+            """)
             # Idempotent backfill for databases created before the media
             # reachability index existed. Existing Bible payloads remain the
             # source of truth during this schema migration.
@@ -433,6 +443,9 @@ class SQLiteAssetBibleRepository:
             if claim is not None:
                 db.rollback()
                 raise AssetBibleConflictError("media reference is currently reserved for garbage collection")
+            # A new durable upload intent means this digest may be recreated;
+            # clear any prior deletion tombstone in the same transaction.
+            db.execute("DELETE FROM asset_media_gc_deletions WHERE reference_id=?", (reference_id,))
             row = db.execute("""
                 SELECT request_fingerprint, state, lease_expires_at, attempt_id, fencing_generation
                 FROM asset_media_uploads
@@ -563,6 +576,10 @@ class SQLiteAssetBibleRepository:
                 SELECT uploads.reference_id, MAX(uploads.expired_at) AS latest_expired_at
                 FROM asset_media_uploads AS uploads
                 WHERE uploads.state='staged' AND uploads.expired_at IS NOT NULL
+                  AND NOT EXISTS (
+                    SELECT 1 FROM asset_media_gc_deletions AS done
+                    WHERE done.reference_id=uploads.reference_id
+                  )
                   AND NOT EXISTS (SELECT 1 FROM asset_media_references AS refs WHERE refs.reference_id=uploads.reference_id)
                   AND NOT EXISTS (
                     SELECT 1 FROM asset_media_uploads AS active
@@ -595,6 +612,10 @@ class SQLiteAssetBibleRepository:
             eligible = db.execute("""
                 SELECT 1 FROM asset_media_uploads AS uploads
                 WHERE uploads.reference_id=? AND uploads.state='staged' AND uploads.expired_at IS NOT NULL
+                  AND NOT EXISTS (
+                    SELECT 1 FROM asset_media_gc_deletions AS done
+                    WHERE done.reference_id=uploads.reference_id
+                  )
                   AND NOT EXISTS (SELECT 1 FROM asset_media_references AS refs WHERE refs.reference_id=uploads.reference_id)
                   AND NOT EXISTS (
                     SELECT 1 FROM asset_media_uploads AS active
@@ -721,6 +742,62 @@ class SQLiteAssetBibleRepository:
             """, (reference_id, claim_token))
             db.commit()
             return cursor.rowcount == 1
+
+    def complete_media_gc_deletion(
+        self, reference_id: str, *, claim_token: str,
+        size_bytes: int, device: int, inode: int,
+    ) -> bool:
+        """Persist an audited deletion receipt and close the exact live claim.
+
+        The caller must hold the digest storage lock and must call this only
+        after unlink plus shard-directory fsync succeeded. This method does
+        not inspect or delete filesystem objects.
+        """
+        if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
+            raise ValueError("reference_id must be a lowercase SHA-256 digest")
+        if not isinstance(claim_token, str) or not claim_token.strip() or len(claim_token) > 200:
+            raise ValueError("claim_token must be a non-empty string up to 200 characters")
+        for name, value in (("size_bytes", size_bytes), ("device", device), ("inode", inode)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            claim = db.execute("""
+                SELECT 1 FROM asset_media_gc_claims
+                WHERE reference_id=? AND claim_token=? AND state='claimed'
+                  AND lease_expires_at > CURRENT_TIMESTAMP
+            """, (reference_id, claim_token)).fetchone()
+            referenced = db.execute(
+                "SELECT 1 FROM asset_media_references WHERE reference_id=? LIMIT 1",
+                (reference_id,),
+            ).fetchone()
+            active_upload = db.execute("""
+                SELECT 1 FROM asset_media_uploads
+                WHERE reference_id=? AND state='staged'
+                  AND lease_expires_at > CURRENT_TIMESTAMP LIMIT 1
+            """, (reference_id,)).fetchone()
+            if claim is None or referenced is not None or active_upload is not None:
+                db.rollback()
+                return False
+            db.execute("""
+                INSERT INTO asset_media_gc_deletions
+                    (reference_id, claim_token, size_bytes, device, inode)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(reference_id) DO UPDATE SET
+                    claim_token=excluded.claim_token, deleted_at=CURRENT_TIMESTAMP,
+                    size_bytes=excluded.size_bytes, device=excluded.device, inode=excluded.inode
+            """, (reference_id, claim_token, size_bytes, device, inode))
+            cursor = db.execute("""
+                UPDATE asset_media_gc_claims
+                SET state='released', released_at=CURRENT_TIMESTAMP
+                WHERE reference_id=? AND claim_token=? AND state='claimed'
+                  AND lease_expires_at > CURRENT_TIMESTAMP
+            """, (reference_id, claim_token))
+            if cursor.rowcount != 1:
+                db.rollback()
+                return False
+            db.commit()
+            return True
 
     def is_media_referenced(
         self, reference_id: str, *, tenant_id: str, project_id: str,
