@@ -781,3 +781,67 @@ def test_bible_save_commits_only_the_exact_upload_attempt(tmp_path):
             tenant_id="tenant-a", project_id="project-1", expected_revision=1,
             media_upload_attempt={**attempt, "idempotency_key": "exact-commit"},
         )
+
+
+
+def test_gc_delete_authorization_rechecks_global_references_and_live_attempts(tmp_path):
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    digest = "d" * 64
+    args = dict(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-gc",
+        idempotency_key="gc-candidate", request_fingerprint="e" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    repository.stage_media_upload(**args)
+    import sqlite3
+    with sqlite3.connect(repository.database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second'), expired_at=datetime('now', '-1 second') WHERE idempotency_key=?",
+            ("gc-candidate",),
+        )
+        db.commit()
+    token = "collector-token"
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token=token, grace_seconds=0,
+    )
+    assert repository.authorize_media_gc_delete(
+        digest, claim_token=token, grace_seconds=0,
+    )
+
+    # A new global reference must revoke deletion authority even with a live claim.
+    repository.save(
+        bible_with_reference(revision=1, digest=digest),
+        tenant_id="tenant-b", project_id="project-b", expected_revision=0,
+    )
+    assert not repository.authorize_media_gc_delete(
+        digest, claim_token=token, grace_seconds=0,
+    )
+
+
+def test_gc_delete_authorization_requires_exact_live_claim_and_expired_upload(tmp_path):
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    digest = "e" * 64
+    args = dict(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-gc",
+        idempotency_key="gc-candidate-2", request_fingerprint="f" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    repository.stage_media_upload(**args)
+    import sqlite3
+    with sqlite3.connect(repository.database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second'), expired_at=datetime('now', '-1 second') WHERE idempotency_key=?",
+            ("gc-candidate-2",),
+        )
+        db.commit()
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="gc-owner", grace_seconds=0,
+    )
+    assert not repository.authorize_media_gc_delete(
+        digest, claim_token="not-owner", grace_seconds=0,
+    )
+    assert repository.authorize_media_gc_delete(
+        digest, claim_token="gc-owner", grace_seconds=0,
+    )
