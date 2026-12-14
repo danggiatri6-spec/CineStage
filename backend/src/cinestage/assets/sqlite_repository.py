@@ -628,6 +628,7 @@ class SQLiteAssetBibleRepository:
 
     def authorize_media_gc_delete(
         self, reference_id: str, *, claim_token: str, lease_seconds: int = 300,
+        grace_seconds: int = 86400,
     ) -> bool:
         """Revalidate and extend a live GC claim immediately before storage deletion.
 
@@ -640,6 +641,8 @@ class SQLiteAssetBibleRepository:
             raise ValueError("claim_token must be a non-empty string up to 200 characters")
         if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 30 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer between 30 and 3600")
+        if isinstance(grace_seconds, bool) or not isinstance(grace_seconds, int) or grace_seconds < 0:
+            raise ValueError("grace_seconds must be a non-negative integer")
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             claim = db.execute("""
@@ -660,8 +663,8 @@ class SQLiteAssetBibleRepository:
                 SELECT 1 FROM asset_media_uploads
                 WHERE reference_id=? AND state='staged' AND expired_at IS NOT NULL
                 GROUP BY reference_id
-                HAVING MAX(expired_at) <= datetime('now', '-86400 seconds')
-            """, (reference_id,)).fetchone()
+                HAVING MAX(expired_at) <= datetime('now', ?)
+            """, (reference_id, f"-{grace_seconds} seconds")).fetchone()
             if claim is None or referenced is not None or active_upload is not None or eligible is None:
                 db.rollback()
                 return False
