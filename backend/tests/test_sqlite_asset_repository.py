@@ -811,7 +811,7 @@ def test_gc_delete_authorization_rechecks_global_references_and_live_attempts(tm
 
     # A new global reference must revoke deletion authority even with a live claim.
     repository.save(
-        bible_with_reference(revision=1, digest=digest),
+        bible_with_reference(revision=1, digest=digest, project_id="project-b"),
         tenant_id="tenant-b", project_id="project-b", expected_revision=0,
     )
     assert not repository.authorize_media_gc_delete(
