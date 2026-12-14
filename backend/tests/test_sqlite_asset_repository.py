@@ -852,3 +852,80 @@ def test_gc_delete_authorization_requires_exact_live_claim_and_expired_upload(tm
     assert repository.authorize_media_gc_delete(
         digest, claim_token="gc-owner", grace_seconds=0,
     )
+
+
+def test_gc_deletion_receipt_requires_live_owner_and_suppresses_recollection(tmp_path):
+    import sqlite3
+
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    digest = "a" * 64
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-gc",
+        idempotency_key="gc-receipt", request_fingerprint="b" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with sqlite3.connect(repository.database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second'), "
+            "expired_at=datetime('now', '-1 second') WHERE idempotency_key='gc-receipt'"
+        )
+        db.commit()
+
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="receipt-owner", grace_seconds=0,
+    )
+    assert repository.complete_media_gc_deletion(
+        digest, claim_token="wrong-owner", size_bytes=123, device=1, inode=2,
+    ) is False
+    assert repository.complete_media_gc_deletion(
+        digest, claim_token="receipt-owner", size_bytes=123, device=1, inode=2,
+    ) is True
+    assert repository.release_media_gc_claim(
+        digest, claim_token="receipt-owner",
+    ) is False
+
+    with sqlite3.connect(repository.database) as db:
+        receipt = db.execute(
+            "SELECT claim_token, size_bytes, device, inode FROM asset_media_gc_deletions "
+            "WHERE reference_id=?", (digest,),
+        ).fetchone()
+    assert receipt == ("receipt-owner", 123, 1, 2)
+    assert repository.list_collectible_media_candidates(grace_seconds=0) == []
+
+
+def test_new_upload_intent_clears_old_gc_deletion_receipt_transactionally(tmp_path):
+    import sqlite3
+
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    digest = "c" * 64
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-gc",
+        idempotency_key="gc-receipt-old", request_fingerprint="d" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with sqlite3.connect(repository.database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second'), "
+            "expired_at=datetime('now', '-1 second') WHERE idempotency_key='gc-receipt-old'"
+        )
+        db.commit()
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="receipt-owner", grace_seconds=0,
+    )
+    assert repository.complete_media_gc_deletion(
+        digest, claim_token="receipt-owner", size_bytes=10, device=1, inode=2,
+    )
+
+    repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-gc",
+        idempotency_key="gc-receipt-new", request_fingerprint="e" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with sqlite3.connect(repository.database) as db:
+        receipt = db.execute(
+            "SELECT 1 FROM asset_media_gc_deletions WHERE reference_id=?", (digest,),
+        ).fetchone()
+    assert receipt is None
