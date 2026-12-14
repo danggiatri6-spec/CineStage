@@ -1,6 +1,6 @@
 # Media Upload / Garbage-Collection Fencing Protocol
 
-**Status: partial writer-side implementation; destructive GC remains disabled and unimplemented.** The Linux local media store now has a persistent per-digest `flock` lock used by every `put_image` call. The idempotent HTTP upload path validates its exact durable attempt under SQLite `BEGIN IMMEDIATE` while holding that lock immediately before publication, and its subsequent Bible save commits only that exact attempt ID/generation. The lock file is persistent and must never be unlinked or replaced. This is a single-host/local-filesystem profile only. No automatic collector or destructive GC worker is enabled. The storage adapter now exposes a locked, hash-verifying deletion primitive, but it is not wired to a background worker or API.
+**Status: partial writer-side fencing plus a guarded deletion primitive; automated/destructive GC remains disabled.** The Linux local media store now has a persistent per-digest `flock` lock used by every `put_image` call. The idempotent HTTP upload path validates its exact durable attempt under SQLite `BEGIN IMMEDIATE` while holding that lock immediately before publication, and its subsequent Bible save commits only that exact attempt ID/generation. The lock file is persistent and must never be unlinked or replaced. This is a single-host/local-filesystem profile only. No automatic collector or destructive GC worker is enabled. The storage adapter now exposes a locked, hash-verifying deletion primitive, but it is not wired to a background worker or API.
 
 ## 1. Problem statement
 
@@ -113,7 +113,7 @@ Do not add a destructive worker until all are true:
 - The exact PR head has all required CI workflows green.
 - The deployment explicitly selects a supported coordination profile; SQLite WAL on an arbitrary network filesystem is not accepted as a distributed lock service.
 
-Until then, `inventory_staging_files()`, candidate listing and SQLite GC claims remain non-destructive primitives. No staging-file cleanup worker, media delete API or automatic GC is authorized by this design document.
+Until then, `inventory_staging_files()`, candidate listing and SQLite GC claims remain advisory primitives. The guarded media deletion primitive must only be invoked by a future collector that follows the complete protocol. No staging-file cleanup worker or automatic GC is authorized by this design document.
 
 
 ## 9. Implemented writer-side fencing slice (2026-12-13)
@@ -129,7 +129,7 @@ The following code now exists in the PR #42 branch:
 
 ### Boundaries still open
 
-- The collector does not yet acquire `.lock-{digest}`. Existing DB claims remain advisory and no bytes are deleted.
+- No collector worker orchestrates claim acquisition, `.lock-{digest}`, final authorization and deletion. The guarded deletion primitive is described in section 10; it is not automatically invoked.
 - Independent-process regression tests now prove that separate processes exclude each other on the digest lock and that the kernel releases the lock when its holder process dies. They do not yet cover full writer/collector interleavings, stale publication races, or delete crash idempotence.
 - The callback transaction commits before the filesystem link; safety against a paused writer depends on the writer retaining the digest lock through publication and on the future collector acquiring the same lock before its final DB recheck and deletion.
 - The HTTP route releases the digest lock when `put_image()` returns, before the Bible metadata transaction. The future collector must acquire that same lock and perform its final global-reference/attempt check while holding it. The metadata save and collector claim are serialized by SQLite: whichever commits first determines whether the reference becomes a root or the upload is rejected.
