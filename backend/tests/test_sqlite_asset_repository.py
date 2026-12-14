@@ -794,6 +794,10 @@ def test_gc_delete_authorization_rechecks_global_references_and_live_attempts(tm
         role="front", view=None,
     )
     repository.stage_media_upload(**args)
+    repository.save(
+        bible(project_id="project-b"), tenant_id="tenant-b",
+        project_id="project-b", expected_revision=0,
+    )
     import sqlite3
     with sqlite3.connect(repository.database) as db:
         db.execute(
@@ -809,11 +813,14 @@ def test_gc_delete_authorization_rechecks_global_references_and_live_attempts(tm
         digest, claim_token=token, grace_seconds=0,
     )
 
-    # A new global reference must revoke deletion authority even with a live claim.
-    repository.save(
-        bible_with_reference(revision=1, digest=digest, project_id="project-b"),
-        tenant_id="tenant-b", project_id="project-b", expected_revision=0,
-    )
+    # Simulate a legacy/out-of-band ledger mutation after claim acquisition.
+    # Normal repository writers reject this while a live GC claim exists.
+    with sqlite3.connect(repository.database) as db:
+        db.execute(
+            "INSERT INTO asset_media_references (tenant_id, project_id, bible_id, reference_id) VALUES (?, ?, ?, ?)",
+            ("tenant-b", "project-b", "bible-1", digest),
+        )
+        db.commit()
     assert not repository.authorize_media_gc_delete(
         digest, claim_token=token, grace_seconds=0,
     )
