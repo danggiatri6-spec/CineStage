@@ -151,3 +151,29 @@ The PR branch now includes the following non-worker building blocks:
 This is still **not an end-to-end collector**. There is no batch worker, claim completion state, audit/metrics surface, retry/recovery loop, or full process-level writer-versus-collector race suite. The deletion primitive is not called by production request paths or background jobs. Automatic GC remains disabled.
 
 The current local-filesystem threat model assumes the storage root and shard directories are not writable by untrusted same-UID processes. Advisory `flock` coordinates cooperating processes; it does not defend against a hostile process that can replace directory entries while deletion runs. Deployments requiring that threat model need stronger directory ownership/isolation or a platform-specific atomic deletion primitive.
+
+## 11. Durable deletion receipt primitive (2026-12-14)
+
+The SQLite repository now has an additive asset_media_gc_deletions table and
+complete_media_gc_deletion() primitive:
+
+- A caller holding the digest storage lock may record the exact claim token,
+  deleted object size, device and inode after unlink and shard-directory fsync.
+- The method rechecks the exact live claim, global reference ledger and active
+  staged uploads in BEGIN IMMEDIATE, then records the receipt and closes the
+  claim in the same transaction.
+- Advisory candidate discovery and claim acquisition exclude digests with a
+  deletion receipt. A later durable upload intent clears the old receipt in
+  the same transaction that stages the new upload, allowing legitimate
+  recreation of the same content-addressed digest.
+- Regression tests cover wrong-token rejection, receipt persistence,
+  candidate suppression and receipt invalidation by a new upload intent.
+
+This is a repository primitive, not an end-to-end collector or proof that
+unlink occurred. Its caller contract requires successful exact-object unlink
+and directory fsync while retaining the storage digest lock. No production
+path calls it. A crash after unlink but before receipt commit is still not
+automatically reconciled; the future collector must safely detect an absent
+object under a fresh live claim and complete an idempotent recovery path.
+Automatic/destructive GC remains disabled pending that recovery path and
+independent-process writer/collector race tests.
