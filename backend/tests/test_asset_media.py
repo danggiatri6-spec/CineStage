@@ -505,3 +505,48 @@ def test_media_delete_rejects_object_hash_mismatch(tmp_path):
             stored.reference_id, deletion_check=lambda _digest: True,
         )
     assert (parent / stored.reference_id).exists()
+
+
+def test_delete_reconciles_absent_object_after_unlink_before_receipt_crash(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    path = tmp_path / stored.reference_id[:2] / stored.reference_id[2:4] / stored.reference_id
+    path.unlink()
+    authorization_calls = []
+    receipts = []
+
+    def authorize(digest):
+        authorization_calls.append(digest)
+        return True
+
+    def complete(digest, size_bytes, device, inode):
+        receipts.append((digest, size_bytes, device, inode))
+        return True
+
+    assert store.delete_image_if_authorized(
+        stored.reference_id,
+        deletion_check=authorize,
+        deletion_complete=complete,
+    ) is True
+    assert authorization_calls == [stored.reference_id, stored.reference_id]
+    assert receipts == [(stored.reference_id, 0, 0, 0)]
+
+
+def test_delete_does_not_record_receipt_when_absent_object_reauthorization_fails(tmp_path):
+    store = LocalAssetMediaStore(tmp_path)
+    stored = store.put_image(PNG, mime_type="image/png")
+    path = tmp_path / stored.reference_id[:2] / stored.reference_id[2:4] / stored.reference_id
+    path.unlink()
+    calls = []
+    receipts = []
+
+    def authorize(_digest):
+        calls.append(True)
+        return len(calls) == 1
+
+    assert store.delete_image_if_authorized(
+        stored.reference_id,
+        deletion_check=authorize,
+        deletion_complete=lambda *args: receipts.append(args) or True,
+    ) is False
+    assert receipts == []
