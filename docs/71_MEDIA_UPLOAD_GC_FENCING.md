@@ -235,3 +235,10 @@ tests remain rollout gates. Automatic GC remains disabled.
 - MediaGarbageCollector.collect_one now uses this exact lookup; preview remains bounded and advisory.
 - Added coverage for eligible, ineligible and malformed digest inputs. The collector remains explicit opt-in; no automatic GC is enabled.
 - CI verification for the latest changes is pending.
+## 16. Reverse ordering: GC claim before a new writer
+
+- Added a spawn-based process test where the repository first grants a live GC claim for an expired digest, then a separate writer process attempts to stage a fresh upload intent for that same digest.
+- The writer must receive the repository conflict indicating that the digest is reserved for garbage collection; it must not create a new staged upload while the claim is live.
+- The test then releases the exact claim token and verifies that a fresh upload intent can be staged. This covers claim-first admission fencing; it complements the writer-lock-first/delete-re-authorization test in section 14.
+- This is not a substitute for a full HTTP request integration test or process termination at every filesystem/SQLite boundary. Automatic/background GC remains disabled pending the complete rollout gates.
+- CI verification for this commit is pending.
