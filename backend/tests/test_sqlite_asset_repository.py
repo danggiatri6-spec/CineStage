@@ -1023,7 +1023,6 @@ def _gc_race_writer_process(database, media_root, data, attempt, checked, releas
 
 def _gc_race_collector_process(database, media_root, digest, started, result_queue):
     from cinestage.assets.media import LocalAssetMediaStore
-    from cinestage.sqlite_repository import SQLiteAssetBibleRepository
     from cinestage.assets.sqlite_repository import SQLiteAssetBibleRepository
 
     repository = SQLiteAssetBibleRepository(database)
