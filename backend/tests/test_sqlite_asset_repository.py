@@ -1135,3 +1135,57 @@ def test_exact_media_gc_candidate_lookup_is_independent_of_preview_limit(tmp_pat
     assert repository.is_collectible_media_candidate("0" * 64, grace_seconds=0) is False
     with pytest.raises(ValueError, match="reference_id"):
         repository.is_collectible_media_candidate("../invalid", grace_seconds=0)
+
+
+def _gc_claimed_writer_process(database, digest, result_queue):
+    from cinestage.assets.repository import AssetBibleConflictError
+    from cinestage.assets.sqlite_repository import SQLiteAssetBibleRepository
+
+    repository = SQLiteAssetBibleRepository(database)
+    try:
+        repository.stage_media_upload(
+            tenant_id="tenant-race", project_id="project-race", bible_id="bible-race",
+            idempotency_key="race-upload-after-claim", request_fingerprint="b" * 64,
+            asset_id="asset-race-new", version_id="v2", reference_id=digest,
+            role="front", view=None, lease_seconds=60,
+        )
+        result_queue.put(("staged", True))
+    except AssetBibleConflictError as exc:
+        result_queue.put(("rejected", "reserved for garbage collection" in str(exc)))
+
+
+def test_independent_process_writer_is_fenced_when_gc_claim_exists_first(tmp_path):
+    import hashlib
+    import multiprocessing
+
+    database = tmp_path / "assets-claim-first.sqlite3"
+    repository = SQLiteAssetBibleRepository(database)
+    digest = hashlib.sha256(b"gc-claim-wins-before-writer").hexdigest()
+    _stage_expired_gc_candidate(repository, tmp_path, digest, "claim-first-seed")
+
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="claim-first-token", grace_seconds=0,
+    ) is True
+
+    context = multiprocessing.get_context("spawn")
+    result_queue = context.Queue()
+    writer = context.Process(
+        target=_gc_claimed_writer_process,
+        args=(str(database), digest, result_queue),
+    )
+    writer.start()
+    writer.join(15)
+    assert not writer.is_alive()
+    assert writer.exitcode == 0
+    assert result_queue.get(timeout=3) == ("rejected", True)
+
+    # Once the exact claim is released, a fresh upload intent may proceed.
+    assert repository.release_media_gc_claim(
+        digest, claim_token="claim-first-token",
+    ) is True
+    assert repository.stage_media_upload(
+        tenant_id="tenant-race", project_id="project-race", bible_id="bible-race",
+        idempotency_key="race-upload-after-claim", request_fingerprint="b" * 64,
+        asset_id="asset-race-new", version_id="v2", reference_id=digest,
+        role="front", view=None, lease_seconds=60,
+    ) == "staged"
