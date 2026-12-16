@@ -929,3 +929,65 @@ def test_new_upload_intent_clears_old_gc_deletion_receipt_transactionally(tmp_pa
             "SELECT 1 FROM asset_media_gc_deletions WHERE reference_id=?", (digest,),
         ).fetchone()
     assert receipt is None
+
+
+def _stage_expired_gc_candidate(repository, tmp_path, digest, key):
+    import sqlite3
+
+    repository.stage_media_upload(
+        tenant_id="tenant-gc", project_id="project-gc", bible_id="bible-gc",
+        idempotency_key=key, request_fingerprint=("f" if key.endswith("1") else "e") * 64,
+        asset_id="asset-gc", version_id="v1", reference_id=digest,
+        role="front", view=None,
+    )
+    with sqlite3.connect(repository.database) as db:
+        db.execute(
+            "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second'), "
+            "expired_at=datetime('now', '-1 second') WHERE idempotency_key=?", (key,),
+        )
+        db.commit()
+
+
+def test_explicit_media_gc_collector_dry_run_and_delete(tmp_path):
+    import hashlib
+
+    from cinestage.assets.media import LocalAssetMediaStore
+    from cinestage.assets.media_gc import MediaGarbageCollector
+
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    store = LocalAssetMediaStore(tmp_path / "media")
+    data = b"\x89PNG\r\n\x1a\ncollector-fixture"
+    digest = hashlib.sha256(data).hexdigest()
+    _stage_expired_gc_candidate(repository, tmp_path, digest, "gc-run-1")
+    store.put_image(data, mime_type="image/png")
+    collector = MediaGarbageCollector(repository, store, grace_seconds=0)
+
+    assert collector.collect_one(digest, dry_run=True).status == "would_collect"
+    assert store.exists(digest) is True
+    result = collector.collect_one(digest)
+    assert result.status == "deleted_or_reconciled"
+    assert result.receipt_written is True
+    assert store.exists(digest) is False
+    assert collector.collect_one(digest).status == "not_eligible"
+
+
+def test_explicit_media_gc_collector_reconciles_unlink_before_receipt_crash(tmp_path):
+    import hashlib
+
+    from cinestage.assets.media import LocalAssetMediaStore
+    from cinestage.assets.media_gc import MediaGarbageCollector
+
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets.sqlite3")
+    store = LocalAssetMediaStore(tmp_path / "media")
+    data = b"\x89PNG\r\n\x1a\ncrash-recovery-fixture"
+    digest = hashlib.sha256(data).hexdigest()
+    _stage_expired_gc_candidate(repository, tmp_path, digest, "gc-run-2")
+    store.put_image(data, mime_type="image/png")
+    path = tmp_path / "media" / digest[:2] / digest[2:4] / digest
+    path.unlink()  # Simulate unlink+directory-fsync before the receipt transaction.
+    collector = MediaGarbageCollector(repository, store, grace_seconds=0)
+
+    result = collector.collect_one(digest)
+    assert result.status == "deleted_or_reconciled"
+    assert result.receipt_written is True
+    assert collector.collect_one(digest).status == "not_eligible"
