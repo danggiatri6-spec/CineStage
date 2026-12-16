@@ -311,6 +311,7 @@ class LocalAssetMediaStore:
     def delete_image_if_authorized(
         self, reference_id: str, *,
         deletion_check: Callable[[str], bool],
+        deletion_complete: Callable[[str, int, int, int], bool] | None = None,
     ) -> bool:
         """Delete one verified object while holding its stable digest lock.
 
@@ -323,6 +324,8 @@ class LocalAssetMediaStore:
             raise ValueError("invalid media reference_id")
         if not callable(deletion_check):
             raise TypeError("deletion_check must be callable")
+        if deletion_complete is not None and not callable(deletion_complete):
+            raise TypeError("deletion_complete must be callable")
         with self.digest_lock(reference_id) as parent_fd:
             if not deletion_check(reference_id):
                 return False
@@ -330,7 +333,12 @@ class LocalAssetMediaStore:
             try:
                 fd = os.open(reference_id, flags, dir_fd=parent_fd)
             except FileNotFoundError:
-                return False
+                # Crash recovery: unlink may have succeeded before its durable
+                # SQLite receipt was committed. Reconcile absence only while
+                # holding the digest lock and after fresh authorization.
+                if deletion_complete is None:
+                    return False
+                return bool(deletion_check(reference_id) and deletion_complete(reference_id, 0, 0, 0))
             except OSError as exc:
                 raise IOError("media object cannot be opened safely for deletion") from exc
             try:
@@ -361,6 +369,10 @@ class LocalAssetMediaStore:
                     raise IOError("media deletion target identity changed before unlink")
                 os.unlink(reference_id, dir_fd=parent_fd)
                 os.fsync(parent_fd)
+                if deletion_complete is not None:
+                    return bool(deletion_complete(
+                        reference_id, metadata.st_size, metadata.st_dev, metadata.st_ino,
+                    ))
                 return True
             finally:
                 os.close(fd)
