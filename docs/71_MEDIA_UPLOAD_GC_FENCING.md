@@ -177,3 +177,25 @@ automatically reconciled; the future collector must safely detect an absent
 object under a fresh live claim and complete an idempotent recovery path.
 Automatic/destructive GC remains disabled pending that recovery path and
 independent-process writer/collector race tests.
+## 12. In-lock deletion receipt and absent-object recovery (2026-12-16)
+
+`LocalAssetMediaStore.delete_image_if_authorized()` now accepts an optional
+`deletion_complete` callback. When supplied:
+
+- On a present object, the callback receives the digest, verified size, device
+  and inode only after exact-object unlink and shard-directory fsync.
+- The callback runs before the digest lock is released. A repository receipt
+  can therefore close the claim without opening a gap for a writer.
+- If the object is already absent, the method performs a fresh authorization
+  while holding the same digest lock, then invokes the callback with
+  `(digest, 0, 0, 0)`. This is the recovery path for a crash after unlink/fsync
+  but before the SQLite receipt transaction committed.
+- If reauthorization or receipt persistence fails, the method reports failure;
+  it does not manufacture a completion receipt.
+
+Regression tests cover absent-object reconciliation and revoked authorization.
+This is still a low-level primitive, not a collector orchestration or proof of
+full writer/collector race safety. A caller must pass
+`repository.authorize_media_gc_delete` as `deletion_check` and a callback that
+calls `repository.complete_media_gc_deletion` as `deletion_complete`, while
+using the same repository and digest. No automatic GC worker is enabled.
