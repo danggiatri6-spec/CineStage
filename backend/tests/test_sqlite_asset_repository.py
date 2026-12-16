@@ -1122,3 +1122,16 @@ def test_independent_process_writer_then_gc_reauthorizes_after_writer_lock_relea
         if collector is not None and collector.is_alive():
             collector.terminate()
             collector.join(5)
+
+
+def test_exact_media_gc_candidate_lookup_is_independent_of_preview_limit(tmp_path):
+    import hashlib
+
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets-exact-gc.sqlite3")
+    digest = hashlib.sha256(b"exact-gc-candidate").hexdigest()
+    _stage_expired_gc_candidate(repository, tmp_path, digest, "exact-gc-lookup-1")
+
+    assert repository.is_collectible_media_candidate(digest, grace_seconds=0) is True
+    assert repository.is_collectible_media_candidate("0" * 64, grace_seconds=0) is False
+    with pytest.raises(ValueError, match="reference_id"):
+        repository.is_collectible_media_candidate("../invalid", grace_seconds=0)
