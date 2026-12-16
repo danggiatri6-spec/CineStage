@@ -199,3 +199,23 @@ full writer/collector race safety. A caller must pass
 `repository.authorize_media_gc_delete` as `deletion_check` and a callback that
 calls `repository.complete_media_gc_deletion` as `deletion_complete`, while
 using the same repository and digest. No automatic GC worker is enabled.
+## 13. Explicit single-item collector (2026-12-16)
+
+`cinestage.assets.media_gc.MediaGarbageCollector` now composes the repository
+and local storage primitives without registering a background task:
+
+- `preview()` returns advisory candidates and performs no claim or filesystem mutation.
+- `collect_one(..., dry_run=True)` reports whether a candidate would be collected.
+- An explicit non-dry-run call creates a random claim token, obtains the exact
+  repository claim, and invokes the storage deletion primitive with final
+  authorization and in-lock receipt callbacks.
+- A successful result means the object was deleted or an earlier unlink crash
+  was reconciled and the durable receipt was committed.
+- Failure attempts a token-scoped claim release; exceptions are re-raised.
+
+Integration tests cover dry-run non-mutation, successful one-object deletion,
+candidate suppression after receipt, and recovery when the object is already
+absent. The class is opt-in only: it is not wired to FastAPI startup, a
+scheduler, or a background worker. Batch execution, audit export, metrics,
+operator pause controls and independent-process writer/collector interleaving
+tests remain rollout gates. Automatic GC remains disabled.
