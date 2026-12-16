@@ -991,3 +991,135 @@ def test_explicit_media_gc_collector_reconciles_unlink_before_receipt_crash(tmp_
     assert result.status == "deleted_or_reconciled"
     assert result.receipt_written is True
     assert collector.collect_one(digest).status == "not_eligible"
+
+
+
+def _gc_race_writer_process(database, media_root, data, attempt, checked, release, result_queue):
+    import hashlib
+
+    from cinestage.assets.media import LocalAssetMediaStore
+    from cinestage.assets.sqlite_repository import SQLiteAssetBibleRepository
+
+    repository = SQLiteAssetBibleRepository(database)
+    store = LocalAssetMediaStore(media_root)
+    digest = hashlib.sha256(data).hexdigest()
+
+    def publication_check(value):
+        repository.validate_media_upload_attempt(
+            tenant_id="tenant-race", project_id="project-race", bible_id="bible-race",
+            idempotency_key="race-upload", attempt_id=attempt["attempt_id"],
+            fencing_generation=attempt["fencing_generation"], reference_id=value,
+        )
+        checked.set()
+        if not release.wait(15):
+            raise TimeoutError("writer release was not signalled")
+
+    try:
+        stored = store.put_image(data, mime_type="image/png", publication_check=publication_check)
+        result_queue.put(("published", stored.reference_id == digest))
+    except Exception as exc:
+        result_queue.put(("error", repr(exc)))
+
+
+def _gc_race_collector_process(database, media_root, digest, started, result_queue):
+    from cinestage.assets.media import LocalAssetMediaStore
+    from cinestage.sqlite_repository import SQLiteAssetBibleRepository
+    from cinestage.assets.sqlite_repository import SQLiteAssetBibleRepository
+
+    repository = SQLiteAssetBibleRepository(database)
+    store = LocalAssetMediaStore(media_root)
+    started.set()
+    try:
+        deleted = store.delete_image_if_authorized(
+            digest,
+            deletion_check=lambda value: repository.authorize_media_gc_delete(
+                value, claim_token="race-collector-token", grace_seconds=0,
+            ),
+            deletion_complete=lambda value, size, device, inode:
+                repository.complete_media_gc_deletion(
+                    value, claim_token="race-collector-token",
+                    size_bytes=size, device=device, inode=inode,
+                ),
+        )
+        result_queue.put(("deleted", deleted))
+    except Exception as exc:
+        result_queue.put(("error", repr(exc)))
+
+
+def test_independent_process_writer_then_gc_reauthorizes_after_writer_lock_release(tmp_path):
+    import hashlib
+    import multiprocessing
+    import sqlite3
+
+    from cinestage.assets.media import LocalAssetMediaStore
+
+    database = tmp_path / "assets-race.sqlite3"
+    media_root = tmp_path / "media-race"
+    repository = SQLiteAssetBibleRepository(database)
+    store = LocalAssetMediaStore(media_root)
+    data = b"\\x89PNG\\r\\n\\x1a\\nrace-writer-fixture"
+    digest = hashlib.sha256(data).hexdigest()
+    repository.stage_media_upload(
+        tenant_id="tenant-race", project_id="project-race", bible_id="bible-race",
+        idempotency_key="race-upload", request_fingerprint="a" * 64,
+        asset_id="asset-race", version_id="v1", reference_id=digest,
+        role="front", view=None, lease_seconds=60,
+    )
+    with sqlite3.connect(database) as db:
+        row = db.execute(
+            "SELECT attempt_id, fencing_generation FROM asset_media_uploads WHERE idempotency_key='race-upload'"
+        ).fetchone()
+    attempt = {"attempt_id": row[0], "fencing_generation": row[1]}
+
+    context = multiprocessing.get_context("spawn")
+    checked, release, collector_started = context.Event(), context.Event(), context.Event()
+    writer_result, collector_result = context.Queue(), context.Queue()
+    writer = context.Process(
+        target=_gc_race_writer_process,
+        args=(str(database), str(media_root), data, attempt, checked, release, writer_result),
+    )
+    collector = None
+    writer.start()
+    try:
+        assert checked.wait(10), "writer did not validate and pause under the digest lock"
+        # Expire the already-validated attempt while the writer is paused in
+        # its critical section. GC may claim it, but cannot pass the same lock.
+        with sqlite3.connect(database) as db:
+            db.execute(
+                "UPDATE asset_media_uploads SET lease_expires_at=datetime('now', '-1 second'), "
+                "expired_at=datetime('now', '-1 second') WHERE idempotency_key='race-upload'"
+            )
+            db.commit()
+        assert repository.claim_collectible_media_candidate(
+            digest, claim_token="race-collector-token", grace_seconds=0,
+        ) is True
+        collector = context.Process(
+            target=_gc_race_collector_process,
+            args=(str(database), str(media_root), digest, collector_started, collector_result),
+        )
+        collector.start()
+        assert collector_started.wait(10)
+        release.set()
+        writer.join(15)
+        collector.join(15)
+        assert not writer.is_alive()
+        assert not collector.is_alive()
+        assert writer.exitcode == 0
+        assert collector.exitcode == 0
+        assert writer_result.get(timeout=3) == ("published", True)
+        assert collector_result.get(timeout=3) == ("deleted", True)
+        assert store.exists(digest) is False
+        assert repository.is_media_referenced_anywhere(digest) is False
+        with sqlite3.connect(database) as db:
+            receipt = db.execute(
+                "SELECT size_bytes FROM asset_media_gc_deletions WHERE reference_id=?", (digest,)
+            ).fetchone()
+        assert receipt == (len(data),)
+    finally:
+        release.set()
+        if writer.is_alive():
+            writer.terminate()
+            writer.join(5)
+        if collector is not None and collector.is_alive():
+            collector.terminate()
+            collector.join(5)
