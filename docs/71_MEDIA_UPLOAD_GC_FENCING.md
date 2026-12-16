@@ -219,3 +219,11 @@ absent. The class is opt-in only: it is not wired to FastAPI startup, a
 scheduler, or a background worker. Batch execution, audit export, metrics,
 operator pause controls and independent-process writer/collector interleaving
 tests remain rollout gates. Automatic GC remains disabled.
+## 14. Independent-process writer/collector interleaving test
+
+- Added a spawn-based integration test using separate OS processes, a shared SQLite repository file, and the real LocalAssetMediaStore digest lock.
+- The writer validates its upload attempt inside the digest lock, then pauses before publishing. The test expires that attempt and lets a separate collector claim the digest while the writer still owns the lock.
+- After the writer resumes and publishes, the collector must acquire the same digest lock, re-authorize against SQLite, remove the now-unreferenced object, and persist the deletion receipt.
+- Assertions cover both process exits, writer publication, collector deletion, absence of a global Asset Bible reference, and the persisted receipt size.
+- This exercises one important ordering: writer validation first, then lease expiry/GC claim, then writer publication, then collector re-authorization/deletion. It does not yet prove every process-crash point, concurrent reference-creation path, or the reverse ordering where a claim exists before a writer enters publication. Automatic/background GC remains disabled.
+- Verification is pending for the commit containing this test.
