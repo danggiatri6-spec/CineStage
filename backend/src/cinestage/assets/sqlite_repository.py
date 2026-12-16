@@ -564,6 +564,38 @@ class SQLiteAssetBibleRepository:
             db.commit()
             return cursor.rowcount
 
+    def is_collectible_media_candidate(self, reference_id: str, *, grace_seconds: int = 86400) -> bool:
+        """Check one digest exactly without truncating a bounded candidate listing."""
+        if re.fullmatch(r"[0-9a-f]{64}", reference_id or "") is None:
+            raise ValueError("reference_id must be a lowercase SHA-256 digest")
+        if isinstance(grace_seconds, bool) or not isinstance(grace_seconds, int) or grace_seconds < 0:
+            raise ValueError("grace_seconds must be a non-negative integer")
+        self.expire_stale_media_uploads()
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT 1
+                FROM asset_media_uploads AS uploads
+                WHERE uploads.reference_id=? AND uploads.state='staged'
+                  AND uploads.expired_at IS NOT NULL
+                  AND NOT EXISTS (
+                    SELECT 1 FROM asset_media_gc_deletions AS done
+                    WHERE done.reference_id=uploads.reference_id
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM asset_media_references AS refs
+                    WHERE refs.reference_id=uploads.reference_id
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM asset_media_uploads AS active
+                    WHERE active.reference_id=uploads.reference_id
+                      AND active.state='staged'
+                      AND active.lease_expires_at > CURRENT_TIMESTAMP
+                  )
+                GROUP BY uploads.reference_id
+                HAVING MAX(uploads.expired_at) <= datetime('now', ?)
+            """, (reference_id, f"-{grace_seconds} seconds")).fetchone()
+        return row is not None
+
     def list_collectible_media_candidates(self, *, grace_seconds: int = 86400, limit: int = 100) -> list[dict[str, str]]:
         """Return advisory candidates only; this method never deletes media bytes."""
         if isinstance(grace_seconds, bool) or not isinstance(grace_seconds, int) or grace_seconds < 0:
