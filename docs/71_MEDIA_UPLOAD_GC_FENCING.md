@@ -227,3 +227,11 @@ tests remain rollout gates. Automatic GC remains disabled.
 - Assertions cover both process exits, writer publication, collector deletion, absence of a global Asset Bible reference, and the persisted receipt size.
 - This exercises one important ordering: writer validation first, then lease expiry/GC claim, then writer publication, then collector re-authorization/deletion. It does not yet prove every process-crash point, concurrent reference-creation path, or the reverse ordering where a claim exists before a writer enters publication. Automatic/background GC remains disabled.
 - Verification is pending for the commit containing this test.
+
+## 15. Exact single-digest eligibility lookup
+
+- The explicit collector previously checked eligibility by scanning a preview capped at 1,000 candidates. A valid digest beyond that page could incorrectly be reported as not eligible.
+- Added SQLiteAssetBibleRepository.is_collectible_media_candidate(reference_id), which evaluates the same global-reference, active-upload, deletion-receipt and grace-period conditions for one digest directly.
+- MediaGarbageCollector.collect_one now uses this exact lookup; preview remains bounded and advisory.
+- Added coverage for eligible, ineligible and malformed digest inputs. The collector remains explicit opt-in; no automatic GC is enabled.
+- CI verification for the latest changes is pending.
