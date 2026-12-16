@@ -14,6 +14,10 @@ from .media import LocalAssetMediaStore
 
 
 class MediaGCRepository(Protocol):
+    def is_collectible_media_candidate(
+        self, reference_id: str, *, grace_seconds: int = 86400,
+    ) -> bool: ...
+
     def list_collectible_media_candidates(
         self, *, grace_seconds: int = 86400, limit: int = 100,
     ) -> list[dict[str, str]]: ...
@@ -71,8 +75,9 @@ class MediaGarbageCollector:
 
     def collect_one(self, reference_id: str, *, dry_run: bool = False) -> MediaGCResult:
         """Claim and collect one digest, reconciling a prior unlink crash safely."""
-        candidates = self.preview(limit=1000)
-        if not any(item.get("reference_id") == reference_id for item in candidates):
+        if not self.repository.is_collectible_media_candidate(
+            reference_id, grace_seconds=self.grace_seconds,
+        ):
             return MediaGCResult(reference_id, "not_eligible")
         if dry_run:
             return MediaGCResult(reference_id, "would_collect")
