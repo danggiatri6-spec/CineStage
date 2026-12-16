@@ -1056,7 +1056,7 @@ def test_independent_process_writer_then_gc_reauthorizes_after_writer_lock_relea
     media_root = tmp_path / "media-race"
     repository = SQLiteAssetBibleRepository(database)
     store = LocalAssetMediaStore(media_root)
-    data = b"\\x89PNG\\r\\n\\x1a\\nrace-writer-fixture"
+    data = b"\x89PNG\r\n\x1a\nrace-writer-fixture"
     digest = hashlib.sha256(data).hexdigest()
     repository.stage_media_upload(
         tenant_id="tenant-race", project_id="project-race", bible_id="bible-race",
