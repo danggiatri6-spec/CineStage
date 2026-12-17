@@ -310,6 +310,23 @@ class SQLiteAssetBibleRepository:
                     db.rollback()
                     raise AssetBibleConflictError("saved media reference does not match the exact upload attempt semantics")
 
+            # A durable deletion receipt means the content-addressed object
+            # has already been removed. A metadata-only save must not resurrect
+            # a reference to those missing bytes: a fresh upload intent clears
+            # the receipt before publication and reference commit.
+            if reference_ids:
+                placeholders = ",".join("?" for _ in reference_ids)
+                deleted = db.execute(
+                    f"SELECT reference_id FROM asset_media_gc_deletions "
+                    f"WHERE reference_id IN ({placeholders}) LIMIT 1",
+                    tuple(sorted(reference_ids)),
+                ).fetchone()
+                if deleted is not None:
+                    db.rollback()
+                    raise AssetBibleConflictError(
+                        "media reference has a completed garbage-collection receipt; a fresh upload is required"
+                    )
+
             # A live GC claim fences every metadata writer sharing this
             # SQLite repository. The claim and this check serialize under
             # BEGIN IMMEDIATE; a writer must retry after the claim is released.
