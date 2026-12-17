@@ -1004,6 +1004,22 @@ def test_asset_bible_save_rejects_reference_after_media_gc_receipt(tmp_path):
     assert current.revision == 1
     assert not repository.is_media_referenced_anywhere(digest)
 
+    # A genuinely fresh upload intent clears the receipt, republishes bytes,
+    # and permits the matching reference to be committed again.
+    assert repository.stage_media_upload(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+        idempotency_key="fresh-after-gc", request_fingerprint="c" * 64,
+        asset_id="asset-1", version_id="v1", reference_id=digest,
+        role="front", view=None, lease_seconds=60,
+    ) == "staged"
+    store.put_image(data, mime_type="image/png")
+    restored = repository.save(
+        bible_with_reference(revision=2, digest=digest),
+        tenant_id="tenant-a", project_id="project-1", expected_revision=1,
+    )
+    assert restored.revision == 2
+    assert repository.is_media_referenced_anywhere(digest)
+
 
 def test_explicit_media_gc_collector_reconciles_unlink_before_receipt_crash(tmp_path):
     import hashlib
