@@ -242,3 +242,17 @@ tests remain rollout gates. Automatic GC remains disabled.
 - The test then releases the exact claim token and verifies that a fresh upload intent can be staged. This covers claim-first admission fencing; it complements the writer-lock-first/delete-re-authorization test in section 14.
 - This is not a substitute for a full HTTP request integration test or process termination at every filesystem/SQLite boundary. Automatic/background GC remains disabled pending the complete rollout gates.
 - CI verification for this commit is pending.
+
+## 17. Completed-deletion receipt also fences metadata-only reference creation
+
+A completed deletion receipt means the content-addressed object has been unlinked and its shard directory has been fsynced. It is not sufficient to fence only new uploads: trusted metadata save paths can also add a reference to a digest. If such a save were allowed after the receipt, the Asset Bible could point at bytes that no longer exist.
+
+The SQLite \`save()\` transaction therefore rejects any new Bible revision whose reference set intersects a completed deletion receipt. This check is in the same \`BEGIN IMMEDIATE\` transaction as the reference-index update. A fresh \`stage_media_upload()\` intent clears the old receipt as part of its transactional admission; the normal upload path must then publish and commit the exact fenced attempt before the reference becomes reachable again.
+
+This gives the two possible serial orders:
+- metadata save wins first: the collector's final reachability check / receipt transaction sees the reference and refuses completion;
+- deletion receipt wins first: a later metadata-only save sees the receipt and fails with a conflict until a fresh upload intent is staged.
+
+Regression coverage deletes an unreferenced object through the explicit collector, then verifies that a metadata-only Asset Bible save cannot reintroduce its digest and that the failed save leaves the Bible revision and global reference index unchanged.
+
+This remains a SQLite/local-store invariant. It does not enable automatic GC, and it does not replace deployment-level process isolation or cloud object-store conditional operations.
