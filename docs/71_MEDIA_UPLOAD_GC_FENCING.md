@@ -256,3 +256,12 @@ This gives the two possible serial orders:
 Regression coverage deletes an unreferenced object through the explicit collector, then verifies that a metadata-only Asset Bible save cannot reintroduce its digest and that the failed save leaves the Bible revision and global reference index unchanged.
 
 This remains a SQLite/local-store invariant. It does not enable automatic GC, and it does not replace deployment-level process isolation or cloud object-store conditional operations.
+
+
+## 18. Expired collector claim takeover and stale-token fencing
+
+A collector lease can expire while its process is paused or has failed. A later collector may replace the claim token for the same digest. Every destructive authorization, completion receipt, and release operation is scoped to the exact token and requires the claim to remain live. Therefore an older collector cannot authorize deletion, write a receipt, or release the replacement collector's claim after takeover.
+
+A repository regression test forces the first claim lease into the past, obtains a replacement claim, and verifies that the old token fails all three operations while the new token can authorize and complete the receipt. This validates SQLite token fencing; the filesystem lock remains the separate serialization mechanism for cooperating local-store processes.
+
+The test does not simulate arbitrary process suspension during kernel filesystem calls, host power loss, or a distributed object store. Those require deployment-specific failure testing before any automatic collector is enabled.
