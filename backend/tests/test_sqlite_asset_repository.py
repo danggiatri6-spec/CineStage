@@ -982,7 +982,7 @@ def test_asset_bible_save_rejects_reference_after_media_gc_receipt(tmp_path):
         bible(), tenant_id="tenant-a", project_id="project-1", expected_revision=0,
     )
     store = LocalAssetMediaStore(tmp_path / "media-gc-receipt-save")
-    data = b"\\x89PNG\\r\\n\\x1a\\ngc-receipt-save-guard"
+    data = b"\x89PNG\r\n\x1a\ngc-receipt-save-guard"
     digest = hashlib.sha256(data).hexdigest()
     _stage_expired_gc_candidate(repository, tmp_path, digest, "gc-run-receipt-save")
     store.put_image(data, mime_type="image/png")
