@@ -971,6 +971,40 @@ def test_explicit_media_gc_collector_dry_run_and_delete(tmp_path):
     assert collector.collect_one(digest).status == "not_eligible"
 
 
+def test_asset_bible_save_rejects_reference_after_media_gc_receipt(tmp_path):
+    import hashlib
+
+    from cinestage.assets.media import LocalAssetMediaStore
+    from cinestage.assets.media_gc import MediaGarbageCollector
+
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets-gc-receipt-save.sqlite3")
+    repository.save(
+        bible(), tenant_id="tenant-a", project_id="project-1", expected_revision=0,
+    )
+    store = LocalAssetMediaStore(tmp_path / "media-gc-receipt-save")
+    data = b"\\x89PNG\\r\\n\\x1a\\ngc-receipt-save-guard"
+    digest = hashlib.sha256(data).hexdigest()
+    _stage_expired_gc_candidate(repository, tmp_path, digest, "gc-run-receipt-save")
+    store.put_image(data, mime_type="image/png")
+
+    result = MediaGarbageCollector(repository, store, grace_seconds=0).collect_one(digest)
+    assert result.status == "deleted_or_reconciled"
+    assert result.receipt_written is True
+    assert store.exists(digest) is False
+
+    with pytest.raises(AssetBibleConflictError, match="completed garbage-collection receipt"):
+        repository.save(
+            bible_with_reference(revision=2, digest=digest),
+            tenant_id="tenant-a", project_id="project-1", expected_revision=1,
+        )
+
+    current = repository.get(
+        tenant_id="tenant-a", project_id="project-1", bible_id="bible-1",
+    )
+    assert current.revision == 1
+    assert not repository.is_media_referenced_anywhere(digest)
+
+
 def test_explicit_media_gc_collector_reconciles_unlink_before_receipt_crash(tmp_path):
     import hashlib
 
