@@ -948,6 +948,47 @@ def _stage_expired_gc_candidate(repository, tmp_path, digest, key):
         db.commit()
 
 
+def test_expired_gc_claim_token_cannot_authorize_or_complete_after_reclaim(tmp_path):
+    import hashlib
+    import sqlite3
+
+    repository = SQLiteAssetBibleRepository(tmp_path / "assets-gc-claim-reclaim.sqlite3")
+    data = b"claim-reclaim-fixture"
+    digest = hashlib.sha256(data).hexdigest()
+    _stage_expired_gc_candidate(repository, tmp_path, digest, "gc-claim-reclaim")
+
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="old-collector-token", grace_seconds=0, lease_seconds=30,
+    ) is True
+    with sqlite3.connect(repository.database) as db:
+        db.execute(
+            "UPDATE asset_media_gc_claims SET lease_expires_at=datetime('now', '-1 second') "
+            "WHERE reference_id=? AND claim_token=?",
+            (digest, "old-collector-token"),
+        )
+        db.commit()
+
+    assert repository.claim_collectible_media_candidate(
+        digest, claim_token="new-collector-token", grace_seconds=0, lease_seconds=30,
+    ) is True
+    assert repository.authorize_media_gc_delete(
+        digest, claim_token="old-collector-token", grace_seconds=0,
+    ) is False
+    assert repository.complete_media_gc_deletion(
+        digest, claim_token="old-collector-token", size_bytes=0, device=0, inode=0,
+    ) is False
+    assert repository.release_media_gc_claim(
+        digest, claim_token="old-collector-token",
+    ) is False
+
+    assert repository.authorize_media_gc_delete(
+        digest, claim_token="new-collector-token", grace_seconds=0,
+    ) is True
+    assert repository.complete_media_gc_deletion(
+        digest, claim_token="new-collector-token", size_bytes=0, device=0, inode=0,
+    ) is True
+
+
 def test_explicit_media_gc_collector_dry_run_and_delete(tmp_path):
     import hashlib
 
