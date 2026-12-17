@@ -98,6 +98,40 @@ function App() {
   const [uploadView, setUploadView] = useState("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadingReference, setUploadingReference] = useState(false);
+  const [firstFrameReviewId, setFirstFrameReviewId] = useState("");
+  const [firstFrameSelectedRefs, setFirstFrameSelectedRefs] = useState<string[]>([]);
+  const [firstFrameInstruction, setFirstFrameInstruction] = useState("保留角色身份、服装、道具与场景空间关系；融合参考图中一致的视觉元素，生成适合本镜头起始状态的电影构图。");
+  const [firstFrameLockedFacts, setFirstFrameLockedFacts] = useState("角色面部与发型保持一致\n服装颜色与款式保持一致\n场景布局与主要道具保持一致");
+  const [firstFrameForbidden, setFirstFrameForbidden] = useState("不得增加或删除主要角色\n不得改变角色身份、服装或关键道具");
+
+  const [firstFrameReview, setFirstFrameReview] = useState<{
+    review_id: string; project_id: string; episode_id: string; shot_id: string;
+    status: string; composition_instruction: string; locked_facts: string[];
+    forbidden_changes: string[]; source_reference_ids: string[];
+    source_reference_hashes: string[];
+    artifact: { uri: string; content_sha256: string; mime_type: string; width: number; height: number; renderer_id: string; workflow_version: string };
+  } | null>(null);
+  const [firstFrameBusy, setFirstFrameBusy] = useState(false);
+  const [firstFramePlan, setFirstFramePlan] = useState("");
+  const [firstFrameRevisionId, setFirstFrameRevisionId] = useState("");
+  const [firstFrameRevisions, setFirstFrameRevisions] = useState<Array<{ revision_id: string; status: string; shot_id: string; created_at: string; content_sha256: string }>>([]);
+  const [firstFrameRevisionsLoading, setFirstFrameRevisionsLoading] = useState(false);
+  const [firstFrameVideoModels, setFirstFrameVideoModels] = useState<Array<{ provider_id: string; model_id: string; supported_modes: string[] }>>([]);
+  const [firstFrameVideoModel, setFirstFrameVideoModel] = useState("");
+  const [firstFrameAuthorization, setFirstFrameAuthorization] = useState<Record<string, unknown> | null>(null);
+  const [firstFrameJob, setFirstFrameJob] = useState<Record<string, unknown> | null>(null);
+  const [firstFrameJobKey, setFirstFrameJobKey] = useState("");
+  const [firstFrameVideoUrl, setFirstFrameVideoUrl] = useState("");
+  const [keyframeAssetVersion, setKeyframeAssetVersion] = useState("");
+  const [keyframeTimestamp, setKeyframeTimestamp] = useState("1");
+  const [keyframeRole, setKeyframeRole] = useState("identity");
+  const [keyframeView, setKeyframeView] = useState("");
+  const [keyframeBusy, setKeyframeBusy] = useState(false);
+  const [keyframeImportResult, setKeyframeImportResult] = useState<Record<string, unknown> | null>(null);
+
+  useEffect(() => () => {
+    if (firstFrameVideoUrl) URL.revokeObjectURL(firstFrameVideoUrl);
+  }, [firstFrameVideoUrl]);
 
   useEffect(() => () => {
     for (const source of audioSourcesRef.current) {
@@ -127,6 +161,234 @@ function App() {
     }
     return response;
   };
+
+  const createFirstFrameReview = async () => {
+    if (!assetBible || !episodeId.trim() || !selectedShot) {
+      setError("請先載入 Asset Bible 與 Episode，並在時間線選擇一個鏡頭。"); return;
+    }
+    const candidates = assetBible.assets.flatMap((asset) => {
+      const version = asset.versions?.find((item) => item.version_id === asset.active_version_id);
+      if (!version?.approved) return [];
+      return (version.reference_images ?? [])
+        .filter((reference) => reference.approved && firstFrameSelectedRefs.includes(reference.reference_id))
+        .map((reference) => ({ asset, version, reference }));
+    });
+    if (candidates.length < 2) { setError("至少選擇兩張已批准的角色／場景／道具參考圖。"); return; }
+    setFirstFrameBusy(true); setError(""); setFirstFrameAuthorization(null); setFirstFrameJob(null); setFirstFrameJobKey("");
+    try {
+      const response = await request("/api/v1/first-frames/reviews", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bible_id: assetBible.bible_id,
+          project_id: assetBible.project_id,
+          episode_id: episodeId.trim(),
+          shot_id: selectedShot,
+          // Send opaque IDs only. The API resolves ownership, active version,
+          // approval, role, URI and digest from the tenant's trusted asset repository.
+          references: candidates.map(({ reference }) => ({
+            reference_id: reference.reference_id,
+          })),
+          composition_instruction: firstFrameInstruction.trim(),
+          locked_facts: firstFrameLockedFacts.split("\n").map((value) => value.trim()).filter(Boolean),
+          forbidden_changes: firstFrameForbidden.split("\n").map((value) => value.trim()).filter(Boolean),
+        }),
+      });
+      const review = await response.json();
+      setFirstFrameReviewId(review.review_id);
+      setFirstFrameReview(review);
+      setFirstFrameAuthorization(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "首幀合成請求失敗");
+    } finally { setFirstFrameBusy(false); }
+  };
+
+  const loadFirstFrameReview = async () => {
+    const id = firstFrameReviewId.trim();
+    if (!id) { setError("請輸入 First-frame Review ID。"); return; }
+    setFirstFrameBusy(true); setError(""); setFirstFrameAuthorization(null); setFirstFrameJob(null); setFirstFrameJobKey("");
+    try {
+      const response = await request(`/api/v1/first-frames/reviews/${encodeURIComponent(id)}`);
+      setFirstFrameReview(await response.json());
+    } catch (err) {
+      setFirstFrameReview(null);
+      setError(err instanceof Error ? err.message : "首幀審核載入失敗");
+    } finally { setFirstFrameBusy(false); }
+  };
+
+  const approveFirstFrameReview = async () => {
+    if (!firstFrameReview) return;
+    setFirstFrameBusy(true); setError("");
+    try {
+      const response = await request(`/api/v1/first-frames/reviews/${encodeURIComponent(firstFrameReview.review_id)}/approve`, { method: "POST" });
+      await response.json(); // server confirms the approval; the UI reads current state below.
+      const refreshed = await request(`/api/v1/first-frames/reviews/${encodeURIComponent(firstFrameReview.review_id)}`);
+      setFirstFrameReview(await refreshed.json());
+      // Approval is a separate review state, not a video execution receipt.
+      // Never expose the approval token as if it were a job authorization.
+      setFirstFrameAuthorization(null);
+      setFirstFrameJob(null);
+      setFirstFrameJobKey("");
+    } catch (err) { setError(err instanceof Error ? err.message : "首幀批准失敗"); }
+    finally { setFirstFrameBusy(false); }
+  };
+
+  const loadFirstFrameRevisions = async () => {
+    if (!firstFrameReview) return;
+    setFirstFrameRevisionsLoading(true); setError("");
+    try {
+      const query = new URLSearchParams({ shot_id: firstFrameReview.shot_id });
+      const response = await request(`/api/v1/director/revisions?${query.toString()}`);
+      const payload = await response.json() as { revisions?: Array<{ revision_id: string; status: string; shot_id: string; created_at: string; content_sha256: string }> };
+      const revisions = payload.revisions ?? [];
+      setFirstFrameRevisions(revisions);
+      if (firstFrameRevisionId && !revisions.some((item) => item.revision_id === firstFrameRevisionId)) {
+        setFirstFrameRevisionId("");
+      }
+    } catch (err) { setError(err instanceof Error ? err.message : "讀取已批准 Director revisions 失敗"); }
+    finally { setFirstFrameRevisionsLoading(false); }
+  };
+
+  const loadFirstFrameVideoModels = async () => {
+    setFirstFrameRevisionsLoading(true); setError("");
+    try {
+      const response = await request("/api/v1/director/provider-capabilities");
+      const payload = await response.json() as { capabilities?: Array<{ provider_id: string; model_id: string; supported_modes: string[] }> };
+      const models = (payload.capabilities ?? []).filter((item) =>
+        item.provider_id === "ltx" && item.model_id.startsWith("ltx-2-5-") && item.supported_modes.includes("video"));
+      setFirstFrameVideoModels(models);
+      if (firstFrameVideoModel && !models.some((item) => `${item.provider_id}/${item.model_id}` === firstFrameVideoModel)) {
+        setFirstFrameVideoModel("");
+      }
+    } catch (err) { setError(err instanceof Error ? err.message : "讀取 LTX 模型目錄失敗"); }
+    finally { setFirstFrameRevisionsLoading(false); }
+  };
+
+  const compileFirstFrameExecutionPlan = async () => {
+    if (!firstFrameReview || !firstFrameRevisionId || !assetBible || !firstFrameVideoModel) {
+      setError("請選擇已批准的 Director Revision、Asset Bible 與 LTX 模型。"); return;
+    }
+    const [provider_id, model_id] = firstFrameVideoModel.split("/", 2);
+    setFirstFrameBusy(true); setError(""); setFirstFrameAuthorization(null); setFirstFrameJob(null);
+    try {
+      const response = await request(`/api/v1/director/revisions/${encodeURIComponent(firstFrameRevisionId)}/execution-plan`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bible_id: assetBible.bible_id, provider_id, model_id, mode: "video",
+          aspect_ratio: "16:9", resolution: "1080p",
+        }),
+      });
+      const plan = await response.json();
+      setFirstFramePlan(JSON.stringify(plan, null, 2));
+    } catch (err) { setError(err instanceof Error ? err.message : "Director execution plan 自動編譯失敗"); }
+    finally { setFirstFrameBusy(false); }
+  };
+
+  const authorizeFirstFrameVideo = async () => {
+    if (!firstFrameReview || !firstFramePlan.trim() || !firstFrameRevisionId.trim()) {
+      setError("請提供已審核的 Director execution plan JSON 和 revision ID。"); return;
+    }
+    let executionPlan: unknown;
+    try { executionPlan = JSON.parse(firstFramePlan); }
+    catch { setError("Execution plan 必須是有效 JSON。"); return; }
+    setFirstFrameBusy(true); setError("");
+    try {
+      const response = await request(
+        `/api/v1/first-frames/reviews/${encodeURIComponent(firstFrameReview.review_id)}/video-authorization`,
+        { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ execution_plan: executionPlan, revision_id: firstFrameRevisionId.trim() }) },
+      );
+      setFirstFrameAuthorization(await response.json());
+      setFirstFrameJob(null);
+      setFirstFrameJobKey("");
+    } catch (err) { setError(err instanceof Error ? err.message : "影片授權建立失敗"); }
+    finally { setFirstFrameBusy(false); }
+  };
+
+  const submitFirstFrameVideoJob = async () => {
+    const authorization = firstFrameAuthorization;
+    const executionPlan = authorization?.execution_plan;
+    const receipt = authorization?.receipt;
+    if (!authorization || !executionPlan || typeof receipt !== "string" || !receipt || !firstFrameRevisionId.trim()) {
+      setError("請先取得有效的伺服器影片授權收據。"); return;
+    }
+    const idempotencyKey = firstFrameJobKey || crypto.randomUUID();
+    setFirstFrameJobKey(idempotencyKey);
+    setFirstFrameBusy(true); setError("");
+    try {
+      const response = await request("/api/v1/execution/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          execution_plan: executionPlan,
+          revision_id: firstFrameRevisionId.trim(),
+          receipt,
+          route: "video",
+          idempotency_key: idempotencyKey,
+        }),
+      });
+      const result = await response.json() as { job?: Record<string, unknown> };
+      if (!result.job) throw new Error("伺服器未返回 execution job");
+      setFirstFrameJob(result.job);
+      if (result.job.status === "succeeded" && typeof result.job.job_id === "string") await loadFirstFrameVideoPreview(result.job.job_id);
+    } catch (err) { setError(err instanceof Error ? err.message : "提交影片生成任務失敗"); }
+    finally { setFirstFrameBusy(false); }
+  };
+
+  const loadFirstFrameVideoPreview = async (jobId: string) => {
+    const response = await request(`/api/v1/execution/jobs/${encodeURIComponent(jobId)}/video`);
+    const blob = await response.blob();
+    if (!blob.size || (blob.type && blob.type !== "video/mp4")) throw new Error("伺服器返回的影片預覽格式無效。");
+    const nextUrl = URL.createObjectURL(blob);
+    setFirstFrameVideoUrl((previous) => { if (previous) URL.revokeObjectURL(previous); return nextUrl; });
+  };
+
+  const refreshFirstFrameVideoJob = async () => {
+    const jobId = firstFrameJob?.job_id;
+    if (typeof jobId !== "string" || !jobId) return;
+    setFirstFrameBusy(true); setError("");
+    try {
+      const response = await request(`/api/v1/execution/jobs/${encodeURIComponent(jobId)}`);
+      const updated = await response.json() as Record<string, unknown>;
+      setFirstFrameJob(updated);
+      if (updated.status === "succeeded" && typeof updated.job_id === "string") await loadFirstFrameVideoPreview(updated.job_id);
+    } catch (err) { setError(err instanceof Error ? err.message : "讀取影片生成狀態失敗"); }
+    finally { setFirstFrameBusy(false); }
+  };
+
+  const importGeneratedVideoKeyframe = async () => {
+    const jobId = firstFrameJob?.job_id;
+    if (typeof jobId !== "string" || !jobId || !assetBible || !keyframeAssetVersion) {
+      setError("請選擇已完成的影片任務、Asset Bible 素材版本。"); return;
+    }
+    const [assetId, versionId] = keyframeAssetVersion.split("/", 2);
+    if (!assetId || !versionId) { setError("素材版本選擇無效。"); return; }
+    const timestamp = Number(keyframeTimestamp);
+    if (!Number.isFinite(timestamp) || timestamp < 0) { setError("關鍵影格時間必須是大於或等於 0 的秒數。"); return; }
+    setKeyframeBusy(true); setError(""); setKeyframeImportResult(null);
+    try {
+      const response = await request(
+        `/api/v1/assets/bibles/${encodeURIComponent(assetBible.bible_id)}/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}/references/from-job/${encodeURIComponent(jobId)}`,
+        { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ expected_revision: assetBible.revision, timestamp_seconds: timestamp, role: keyframeRole, view: keyframeView.trim() || null }) },
+      );
+      const result = await response.json() as Record<string, unknown>;
+      setKeyframeImportResult(result);
+      await loadAssetBible();
+      setKeyframeAssetVersion("");
+    } catch (err) { setError(err instanceof Error ? err.message : "關鍵影格匯入失敗"); }
+    finally { setKeyframeBusy(false); }
+  };
+
+  useEffect(() => {
+    const jobId = firstFrameJob?.job_id;
+    const status = String(firstFrameJob?.status ?? "");
+    if (typeof jobId !== "string" || !jobId || !["queued", "submitted", "running", "retrying"].includes(status)) return;
+    const timer = window.setInterval(() => {
+      if (!firstFrameBusy) void refreshFirstFrameVideoJob();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [firstFrameJob?.job_id, firstFrameJob?.status, firstFrameBusy]);
 
   const loadGenerationSnapshot = async () => {
     if (!assetBible) return;
@@ -1012,6 +1274,129 @@ function App() {
               </div>
               {!assetBible.assets.length && <div className="empty-shots">這個 Asset Bible 尚未建立資產。</div>}
             </> : <div className="empty-shots">載入 Asset Bible 後，檢視角色、場景、道具、版本及參考圖審核狀態。此面板目前為唯讀，不會修改資產。</div>}
+          </section>
+
+          <section className="panel-card first-frame-review-panel">
+            <div className="panel-title"><div><span className="step">AI FRAME</span><strong>首幀合成審核與影片交接</strong></div><span className="subtle">HUMAN APPROVAL GATE</span></div>
+            {assetBible && <div className="first-frame-create">
+              <div className="first-frame-create-heading"><strong>從已批准的 Asset Bible 參考圖建立首幀</strong><small>目前鏡頭：{selectedShot || "請先在時間線選擇鏡頭"} · 僅列出已批准版本及參考圖</small></div>
+              <div className="first-frame-reference-picker">
+                {assetBible.assets.flatMap((asset) => {
+                  const version = asset.versions?.find((item) => item.version_id === asset.active_version_id);
+                  if (!version?.approved) return [];
+                  return (version.reference_images ?? []).filter((reference) => reference.approved).map((reference) => (
+                    <label className="first-frame-reference-option" key={reference.reference_id}>
+                      <input type="checkbox" checked={firstFrameSelectedRefs.includes(reference.reference_id)}
+                        onChange={(event) => setFirstFrameSelectedRefs((current) => event.target.checked
+                          ? [...current, reference.reference_id] : current.filter((id) => id !== reference.reference_id))} />
+                      {referencePreviews[reference.reference_id] && <img src={referencePreviews[reference.reference_id]} alt="" />}
+                      <span><strong>{asset.canonical_name}</strong><small>{asset.kind} · {reference.role} · v{version.version_number}</small></span>
+                    </label>
+                  ));
+                })}
+              </div>
+              <label className="first-frame-instruction">構圖要求<textarea value={firstFrameInstruction} onChange={(event) => setFirstFrameInstruction(event.target.value)} /></label>
+              <div className="first-frame-constraints">
+                <label>必須鎖定（每行一項）<textarea value={firstFrameLockedFacts} onChange={(event) => setFirstFrameLockedFacts(event.target.value)} /></label>
+                <label>禁止改變（每行一項）<textarea value={firstFrameForbidden} onChange={(event) => setFirstFrameForbidden(event.target.value)} /></label>
+              </div>
+              <button className="primary-button" onClick={() => void createFirstFrameReview()} disabled={firstFrameBusy || firstFrameSelectedRefs.length < 2 || !selectedShot}>
+                {firstFrameBusy ? "提交合成任務…" : "建立首幀合成審核"}
+              </button>
+            </div>}
+            <div className="first-frame-load">
+              <label>Review ID<input value={firstFrameReviewId} onChange={(e) => setFirstFrameReviewId(e.target.value)} placeholder="貼上已建立的 review_id" /></label>
+              <button className="small-button" onClick={() => void loadFirstFrameReview()} disabled={firstFrameBusy}>{firstFrameBusy ? "處理中…" : "載入首幀審核"}</button>
+            </div>
+            {firstFrameReview ? <>
+              <div className="first-frame-meta">
+                <span>PROJECT <strong>{firstFrameReview.project_id}</strong></span>
+                <span>EPISODE <strong>{firstFrameReview.episode_id}</strong></span>
+                <span>SHOT <strong>{firstFrameReview.shot_id}</strong></span>
+                <span>STATUS <strong className={firstFrameReview.status === "approved" ? "approved-text" : "pending-text"}>{firstFrameReview.status.toUpperCase()}</strong></span>
+              </div>
+              <div className="first-frame-preview">
+                <img src={firstFrameReview.artifact.uri} alt="Composed first-frame preview" />
+                <div><strong>{firstFrameReview.artifact.width} × {firstFrameReview.artifact.height}</strong><small>{firstFrameReview.artifact.mime_type} · {firstFrameReview.artifact.renderer_id} · workflow {firstFrameReview.artifact.workflow_version}</small><code>{firstFrameReview.artifact.content_sha256}</code></div>
+              </div>
+              <div className="first-frame-facts">
+                <div><strong>構圖指令</strong><p>{firstFrameReview.composition_instruction}</p></div>
+                <div><strong>必須鎖定</strong><p>{firstFrameReview.locked_facts?.join("；") || "—"}</p></div>
+                <div><strong>禁止變更</strong><p>{firstFrameReview.forbidden_changes?.join("；") || "—"}</p></div>
+              </div>
+              <div className="first-frame-sources"><strong>來源參考圖（版本與雜湊已由後端固定）</strong><small>{firstFrameReview.source_reference_ids.map((id, index) => `${id} · ${firstFrameReview.source_reference_hashes[index]}`).join("\n")}</small></div>
+              {firstFrameReview.status === "pending_review" && <button className="primary-button" onClick={() => void approveFirstFrameReview()} disabled={firstFrameBusy}>批准此首幀</button>}
+              {firstFrameReview.status === "approved" && <>
+                <div className="first-frame-plan">
+                  <div className="first-frame-load">
+                    <label>已批准的本鏡頭 Director Revision
+                      <select value={firstFrameRevisionId} onChange={(e) => setFirstFrameRevisionId(e.target.value)}>
+                        <option value="">選擇 revision…</option>
+                        {firstFrameRevisions.map((revision) => <option key={revision.revision_id} value={revision.revision_id}>
+                          {revision.status.toUpperCase()} · {new Date(revision.created_at).toLocaleString()} · {revision.revision_id.slice(0, 8)}
+                        </option>)}
+                      </select>
+                    </label>
+                    <button className="small-button" onClick={() => void loadFirstFrameRevisions()} disabled={firstFrameBusy || firstFrameRevisionsLoading}>
+                      {firstFrameRevisionsLoading ? "載入中…" : "載入此鏡頭已批准版本"}
+                    </button>
+                  </div>
+                  {firstFrameRevisionId && <small>已選擇：{firstFrameRevisionId}</small>}
+                  {!firstFrameRevisions.length && <small>尚未載入版本，或此專案／鏡頭目前沒有可用的已批准版本。</small>}
+                  <div className="first-frame-load">
+                    <label>LTX Video Model
+                      <select value={firstFrameVideoModel} onChange={(e) => setFirstFrameVideoModel(e.target.value)}>
+                        <option value="">選擇已註冊的 LTX 模型…</option>
+                        {firstFrameVideoModels.map((item) => <option key={item.model_id} value={`${item.provider_id}/${item.model_id}`}>{item.provider_id} · {item.model_id}</option>)}
+                      </select>
+                    </label>
+                    <button className="small-button" onClick={() => void loadFirstFrameVideoModels()} disabled={firstFrameRevisionsLoading}>
+                      {firstFrameRevisionsLoading ? "載入中…" : "載入可用模型"}
+                    </button>
+                  </div>
+                  <button className="primary-button" onClick={() => void compileFirstFrameExecutionPlan()} disabled={firstFrameBusy || !firstFrameRevisionId || !firstFrameVideoModel || !assetBible}>
+                    {firstFrameBusy ? "編譯中…" : "從 Director Revision 自動編譯 Execution Plan"}
+                  </button>
+                  <label>Execution Plan JSON（可檢查，必要時手動調整）<textarea value={firstFramePlan} onChange={(e) => setFirstFramePlan(e.target.value)} placeholder="由已批准的 Director Revision + Asset Bible + Provider 能力自動生成" /></label>
+                  <button className="primary-button" onClick={() => void authorizeFirstFrameVideo()} disabled={firstFrameBusy}>驗證並簽發 LTX 影片授權</button>
+                </div>
+              </>}
+              {firstFrameAuthorization && <div className="first-frame-execution">
+                <div><strong>伺服器授權已簽發</strong><small>收據只由服務端產生；提交時原樣回傳綁定的 execution plan 與 receipt。</small></div>
+                <button className="primary-button" onClick={() => void submitFirstFrameVideoJob()} disabled={firstFrameBusy || !!firstFrameJob}>
+                  {firstFrameBusy ? "處理中…" : firstFrameJob ? "任務已提交" : "提交 LTX 影片生成任務"}
+                </button>
+                {firstFrameJob && <>
+                  <div className="first-frame-meta">
+                    <span>JOB <strong>{String(firstFrameJob.job_id ?? "—")}</strong></span>
+                    <span>STATUS <strong>{String(firstFrameJob.status ?? "—")}</strong></span>
+                    <span>PROVIDER <strong>{String(firstFrameJob.provider_id ?? "—")}</strong></span>
+                    <span>MODEL <strong>{String(firstFrameJob.model_id ?? "—")}</strong></span>
+                    <span>ATTEMPTS <strong>{String(firstFrameJob.attempt_count ?? 0)}</strong></span>
+                  </div>
+                  {typeof firstFrameJob.error === "string" && firstFrameJob.error && <p className="first-frame-job-error">{firstFrameJob.error}</p>}
+                  {firstFrameJob.output && <pre className="first-frame-result">{JSON.stringify(firstFrameJob.output, null, 2)}</pre>}
+                  {firstFrameJob.status === "succeeded" && firstFrameVideoUrl && <video className="first-frame-video-preview" controls preload="metadata" src={firstFrameVideoUrl}>瀏覽器不支援影片預覽。</video>}
+                  {firstFrameJob.status === "succeeded" && firstFrameJob.output && <div className="first-frame-keyframe-import">
+                    <strong>從生成影片擷取關鍵影格</strong>
+                    <small>匯入後會成為未批准的 Asset Bible 參考圖，需再次人工審核才能用於生成。</small>
+                    <label>目標素材／版本<select value={keyframeAssetVersion} onChange={(e) => setKeyframeAssetVersion(e.target.value)}>
+                      <option value="">選擇可編輯的素材版本…</option>
+                      {(assetBible?.assets ?? []).flatMap((asset) => (asset.versions ?? []).filter((version) => !version.locked).map((version) => ({ asset, version }))).map(({ asset, version }) => <option key={`${asset.asset_id}/${version.version_id}`} value={`${asset.asset_id}/${version.version_id}`}>{asset.canonical_name} · {asset.kind} · v{version.version_number}</option>)}
+                    </select></label>
+                    <div className="first-frame-load">
+                      <label>擷取時間（秒）<input type="number" min="0" step="0.1" value={keyframeTimestamp} onChange={(e) => setKeyframeTimestamp(e.target.value)} /></label>
+                      <label>參考圖用途<select value={keyframeRole} onChange={(e) => setKeyframeRole(e.target.value)}><option value="identity">身份</option><option value="front">正面</option><option value="profile">側面</option><option value="expression">表情</option><option value="wardrobe">服裝</option><option value="environment">場景</option><option value="prop">道具</option><option value="style">風格</option><option value="detail">細節</option></select></label>
+                      <label>視角標籤<input value={keyframeView} onChange={(e) => setKeyframeView(e.target.value)} placeholder="例如：近景、側面、夜景" /></label>
+                    </div>
+                    <button className="primary-button" onClick={() => void importGeneratedVideoKeyframe()} disabled={keyframeBusy || !keyframeAssetVersion || !assetBible}>{keyframeBusy ? "擷取並匯入中…" : "擷取並加入 Asset Bible（待審核）"}</button>
+                    {keyframeImportResult && <pre className="first-frame-result">{JSON.stringify(keyframeImportResult, null, 2)}</pre>}
+                  </div>}
+                  <button className="small-button" onClick={() => void refreshFirstFrameVideoJob()} disabled={firstFrameBusy}>刷新任務狀態</button>
+                </>}
+              </div>}
+              {firstFrameAuthorization && <pre className="first-frame-result">{JSON.stringify(firstFrameAuthorization, null, 2)}</pre>}
+            </> : <div className="empty-shots">首幀合成由後端工作流建立；在此貼入 review ID，可查看實際合成圖、來源證據並執行人工批准。批准後可綁定可信 Director revision 簽發影片執行授權。</div>}
           </section>
 
           <div className="production-grid">

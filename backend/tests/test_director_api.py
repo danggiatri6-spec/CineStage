@@ -263,26 +263,28 @@ def test_first_frame_review_api_persists_and_requires_separate_approval_scope(tm
     auth = Authenticator()
     app.state.execution_authenticator = auth
     configure_first_frame_composer(app, MultiReferenceFirstFrameComposer(Renderer()))
-    configure_first_frame_reference_authorizer(
-        app, lambda principal, reference: reference.model_copy(update={
-            "content_sha256": "f" * 64,
-            "uri": "https://trusted-assets.example/canonical.png",
-            "approved": True,
-        })
-    )
+    from cinestage.execution.first_frame_composer import FrameReference
+    def resolve_reference(principal, bible_id, selection):
+        # Simulate a tenant-scoped asset repository lookup. No client media fields exist.
+        return FrameReference(
+            reference_id=selection.reference_id,
+            asset_id=f"trusted-{selection.reference_id}",
+            asset_version_id="server-active-v7",
+            role="character" if selection.reference_id == "character" else "scene",
+            content_sha256=("f" if selection.reference_id == "character" else "e") * 64,
+            uri=f"https://trusted-assets.example/{selection.reference_id}.png",
+            approved=True,
+        )
+    configure_first_frame_reference_authorizer(app, resolve_reference)
     store = FirstFrameApprovalStore(tmp_path / "first-frame.sqlite3")
     configure_first_frame_approval_store(app, store)
     client = TestClient(app)
 
     request = {
-        "project_id": "project-a", "episode_id": "episode-a", "shot_id": "shot-a",
+        "bible_id": "bible-a", "project_id": "project-a", "episode_id": "episode-a", "shot_id": "shot-a",
         "references": [
-            {"reference_id": "character", "asset_id": "char", "asset_version_id": "char-v1",
-             "role": "character", "content_sha256": "a" * 64,
-             "uri": "https://media.example/char.png", "approved": True},
-            {"reference_id": "scene", "asset_id": "scene", "asset_version_id": "scene-v1",
-             "role": "scene", "content_sha256": "b" * 64,
-             "uri": "https://media.example/scene.png", "approved": True},
+            {"reference_id": "character"},
+            {"reference_id": "scene"},
         ],
         "composition_instruction": "Keep the character identity and scene layout consistent.",
     }
@@ -291,7 +293,8 @@ def test_first_frame_review_api_persists_and_requires_separate_approval_scope(tm
     review = created.json()
     review_id = review["review_id"]
     assert review["status"] == "pending_review"
-    assert review["source_reference_hashes"] == ["f" * 64, "f" * 64]
+    assert review["source_reference_hashes"] == ["f" * 64, "e" * 64]
+    assert review["source_reference_ids"] == ["character", "scene"]
     assert client.get(f"/api/v1/first-frames/reviews/{review_id}").status_code == 200
 
     denied = client.post(f"/api/v1/first-frames/reviews/{review_id}/approve")
@@ -305,7 +308,10 @@ def test_first_frame_review_api_persists_and_requires_separate_approval_scope(tm
     assert descriptor["project_id"] == "project-a"
     assert descriptor["approval_token"]
     assert store.verify_descriptor(descriptor)
-    assert client.get(f"/api/v1/first-frames/reviews/{review_id}").status_code == 404
+    current = client.get(f"/api/v1/first-frames/reviews/{review_id}")
+    assert current.status_code == 200, current.text
+    assert current.json()["status"] == "approved"
+    assert current.json()["artifact"]["content_sha256"] == "c" * 64
     assert client.post(f"/api/v1/first-frames/reviews/{review_id}/approve").status_code == 404
 
 
@@ -332,18 +338,36 @@ def test_first_frame_review_api_enforces_project_and_tenant_isolation(tmp_path):
     configure_first_frame_composer(app, Composer())
     client = TestClient(app)
     payload = {
-        "project_id": "project-b", "episode_id": "e", "shot_id": "s",
+        "bible_id": "bible-a", "project_id": "project-b", "episode_id": "e", "shot_id": "s",
         "references": [
-            {"reference_id": "r1", "asset_id": "a1", "asset_version_id": "v1",
-             "role": "character", "content_sha256": "a" * 64,
-             "uri": "https://media.example/a.png", "approved": True},
-            {"reference_id": "r2", "asset_id": "a2", "asset_version_id": "v2",
-             "role": "scene", "content_sha256": "b" * 64,
-             "uri": "https://media.example/b.png", "approved": True},
+            {"reference_id": "r1"},
+            {"reference_id": "r2"},
         ],
         "composition_instruction": "x",
     }
     assert client.post("/api/v1/first-frames/reviews", json=payload).status_code == 404
+
+
+def test_first_frame_review_create_rejects_client_supplied_media_metadata(tmp_path):
+    from cinestage.director.api import create_app
+    from cinestage.execution.principal import ExecutionPrincipal
+
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(user_id="u", tenant_id="t", project_id="p",
+                scopes=frozenset({"first_frame:compose"}))
+
+    app = create_app()
+    app.state.execution_authenticator = Authenticator()
+    response = TestClient(app).post("/api/v1/first-frames/reviews", json={
+        "bible_id": "bible-a", "project_id": "p", "episode_id": "e", "shot_id": "s",
+        "references": [
+            {"reference_id": "r1", "uri": "https://attacker.example/a.png"},
+            {"reference_id": "r2"},
+        ],
+        "composition_instruction": "preserve the scene",
+    })
+    assert response.status_code == 422
 
 
 def test_approved_first_frame_video_authorization_binds_server_record_to_director_shot(tmp_path):
@@ -380,7 +404,8 @@ def test_approved_first_frame_video_authorization_binds_server_record_to_directo
     app.state.execution_service = Service()
     class Revision:
         status = "approved"
-        content = {"shot_id": "shot-a"}
+        tenant_id = "tenant-a"
+        content = {"project_id": "project-a", "shot_id": "shot-a"}
     class RevisionStore:
         def get_revision(self, revision_id):
             return Revision()
@@ -437,7 +462,8 @@ def test_approved_first_frame_video_authorization_rejects_revision_shot_mismatch
             return {"shot_id": "shot-1"}
     class Revision:
         status = "approved"
-        content = {"shot_id": "shot-other"}
+        tenant_id = "t"
+        content = {"project_id": "p", "shot_id": "shot-other"}
     class RevisionStore:
         def get_revision(self, revision_id):
             return Revision()
@@ -450,3 +476,212 @@ def test_approved_first_frame_video_authorization_rejects_revision_shot_mismatch
         "execution_plan": {"plan": {"shot_id": "shot-1"}, "routes": []}, "revision_id": "rev"
     })
     assert response.status_code == 409
+
+    Revision.content = {"project_id": "different-project", "shot_id": "shot-1"}
+    cross_project = TestClient(app).post("/api/v1/first-frames/reviews/r/video-authorization", json={
+        "execution_plan": {"plan": {"shot_id": "shot-1"}, "routes": []}, "revision_id": "rev"
+    })
+    assert cross_project.status_code == 404
+
+
+def test_configure_asset_services_installs_tenant_scoped_first_frame_reference_resolver(tmp_path):
+    from cinestage.director.api import (
+        create_app, configure_asset_services, configure_first_frame_composer,
+        configure_first_frame_approval_store,
+    )
+    from cinestage.assets.bible import (
+        AssetBible, AssetRecord, AssetVersion, AssetReferenceImage, AssetKind, ReferenceRole,
+    )
+    from cinestage.assets.media import LocalAssetMediaStore
+    from cinestage.assets.repository import LocalJsonAssetBibleRepository
+    from cinestage.execution.first_frame_approval_store import FirstFrameApprovalStore
+    from cinestage.execution.first_frame_composer import MultiReferenceFirstFrameComposer, CompositeArtifact
+    from cinestage.execution.principal import ExecutionPrincipal
+
+    repository = LocalJsonAssetBibleRepository(tmp_path / "bibles")
+    media_store = LocalAssetMediaStore(tmp_path / "media")
+    assets = []
+    for asset_id, version_id, image_bytes in (
+        ("character", "character-v1", b"\x89PNG\r\n\x1a\ncharacter"),
+        ("scene", "scene-v1", b"\x89PNG\r\n\x1a\nscene"),
+    ):
+        stored = media_store.put_image(image_bytes, mime_type="image/png")
+        reference = AssetReferenceImage(
+            reference_id=stored.reference_id, asset_version_id=version_id,
+            role=ReferenceRole.IDENTITY if asset_id == "character" else ReferenceRole.ENVIRONMENT,
+            content_sha256=stored.content_sha256, approved=True,
+        )
+        version = AssetVersion(
+            version_id=version_id, version_number=1, approved=True,
+            reference_images=(reference,),
+        )
+        assets.append(AssetRecord(
+            asset_id=asset_id, entity_id=asset_id, kind=AssetKind.CHARACTER if asset_id == "character" else AssetKind.ENVIRONMENT,
+            canonical_name=asset_id, versions=(version,), active_version_id=version_id,
+        ))
+    bible = AssetBible(project_id="project-a", bible_id="bible-a", revision=1, assets=tuple(assets))
+    repository.save(bible, tenant_id="tenant-a", project_id="project-a", expected_revision=0)
+
+    app = create_app()
+    configure_asset_services(
+        app, repository=repository, media_store=media_store,
+        provider_media_public_base_url="https://media.example",
+        provider_media_signing_secret=b"s" * 32,
+    )
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(
+                user_id="u", tenant_id="tenant-a", project_id="project-a",
+                scopes=frozenset({"first_frame:compose"}),
+            )
+    app.state.execution_authenticator = Authenticator()
+    class Renderer:
+        renderer_id = "trusted-renderer"
+        renderer_version = "1"
+        workflow_version = "1"
+        def render(self, request):
+            assert all(ref.uri.startswith("https://media.example/api/v1/assets/provider-media/") for ref in request.references)
+            assert all(ref.approved for ref in request.references)
+            return CompositeArtifact(
+                uri="https://media.example/composite.png", content_sha256="c" * 64,
+                mime_type="image/png", width=request.width, height=request.height,
+                renderer_id=self.renderer_id, renderer_version=self.renderer_version,
+                workflow_version=self.workflow_version,
+                source_reference_ids=tuple(ref.reference_id for ref in request.references),
+                source_reference_hashes=tuple(ref.content_sha256 for ref in request.references),
+            )
+    configure_first_frame_composer(app, MultiReferenceFirstFrameComposer(Renderer()))
+    configure_first_frame_approval_store(app, FirstFrameApprovalStore(tmp_path / "reviews.sqlite3"))
+    response = TestClient(app).post("/api/v1/first-frames/reviews", json={
+        "bible_id": "bible-a", "project_id": "project-a", "episode_id": "e", "shot_id": "s",
+        "references": [{"reference_id": item.reference_id}
+                       for asset in assets for item in asset.versions[0].reference_images],
+        "composition_instruction": "preserve approved source identity and layout",
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["source_reference_hashes"] == [
+        asset.versions[0].reference_images[0].content_sha256 for asset in assets
+    ]
+
+
+def test_director_revision_listing_is_tenant_project_and_shot_scoped(tmp_path):
+    import copy, json
+    from pathlib import Path
+    from uuid import uuid4
+    from cinestage.director.api import create_app
+    from cinestage.director.revisions import RevisionStore
+    from cinestage.execution.principal import ExecutionPrincipal
+
+    fixture = json.loads((Path(__file__).parent / "fixtures/director_intent_two_person_handoff.v1.json").read_text())
+    store = RevisionStore(tmp_path / "revisions.sqlite3")
+    for tenant, project, shot in (
+        ("tenant-a", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+        ("tenant-b", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+        ("tenant-a", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+        ("tenant-a", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
+    ):
+        intent = copy.deepcopy(fixture)
+        intent.update(revision_id=str(uuid4()), project_id=project, shot_id=shot, status="draft")
+        record = store.create_revision(intent, created_by="director", tenant_id=tenant)
+        store.approve_revision(record.revision_id, approved_by="reviewer")
+
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(user_id="u", tenant_id="tenant-a", project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                scopes=frozenset({"first_frame:use"}))
+    app = create_app()
+    app.state.execution_authenticator = Authenticator()
+    app.state.revision_store = store
+    response = TestClient(app).get("/api/v1/director/revisions?shot_id=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    assert response.status_code == 200, response.text
+    revisions = response.json()["revisions"]
+    assert len(revisions) == 1
+    assert revisions[0]["shot_id"] == "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    assert revisions[0]["project_id"] == "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    assert revisions[0]["status"] == "approved"
+
+
+def test_director_revision_approval_endpoint_is_tenant_project_scoped(tmp_path):
+    import json
+    from pathlib import Path
+    from uuid import uuid4
+    from cinestage.director.api import create_app, configure_revision_store
+    from cinestage.director.revisions import RevisionStore
+    from cinestage.execution.principal import ExecutionPrincipal
+
+    intent = json.loads((Path(__file__).parent / "fixtures/director_intent_two_person_handoff.v1.json").read_text())
+    intent.update(revision_id=str(uuid4()), project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", status="draft")
+    store = RevisionStore(tmp_path / "revisions.sqlite3")
+    record = store.create_revision(intent, created_by="director", tenant_id="tenant-a")
+
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(user_id="reviewer", tenant_id="tenant-b", project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                scopes=frozenset({"director:approve"}))
+    app = create_app()
+    app.state.execution_authenticator = Authenticator()
+    configure_revision_store(app, store)
+    denied = TestClient(app).post(f"/api/v1/director/revisions/{record.revision_id}/approve")
+    assert denied.status_code == 404
+    assert store.get_revision(record.revision_id).status == "draft"
+
+
+def test_execution_plan_compiles_from_tenant_scoped_approved_revision_and_asset_bible(tmp_path):
+    import copy, json
+    from pathlib import Path
+    from cinestage.director.api import create_app, configure_revision_store, configure_generation_provider
+    from cinestage.director.revisions import RevisionStore
+    from cinestage.assets.bible import AssetBible, AssetRecord, AssetVersion, AssetKind
+    from cinestage.director.compiler_models import ProviderCapabilities
+    from cinestage.execution.providers import MockGenerationProvider
+    from cinestage.execution.principal import ExecutionPrincipal
+
+    fixture = json.loads((Path(__file__).parent / "fixtures/director_intent_two_person_handoff.v1.json").read_text())
+    store = RevisionStore(tmp_path / "revisions.sqlite3")
+    record = store.create_revision(copy.deepcopy(fixture), created_by="director", tenant_id="tenant-a")
+    store.approve_revision(
+        record.revision_id, approved_by="reviewer",
+        tenant_id="tenant-a", project_id=fixture["project_id"],
+    )
+
+    bible = AssetBible(
+        project_id=fixture["project_id"], bible_id="bible-a", revision=1,
+        assets=(
+            AssetRecord(asset_id="char-w", entity_id="woman", kind=AssetKind.CHARACTER,
+                canonical_name="Woman", versions=(AssetVersion(version_id="char-woman-v3", version_number=3, approved=True, locked=True),),
+                active_version_id="char-woman-v3"),
+            AssetRecord(asset_id="char-m", entity_id="man", kind=AssetKind.CHARACTER,
+                canonical_name="Man", versions=(AssetVersion(version_id="char-man-v2", version_number=2, approved=True, locked=True),),
+                active_version_id="char-man-v2"),
+            AssetRecord(asset_id="prop-cup", entity_id="cup-v1", kind=AssetKind.PROP,
+                canonical_name="Ceramic cup", versions=(AssetVersion(version_id="cup-v1", version_number=1, approved=True, locked=True),),
+                active_version_id="cup-v1"),
+        ),
+    )
+    class Repository:
+        def get(self, *, tenant_id, project_id, bible_id):
+            assert (tenant_id, project_id, bible_id) == ("tenant-a", fixture["project_id"], "bible-a")
+            return bible
+    class Authenticator:
+        def authenticate(self, request):
+            return ExecutionPrincipal(user_id="u", tenant_id="tenant-a", project_id=fixture["project_id"],
+                scopes=frozenset({"director:compile"}))
+
+    app = create_app()
+    app.state.execution_authenticator = Authenticator()
+    app.state.asset_bible_repository = Repository()
+    configure_revision_store(app, store)
+    configure_generation_provider(
+        app, MockGenerationProvider("ltx", "ltx-2-5-fast"),
+        ProviderCapabilities(provider_id="ltx", model_id="ltx-2-5-fast",
+            capability_version="test-v1", supported_modes=("video",)),
+    )
+    response = TestClient(app).post(
+        f"/api/v1/director/revisions/{record.revision_id}/execution-plan",
+        json={"bible_id": "bible-a", "provider_id": "ltx", "model_id": "ltx-2-5-fast", "mode": "video"},
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["plan"]["intent_revision_id"] == record.revision_id
+    assert result["plan"]["shot_id"] == fixture["shot_id"]
+    assert result["routes"][0]["prompt_package"]["model_id"] == "ltx-2-5-fast"

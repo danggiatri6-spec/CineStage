@@ -104,12 +104,21 @@ def _render(plan: DirectorPlan, snapshot: AssetSnapshot, route: str, positive_no
     negative.extend(negative_notes)
     return "\n".join(lines), "\n".join(negative)
 
-def compile_director_plan(intent: Any, asset_snapshot: AssetSnapshot, capabilities: ProviderCapabilities, request: CompilationRequest) -> DirectorExecutionPlan:
-    """Compile frozen inputs. This function never contacts providers or creates jobs."""
+def compile_director_plan(
+    intent: Any, asset_snapshot: AssetSnapshot, capabilities: ProviderCapabilities,
+    request: CompilationRequest, *, revision_status: str | None = None,
+) -> DirectorExecutionPlan:
+    """Compile frozen inputs. This function never contacts providers or creates jobs.
+
+    revision_status may carry the authoritative approval state from the durable
+    RevisionStore; it does not mutate the immutable authored intent payload or
+    its content hash.
+    """
     raw = _plain(intent)
     if not isinstance(raw, dict) or not raw:
         raise DirectorPlanCompilationError("DirectorIntent is empty")
-    if raw.get("status") not in ("approved", "locked"):
+    effective_status = revision_status or raw.get("status")
+    if effective_status not in ("approved", "locked"):
         raise DirectorPlanCompilationError("Only approved or locked DirectorIntent revisions can be compiled for production")
     duration = request.duration_seconds if request.duration_seconds is not None else raw.get("timebase", {}).get("duration")
     fps = request.fps if request.fps is not None else raw.get("timebase", {}).get("fps")

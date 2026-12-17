@@ -422,9 +422,35 @@ class ExecutionService:
                 job.job_id, worker_id, provider_job_id=provider_job_id,
                 delay_seconds=poll_delay_seconds)
         if status.state == "succeeded":
+            output = dict(status.output or {})
+            # Persist immutable generation lineage beside the content-addressed
+            # media descriptor. This is review metadata, never an approval signal.
+            snapshot = job.input_snapshot or {}
+            package = snapshot.get("prompt_package") or {}
+            approved_frame = package.get("approved_first_frame") or {}
+            output["provenance"] = {
+                "schema_version": 1,
+                "job_id": job.job_id,
+                "attempt_number": job.attempt_count,
+                "provider_id": job.provider_id,
+                "model_id": job.model_id,
+                "provider_job_id": provider_job_id,
+                "route": job.route,
+                "execution_input_sha256": job.input_sha256,
+                "prompt_package_sha256": self._canonical_hash(package),
+                "director_revision_id": snapshot.get("director_revision_id"),
+                "director_revision_sha256": snapshot.get("director_revision_sha256"),
+                "asset_snapshot_id": package.get("asset_snapshot_id"),
+                "asset_snapshot_version": package.get("asset_snapshot_version"),
+                "asset_snapshot_sha256": package.get("asset_snapshot_sha256"),
+                "visual_style_bible_version": package.get("visual_style_bible_version"),
+                "first_frame_review_id": approved_frame.get("review_id"),
+                "first_frame_sha256": approved_frame.get("content_sha256"),
+                "review_status": "pending_review",
+            }
             return self.store.finish_attempt(
                 job.job_id, worker_id, success=True, provider_job_id=provider_job_id,
-                output=status.output, actual_cost=status.actual_cost)
+                output=output, actual_cost=status.actual_cost)
         return self.store.finish_attempt(
             job.job_id, worker_id, success=False, provider_job_id=provider_job_id,
             error=status.error or "provider failed", actual_cost=status.actual_cost)

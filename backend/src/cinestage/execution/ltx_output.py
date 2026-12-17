@@ -195,6 +195,17 @@ class LtxOutputPersister:
             b"".join(chunks), provider_id=str(descriptor["provider_id"]),
             provider_job_id=str(descriptor["provider_job_id"]), content_type=content_type,
         )
+        # Preserve provider-reported technical metadata as descriptive fields;
+        # byte identity and MIME type remain derived from the downloaded payload.
+        duration = descriptor.get("duration_seconds")
+        resolution = descriptor.get("resolution")
+        fps = descriptor.get("fps")
+        if duration is not None and (not isinstance(duration, (int, float)) or duration <= 0):
+            raise ValueError("LTX output duration_seconds must be positive")
+        if resolution is not None and (not isinstance(resolution, str) or len(resolution) > 32):
+            raise ValueError("LTX output resolution metadata is invalid")
+        if fps is not None and (not isinstance(fps, (int, float)) or fps <= 0):
+            raise ValueError("LTX output FPS metadata must be positive")
         return {
             "asset_uri": stored.asset_uri,
             "content_sha256": stored.content_sha256,
@@ -202,4 +213,8 @@ class LtxOutputPersister:
             "content_type": stored.content_type,
             "provider_id": stored.provider_id,
             "provider_job_id": stored.provider_job_id,
+            "model_id": descriptor.get("model_id"),
+            "duration_seconds": duration,
+            "resolution": resolution,
+            "fps": fps,
         }

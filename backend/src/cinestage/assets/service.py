@@ -1,6 +1,7 @@
 """Asset media application service with explicit reference review."""
 from __future__ import annotations
 from dataclasses import dataclass
+from typing import Callable
 from uuid import uuid4
 from .bible import AssetBible, AssetReferenceImage, AssetVersion, ReferenceRole
 from .media import AssetMediaStore, StoredMedia
@@ -21,6 +22,7 @@ class AssetMediaService:
         self, bible: AssetBible, *, asset_id: str, version_id: str,
         data: bytes, mime_type: str, role: ReferenceRole,
         view: str | None = None, notes: str = "",
+        publication_check: Callable[[str], None] | None = None,
     ) -> AssetReferenceUpload:
         asset = next((item for item in bible.assets if item.asset_id == asset_id), None)
         if asset is None:
@@ -30,10 +32,24 @@ class AssetMediaService:
             raise KeyError(f"asset version not found: {version_id}")
         if version.locked:
             raise ValueError("cannot add reference images to a locked asset version; create a new version")
-        stored = self.store.put_image(data, mime_type=mime_type)
+        if publication_check is None:
+            stored = self.store.put_image(data, mime_type=mime_type)
+        else:
+            stored = self.store.put_image(
+                data, mime_type=mime_type, publication_check=publication_check,
+            )
         existing = next((item for item in version.reference_images
                          if item.reference_id == stored.reference_id), None)
         if existing is not None:
+            # The media digest is the stable reference ID. A retry may reuse it
+            # only when its semantic classification is identical; silently
+            # returning an existing reference with a different role/view would
+            # make the caller believe metadata was updated when it was not.
+            if existing.role != role or existing.view != view:
+                raise ValueError(
+                    "identical reference image already exists with a different role or view; "
+                    "use a distinct image or explicitly edit the existing reference"
+                )
             return AssetReferenceUpload(bible=bible, media=stored, reference=existing)
         reference = AssetReferenceImage(
             reference_id=stored.reference_id, asset_version_id=version_id,
